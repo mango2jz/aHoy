@@ -1,0 +1,22 @@
+// Shared E2E constants. Everything is overridable by env so the user's own dev stack
+// (backend 4317, Vite 5173, database `ahoy`) is never touched.
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+export const BACKEND_PORT = Number(process.env.AHOY_E2E_BACKEND_PORT ?? 4318)
+export const VITE_PORT = Number(process.env.AHOY_E2E_VITE_PORT ?? 5174)
+export const APP_ORIGIN = `http://127.0.0.1:${VITE_PORT}`
+export const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`
+export const DB_NAME = process.env.AHOY_E2E_DB_NAME ?? 'ahoy_e2e'
+export const EXTERNAL_DB = process.env.AHOY_E2E_EXTERNAL_DB === '1'
+
+// Dev defaults match docker-compose.yml; CI overrides them with env.
+export const OWNER_PASSWORD = process.env.AHOY_OWNER_PASSWORD ?? 'ahoy_owner_dev'
+export const APP_PASSWORD = process.env.AHOY_APP_PASSWORD ?? 'ahoy_app_dev'
+export const PG_HOST = process.env.AHOY_E2E_PG_HOST ?? '127.0.0.1'
+export const PG_PORT = process.env.AHOY_E2E_PG_PORT ?? '5432'
+
+export const STATE_DIR = join(tmpdir(), `ahoy-e2e-${BACKEND_PORT}`)
+export const PID_FILE = join(STATE_DIR, 'backend.pid')
+export const LOG_FILE = join(STATE_DIR, 'backend.log')
+export const VITE_LOG_FILE = join(STATE_DIR, 'vite.log')

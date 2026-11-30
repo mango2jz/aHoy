@@ -6,9 +6,7 @@ What was actually built, and how it differs from `SPEC.md` and `todo.md`. Read t
 
 Done and reviewed: T33, T1, T31, T37, T12, T3, T19, T4, T36. Gate on 2026-11-25: 621 passed, 8 skipped; ruff, ruff format, mypy and `alembic check` clean.
 
-Still open:
-- **T2:** the code and tests are done. The real `--probe` has not run yet because `GEMINI_API_KEY` is not set. It decides whether we keep the union or the flat format (`DEFAULT_WIRE` in `providers/gemini.py`).
-- **T32:** the CI workflow is written and reviewed. It has not run, because the repo has no GitHub remote yet.
+Also done: T2 (real probe: union wire, default model `gemini-3.5-flash`; see plan.md) and T32 (first CI run on `main` green, 2026-11-25).
 
 ### Decisions and deviations
 
@@ -99,6 +97,102 @@ Still open:
 - **Return shapes:** `create_session` returns `(Session, root GraphNode)` and takes `model=`. `close_step` and `mark_interrupted` return `(Step, GraphNode)`.
 
 ### Follow-ups for later phases
-- When `AHOY_ENV` is unset, the CLI shows the raw pydantic error. Add a hint: "set AHOY_ENV=dev".
+- The GitHub App key can be set as `GITHUB_APP_PRIVATE_KEY_FILE` (a path). T20's JWT code must read it through `Settings.github_app_private_key_value()`, never the raw field.
+- Empty `NAME=` lines in `.env` count as unset (`env_ignore_empty`).
+- ~~CLI hint when `AHOY_ENV` is unset~~ done in Phase 2 (F1).
 - Optional: bump the actions in CI (checkout v7, setup-node v7, setup-uv v10).
 - The Unicode-whitespace gap in the DB `error` CHECK is accepted; Pydantic catches it first.
+
+## Phase 2: Identity and GitHub (backend). Built and reviewed 2026-11-25
+
+Done and reviewed: T35, T23a (repo cache), T20, T21, T22, T25, T23b, F1 (CLI hint). Each ⚠ row had a separate Opus review with mutation checks; T22, T23a, T23b, T35 and T21 took a second review round. Gate: see the Checkpoint B line in todo.md.
+
+### Decisions and deviations
+
+**Auth core (T35)**
+- Signatures: `sessions.start(request, db, user, tokens)` (303 to `/`); `deps.user_token(auth, db, user)`; `AuthState` lives at `app.state.auth` (`sessions.get_auth`). Call `store.auth.upsert_user` before `start`.
+- AES-GCM AAD is `"<user_id>:access"` / `"<user_id>:refresh"`, so the two ciphertexts can't be swapped.
+- Refresh: refused, expired, missing or undecryptable tokens → all of that user's sessions end, 401. Network, 5xx or rate limit → 503, session kept. The locked refresh+save runs as a shielded task with its own DB session (needs `AuthState.sessionmaker`); the save is retried once; the app drains `auth.tasks` (10 s) at shutdown.
+- A random per-process `TOKEN_ENCRYPTION_KEY` is generated only with `--github mock` (dev/test). A malformed key fails at startup.
+- `last_seen_at` is written at most once a minute; a steady-state request only reads. Expired rows are deleted on lookup. A 401 clears the cookie.
+
+**Sign-in (T20)**
+- Pre-auth cookie: `b64url(json).b64url(HMAC)`, keyed by `derive_subkey(TOKEN_ENCRYPTION_KEY, b"ahoy-preauth")`, strict canonical base64, 10 min. Every callback failure clears it. `GitHubAuthError` → 400, other GitHub errors → 503.
+- The install bounce and rejected callbacks never touch the DB. Real GitHub requires `GITHUB_CLIENT_ID` and `GITHUB_APP_ID`.
+- FastAPI 0.165 wraps included routers (`_IncludedRouter`): walk `route.original_router.routes` to enumerate routes.
+
+**Security middleware and logging (T21)**
+- Pure ASGI middleware outside `ServerErrorMiddleware` (`AhoyApp.build_middleware_stack`), so 500s get the headers. CSRF applies to every method except GET/HEAD/OPTIONS; exactly one `Origin` == `APP_ORIGIN` and exactly one `X-Ahoy-CSRF: 1`; only `/webhooks/github` is exempt. WebSockets are refused (1008).
+- `APP_ORIGIN` must be exactly `scheme://host[:port]`. `TRUSTED_PROXY_IPS="*"` is refused in prod. uvicorn runs with `proxy_headers=False, access_log=False`.
+- Redaction wraps `logging.Logger.makeRecord` process-wide (reload-safe sentinel), plus logger and handler filters. It covers `extra=` fields, dict/JSON cookie and Authorization forms, exception chains and stack info. A record whose redaction fails becomes `<unloggable record redacted>`; a log call never raises. `raiseExceptions=False` in prod. Request log: user id, method, route template (`<unmatched>` otherwise), status, latency.
+
+**Authorization (T22)**
+- Order: missing → 404; owner + DELETE → allowed without a repo check; non-owner on an unshared session → 404 with zero GitHub calls; repo access (owner and shared viewers) → none = 404; non-owner with access + a write action → 403 (SPEC updated).
+- `AccessCache` key `(user_id, repo_id, installation_id)`, 300 s, caches True and False, `GitHubError` → 503 never cached. Per-key ordering: a check stores only if it started after the key's last stored answer or invalidation, so an older check can't overwrite a fresh re-check or outlive an invalidation. `invalidate`, `invalidate_user`, `invalidate_installation`; `fresh=True` for SSE re-checks. Single-flight, bounded at 10k. `check_repo_access(auth, db, user, repo_id, installation_id)` shares the cache with `has_repo_access`.
+- `can_mint_for`: only 403/404/422 mean "no"; a 401 (App JWT refused) raises → 503.
+- Sweep: any `/api/` route with a path parameter (any method, any converter) needs a `SWEEP_TABLE` entry; parameters are filled by name (`id`/`session_id`, `step_id`, `node_id`), and an unknown name fails with "add a fill rule".
+- CI runs the authz 100%-branch command as its own step.
+
+**Repo cache (T23a)**
+- `RepoCache.lease(repo_id, sha, fetch)`: `fetch(tmp)` gets an empty temp sibling and must mint a fresh installation token itself. Single-flight, atomic rename, LRU eviction skips leased entries, an evicted or externally deleted snapshot is re-fetched, an unindexed final dir is adopted. Releasing the last lease schedules eviction in the background; `drain()` waits for it (call at shutdown). `size_of` is apparent bytes including `.git`.
+
+**Sessions API (T23b)**
+- Refs: the default branch or an exact existing branch/tag name is accepted; anything else GitHub resolves must be reachable from the default branch, else 422 `ref_not_on_default_branch` (SPEC updated). The fork-commit spike against real GitHub is still open (Checkpoint B).
+- Other 422 reasons: `bad_ref`, `ref_not_found`, `tree_truncated`, `too_many_files`, `repo_too_large`. 404 `repo_not_found`; 409 `private_repo_notice_required`. Clients key off `detail.reason`.
+- `status_reason` values: `snapshot_fetch_failed`, `github_rate_limited`, `github_unavailable`, `internal_error`, `snapshot_too_large`, `interrupted`. Status writes from preparation are conditional on `preparing`. Startup marks leftover `preparing` sessions failed (single instance assumed).
+- Visibility and default branch come from GitHub by repo id at creation; the 60 s listing supplies only `installation_id`. 200 MB = 200 MiB. The binary list is wider than SPEC's examples (media, pdf, objects, `.min.css`, `.svg`).
+- `/api/me` gained `private_repo_notice_ack: bool`; the ack keeps the first timestamp. `SessionOut.owner` is the owner's login.
+- `GET /api/sessions` fails with 503 if any access check hits a GitHub error (never read as "no access").
+
+**Webhooks (T25)**
+- Signature checked before any parsing; 5 MB body cap; no secret configured → always 401. The delivery is recorded in the same transaction as its DB effects; ignored events and 400s are not recorded. Installation deleted/suspend → `invalidate_installation` + listed repos. Every installation event clears the repo listings; revoke deletes tokens and all auth sessions and drops that user's cache and listing. The route is not in OpenAPI.
+
+**Tests**
+- Each pytest run uses its own database `ahoy_test_<pid>` (or `AHOY_TEST_DB_NAME`, which must match `*_test` / `*_test_<n>`), dropped at the end; stale ones from dead pids are dropped at start. Unique only within one machine. Shared fixtures in `conftest.py`: `SameSession`, `sign_up`, `make_session`.
+
+### Checkpoint B
+Passed with mocks only; **no real-GitHub test yet**. The user deferred every real-GitHub check (sign-in, repo listing, session reaching `ready`, the `x-access-token` git fetch, the install screen's permissions, and the fork-commit spike) to Checkpoint C, after Phase 3 and the frontend. `backend/.env` holds the real dev App and was validated (settings, key, `.pem`, DB at head). It has `APP_ORIGIN=http://127.0.0.1:4317` for now; switch it to 5173 once Vite runs.
+
+### Follow-ups for later phases
+- **T7:** start the Overview in `Preparer.prepare` once `ready`; steps re-lease snapshots through `app.state.repo_cache`; SSE re-checks use `fresh=True`. Add new id routes to `SWEEP_TABLE`.
+- **T28:** the session limit goes in `create_session` after the 409 check.
+- **T26:** read `detail.reason` for 422s; `private_repo_notice_ack` is on `/api/me`.
+- Accepted, low: while GitHub is down a stranger gets 503 instead of 404 for a shared session id; a listing started before a webhook clear can still be stored (60 s bound); a running git fetch outlives shutdown (temp dir cleaned at next start).
+- Efficiency: one session create mints up to 5 installation tokens; consider sharing one per request. Take the SHA from the `git/ref` response to close the branch-name-vs-SHA-prefix corner.
+- `webhook_deliveries` is never pruned.
+- The mock's `show-ref --verify` exactness has no test.
+
+## Phase 3: First steer, end to end. Built and reviewed 2026-11-26 (Checkpoint C pending)
+
+All Phase 3 tasks built and reviewed: T5, T6, T7, T8, T9 (a+b), T26, T34, T38. Final gate: backend 1096 passed / 8 skipped, ruff + mypy clean, authz coverage 100%; frontend 80 unit tests; E2E 11 passed + 1 fixme (`phase3.spec.ts` 3b: the page doesn't follow steps started elsewhere; re-enable with the Phase 4 wheel).
+
+### Decisions and deviations
+- **T5 context builder (`harness/context.py`).** Data blocks are `<<<KIND id=H>>>…<<<end KIND id=H>>>` with H = the first 32 hex digits of sha256(text). Repo map: chars/4 budget, header counts toward it, deepest directories collapse first, at most 20 submodule names, control characters in names escaped, rendered without recursion. Route so far: waypoints only; the last 5 in full, older ones as title + steer + summary; a steered error node is shown as data, earlier error nodes are dropped. Tool and blocked calls are replayed without `why`. `build_messages` raises `ValueError` on a broken root path or mixed-step node lists.
+- **T6 step loop (`harness/loop.py`, `harness/events.py`).**
+  - Seq scheme (no schema change): the k-th node of a step has seq 2k, its `tool_started` 2k-1; `queued` and `status` have seq 0.
+  - `replay_then_live(step_id, last_seq, *, session_id, load_status, load_nodes)`: two more keyword arguments than planned, so the channel is registered before any DB read and the status is read before the nodes. Waypoint and error events always pass the dedupe and end the stream.
+  - Final nodes go through the new `store.close_step_at_tip`: one transaction, parent = the step's latest node, else its parent, else the root; returns k for the seq. A step whose `start_step` is refused is never closed by that run.
+  - `shell` turns become `blocked` nodes ("shell is not available yet") until T13.
+  - **SPEC deviation (user-approved):** `CodeRef.valid: bool = True`, set by the harness after checking the ref against the snapshot; left out of the schema sent to Gemini.
+  - **Waypoint validation:** only Pydantic and non-empty fields are rejected (SPEC wording). Key points are trimmed to 5 and next moves to 4; titles over 8 words and summaries over 150 are accepted with a count-only warning. Watch real Gemini output at Checkpoint C.
+- **T9a files API.** `.git` paths answer 404 like missing or outside paths; denylisted names answer 403 (checked on the name, so a missing `.env` also gives 403). The GitHub link ends at the last returned line. A snapshot fetch failure gives 503 `snapshot_unavailable`. `tools.fs` gained `BinaryFileError` and `RangeError` (subclasses of `ToolError`); for an empty file only `start_line=1` is valid. The lease is held until the read thread ends, even on cancel.
+- **T8/T26 frontend.** `ApiError.reason` is the string detail itself, or `detail.reason` (the backend sends 409/404 as strings and 422s as `{reason}`). **SPEC deviation:** the repo picker has a free-text "branch, tag or SHA" field prefilled with the default branch instead of a branch dropdown (no branch-list API). The session list shows `created_at` (no last-activity field). Avatars render as initials, because CSP `img-src 'self' data:` blocks GitHub avatar URLs. Markdown: no raw HTML, safe `rel`/`target` on every link, remote images become links.
+- **T38 E2E.** Backend on 4318, Vite on 5174, database `ahoy_e2e` (the name must match `*_e2e`), so the dev backend on 4317 is never touched. The child gets an explicit env with `AHOY_NO_ENV_FILE=1`, a new backend flag that turns off all `.env` loading (alembic too). The setup signals only a pid it has verified as its own `ahoy serve --port 4318`, and refuses to start if the port is taken. Logs go to `$TMPDIR/ahoy-e2e-4318/`.
+- **T7 steer API + SSE (`api/steer.py`, `api/events.py`, `harness/runner.py`).**
+  - `StepRunner` on `app.state.runner`: one task per step (a second submit is ignored); it holds the snapshot lease for the whole `run_step`; `cancel_session` cancels, awaits and closes the session's streams; `shutdown` closes every running step with one error node; `recover` at startup marks queued/running steps interrupted.
+  - Startup `recover()` also starts a missing Overview for every `ready` session without one (crash between `ready` and the Overview insert); `uq_steps_one_overview` refuses doubles. Single dispatch = one live task per step + `start_step` accepting only `queued`.
+  - The Overview starts only when the conditional `finish_preparing` applied: wedge `overview`, instruction "Give an overview of this repo: what it is, its main parts, and where to start reading." (my wording; SPEC had none).
+  - Steer body is the existing `SteerRequest` (instruction stripped, 1..2000 chars). Parent must be a waypoint or error node of this session, else 422 `bad_parent` (same body for root, other session, missing). Session not ready: 409 `session_not_ready`.
+  - Events use `Action.SUBSCRIBE`. SSE `id` of `status`/`queued` is the resume cursor (Last-Event-ID or the highest seq sent), so a reconnect never replays from 0; their JSON `seq` stays 0. Bad Last-Event-ID → 0, clamp 10**9. Re-check every 60 s with `fresh=True`: 401/403/404 close the stream, 503 keeps it open.
+  - `GET /api/sessions/{id}` returns `SessionDetail` (+ `nodes`, `steps`). New dependency `sse-starlette` (planned Tech Stack).
+  - Mock provider: every step under `--provider mock` runs `demo_script()` (one `list_dir`, then a "Mock answer" waypoint).
+  - Follow-ups: **T29** delete must `await runner.cancel_session(id)` before purge. **T28** adds `MAX_CONCURRENT_STEPS`/FIFO (today every admitted step runs at once). The `queued` event is published before anyone can subscribe; clients rely on `status`. Each Gemini step records the user's `settings.model`, but the client always calls `settings.gemini_model`; settle when per-user models arrive.
+  - Follow-ups from review: **Phase 4 (wheel)** cap `wedge` and `allow_command` length (API shape, so ask first; `instruction` is already 1..2000). **T28** a per-user cap on open streams (each stream makes 2 fresh GitHub calls a minute). A logged-out viewer's open stream ends only at the 60 s repo re-check (SPEC only requires share-off and delete). `recover()` assumes a single server process. `SessionDetail` has no size cap and shows internal user ids (`steered_by`). **T29** delete: `cancel_session`, block new admits, then purge.
+- **T34 graph view.** Cytoscape + fcose, node grab off. New nodes start next to their parent and existing nodes are pinned (`fixedNodeConstraint`). The steered node's border pulses while its step runs (static with `prefers-reduced-motion`); "Queued" is a label. `useStep` listens per event type, dedupes seq > 0, closes on the final event or a closed status, and leaves mid-step reconnects to EventSource. The session page polls every 1 s while preparing; 404 shows "Session not found.", 503 a Retry. Under the canvas is a collapsible "Nodes" list of buttons (and a hidden aria-live region), used by keyboard users and the E2E specs. Not yet checked in a real browser: pulse, pinning, dim/highlight look.
+- **T9b side panel.** Waypoint panel (lazy, safe Markdown), tool/blocked panel, error text, root info. Invalid code refs show ⚠ and are not clickable. Code viewer (lazy): shiki core + JS regex engine + github-light, ~20 grammars each in its own lazy chunk, tokens rendered as React spans (no `dangerouslySetInnerHTML` anywhere). It fetches the cited range ±5 lines (span ≤500); "Open on GitHub" keeps the server URL and points the fragment at the cited lines. An error boundary wraps each lazy part. Main chunk 808 kB (cytoscape); markdown 120 kB and shiki 150 kB are lazy.
+- **T26.** `e2e/signin.spec.ts` runs the whole flow through the UI: signed-out redirect, sign in (mock), pick `fixture/demo`, private notice, Overview, sign out → `/api/me` 401, session listed after signing in again.
+- **E2E findings fixed.** Sign-in (`complete_sign_in`, real and mock) now clears the user's AccessCache entries (stamp-guarded, so an in-flight old check can't write back) and their 60 s repo listing. Mock GitHub user tokens are stateless and HMAC-signed, so they survive a restart; revocations and spent refresh tokens are in-memory only (mock).
+  - Follow-up: `RepoListCache` has no stamp guard, so a listing request that started before an invalidation can store its old result for up to 60 s.
+
+### Checkpoint C
+Waiting for the human: real GitHub + real Gemini, plus the Checkpoint B items carried over (see todo.md).

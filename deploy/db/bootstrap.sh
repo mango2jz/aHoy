@@ -12,7 +12,7 @@
 #
 # Roles:
 #   ahoy_owner  LOGIN CREATEDB  owns every table, runs Alembic (MIGRATION_DATABASE_URL).
-#                               CREATEDB lets the test suite drop and recreate ahoy_test.
+#                               CREATEDB lets the test suite create and drop ahoy_test_<pid>.
 #   ahoy_app    LOGIN           the backend (DATABASE_URL); rights come from the migrations.
 #   ahoy_purge  NOLOGIN         owns purge_sessions(); granted to ahoy_owner so migrations
 #                               can hand the function to it.

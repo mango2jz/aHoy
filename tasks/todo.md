@@ -37,7 +37,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `backend/pyproject.toml`, `B/cli.py`, `B/app.py`, `B/config.py`, `BT/test_app_config.py` (generated `uv.lock`)
   - **Deps:** T33 · **Size:** M
 
-- [ ] **T32: CI baseline** — workflow written and reviewed 2026-11-25; waiting on the human push for the first green run
+- [x] **T32: CI baseline** — first run green 2026-11-25 (run 45540010787)
   - **Acceptance:**
     - `.github/workflows/ci.yml` on Linux: backend job (`uv sync`, `pytest --cov=ahoy --cov-branch`, ruff, ruff format check, mypy); frontend job (skipped until `frontend/package.json` exists). Later tasks add to it: Postgres service + bootstrap + migrations (T4), E2E (T38), sandbox on `runsc` (T24), coverage thresholds (T12, T22, T18).
     - **Human step:** create the GitHub repository and push `main` (this project commits and pushes only when you ask). Until then CI can't run, and the checkpoints that need CI wait.
@@ -54,7 +54,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `backend/evals/fixture/**` (fixture content, exempt from the size rule), `backend/evals/facts.yaml`, `backend/evals/make_fixture_git.py`
   - **Deps:** T1 · **Size:** M
 
-- [ ] **T2: Provider spike — Gemini + Mock + Turn schema** ⚠ do first after T1
+- [x] **T2: Provider spike — Gemini + Mock + Turn schema** ⚠ do first after T1
   - **Acceptance:**
     - `schemas.py` defines `Waypoint`, `CodeRef`, `NextMove` and `Turn`. The union-vs-flat decision is made by trying it on real Gemini and recorded in plan.md.
     - `providers/base.py` defines a `Provider` Protocol. `gemini.py` calls `google-genai` with `response_schema` and returns a parsed `Turn`. `mock.py` replays a scripted list of turns.
@@ -123,16 +123,16 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Deps:** T1, T3, T31 · **Size:** M
 
 ### Checkpoint A
-- [ ] CI green (backend job, with bootstrap + migrations); the GitHub remote exists (T32)
-- [ ] The Gemini probe works, and the schema decision is recorded in plan.md
+- [x] CI green (backend job, with bootstrap + migrations); the GitHub remote exists (T32)
+- [x] The Gemini probe works, and the schema decision is recorded in plan.md
 - [x] `ahoy_app` cannot update or delete nodes
-- [ ] Human: answer Open Question 1; register the dev GitHub App (Open Question 3). (Open Question 2 was needed before T31.)
+- [x] Human: answer Open Question 1; register the dev GitHub App (Open Question 3). (Open Question 2 was needed before T31.)
 
 ---
 
 ## Phase 2: Identity and GitHub
 
-- [ ] **T35: Cookie sessions, token crypto, refresh lock**
+- [x] **T35: Cookie sessions, token crypto, refresh lock**
   - **Acceptance:**
     - `crypto.py`: AES-256-GCM with `TOKEN_ENCRYPTION_KEY`, user id as associated data.
     - `sessions.start(user, tokens)` (called by T20's callback and mock login) stores encrypted tokens, creates an `auth_sessions` row (SHA-256 of the cookie value only), sets the cookie (`__Host-ahoy_sid` prod; `ahoy_sid` without `Secure` in dev/test), clears the pre-auth cookie, redirects to `/`. Idle 7 days, absolute 30 days, new value at every sign-in.
@@ -142,7 +142,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/auth/sessions.py`, `B/auth/crypto.py`, `B/auth/deps.py`, `B/api/me.py`, `BT/test_auth_core.py`
   - **Deps:** T36, T19 · **Size:** M
 
-- [ ] **T20: Sign-in flow + mock login** *(split with T35)*
+- [x] **T20: Sign-in flow + mock login** *(split with T35)*
   - **Acceptance:**
     - `GET /auth/github/login` sets a 10-minute signed HttpOnly pre-auth cookie holding `state` + PKCE verifier and redirects to GitHub with the S256 challenge.
     - `GET /auth/github/callback`: valid `state` → exchange code, `get_user`, upsert user by **numeric GitHub id**, hand off to `sessions.start(user, tokens)` from T35. Request with `setup_action` and no `state` → redirect to `/auth/github/login`, code discarded. Any other missing/mismatched `state` (constant-time) or missing verifier → 400.
@@ -151,7 +151,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/auth/github_oauth.py`, `B/auth/mock_login.py`, `BT/test_auth_flow.py`
   - **Deps:** T35 · **Size:** M
 
-- [ ] **T21: CSRF, security headers, log redaction**
+- [x] **T21: CSRF, security headers, log redaction**
   - **Acceptance:**
     - Middleware: `POST`/`PUT`/`DELETE` need `Origin == APP_ORIGIN` **and** `X-Ahoy-CSRF: 1`, else 403. `/webhooks/github` is exempt.
     - Every response carries the CSP, HSTS (prod), `X-Content-Type-Options` and `Referrer-Policy` from SPEC.
@@ -161,7 +161,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/security.py`, `B/logging.py`, `BT/test_security_middleware.py`, `BT/test_log_redaction.py` (+ wiring in `B/app.py`)
   - **Deps:** T20 · **Size:** M
 
-- [ ] **T22: `authorize()` + access cache + sweep harness**
+- [x] **T22: `authorize()` + access cache + sweep harness**
   - **Acceptance:**
     - `authz.load_session(user, session_id, action)` implements SPEC's authorization table exactly: 404 for invisible sessions, 403 for viewer write actions, owner delete skips the repo check, everything else needs both access parts (user `can_read_repo(repo_id)` with their own token + installation `can_mint_for`).
     - Cache per `(user_id, repo_id)`, 5 min, with `invalidate(repo_id)`, `invalidate_user(user_id)`, and a `fresh=True` bypass for SSE.
@@ -171,7 +171,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/authz.py`, `BT/test_authz.py`, `BT/test_authz_sweep.py` (adds user/session fixtures to `BT/conftest.py` from T36)
   - **Deps:** T21 · **Size:** M
 
-- [ ] **T23: Repos, session creation, snapshot cache, private-repo notice API**
+- [x] **T23: Repos, session creation, snapshot cache, private-repo notice API**
   - **Acceptance:**
     - `GET /api/repos`: repos from the user's installations (cached 60 s per user) plus the install URL.
     - `POST /api/me/private-repo-notice` (in `B/api/me.py` from T35) sets `private_repo_notice_ack_at`.
@@ -183,7 +183,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/api/repos.py`, `B/api/sessions.py`, `B/github/repo_cache.py`, `BT/test_api_sessions.py`, `BT/test_repo_cache.py` (`BT/test_api_repos.py` is small; the ack route is a short addition to `B/api/me.py`)
   - **Deps:** T3, T22 · **Size:** M
 
-- [ ] **T25: GitHub webhooks**
+- [x] **T25: GitHub webhooks**
   - **Acceptance:**
     - `POST /webhooks/github` verifies `X-Hub-Signature-256` over the raw body (constant-time) before parsing; 401 otherwise. Deduplicates by `X-GitHub-Delivery` in `webhook_deliveries`.
     - `installation.deleted|suspend`, `installation_repositories.removed` → `authz.invalidate(repo_id)` for affected repos. `github_app_authorization.revoked` → delete that user's tokens and auth sessions, `invalidate_user`.
@@ -193,15 +193,18 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Deps:** T22 · **Size:** S
 
 ### Checkpoint B
-- [ ] CI green; authz at 100% branch coverage; sweep covers `/api/me`, `/api/repos`, `/api/sessions`, `/api/sessions/{id}`, `/api/me/private-repo-notice`
-- [ ] With the **real dev GitHub App**: sign in (also straight after installing), see installed repos, create a session that reaches `ready`
-- [ ] Human: the GitHub install/authorize screens show Contents read + Metadata read only
+> **Status (2026-11-25): passed with mocks only. No real-GitHub test yet.** Local gate green (981 passed, 8 skipped; ruff, mypy clean; authz 100% branch). `backend/.env` with the real dev App was checked: settings valid, token key and `.pem` load, DB at head. The user deferred the real-GitHub checks below to **Checkpoint C**, once Phase 3 and the frontend exist. Nothing pushed yet, so CI has not run on Phase 2.
+- [ ] CI green (not run: Phase 2 not committed/pushed yet); authz at 100% branch coverage ✓ locally; sweep covers `/api/me`, `/api/repos`, `/api/sessions`, `/api/sessions/{id}`, `/api/me/private-repo-notice` ✓ locally
+- [ ] **Deferred to Checkpoint C (no real test yet):** with the **real dev GitHub App**: sign in (also straight after installing), see installed repos, create a session that reaches `ready`
+- [ ] **Deferred to Checkpoint C (no real test yet):** Human: the GitHub install/authorize screens show Contents read + Metadata read only
+- [ ] **Deferred to Checkpoint C (no real test yet):** git fetch with the `x-access-token` Basic header works against real GitHub (from T19)
+- [ ] **Deferred to Checkpoint C (no real test yet):** fork-commit spike (T23): does GitHub resolve a commit that exists only in a fork? A pasted fork SHA must get 422 `ref_not_on_default_branch`. Record the result in plan.md
 
 ---
 
 ## Phase 3: Overview end to end
 
-- [ ] **T5: Context builder**
+- [x] **T5: Context builder**
   - **Acceptance:**
     - Repo map: the snapshot's file tree with sizes, capped at a configurable token budget (default about 8k), deep directories collapsed first; notes submodules and LFS pointers.
     - Root path to the steered node: last 5 waypoints in full, older ones as `title + summary`.
@@ -211,7 +214,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/harness/context.py`, `B/harness/prompts/system.md`, `BT/test_context.py`
   - **Deps:** T2, T3, T36 · **Size:** M
 
-- [ ] **T6: Step loop (read-only tools)**
+- [x] **T6: Step loop (read-only tools)**
   - **Acceptance:**
     - `run_step(step_ctx, steer)` where `step_ctx` holds the `steps` row and the owner's policy, model, provider, snapshot lease and installation captured at admission. Each tool turn inserts a `tool` node (with `step_id`), then publishes an event.
     - After 15 tool turns the loop forces an answer with tools removed.
@@ -223,7 +226,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/harness/loop.py`, `B/harness/events.py`, `BT/test_loop.py`, `BT/test_events.py`
   - **Deps:** T5 · **Size:** M
 
-- [ ] **T7: Steer API + SSE, behind authz**
+- [x] **T7: Steer API + SSE, behind authz**
   - **Acceptance:**
     - Session preparation reaching `ready` now starts the Overview step.
     - `POST /api/sessions/{id}/steer` (owner only) creates a `steps` row and returns its id. `GET /api/sessions/{id}` includes nodes. `GET /api/steps/{id}/events` replays existing nodes, then streams `queued`, `tool_started`, `tool_done`, `blocked`, `waypoint`, `error`, each with `id: <seq>`; resumes from `Last-Event-ID` as in SPEC → API.
@@ -233,7 +236,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/api/steer.py`, `B/api/events.py`, `B/api/sessions.py`, `BT/test_api_steer.py`
   - **Deps:** T6, T23 · **Size:** M
 
-- [ ] **T8: Frontend scaffold + type generation** *(split with T34)*
+- [x] **T8: Frontend scaffold + type generation** *(split with T34)*
   - **Acceptance:**
     - Vite + React + TS strict (from `npm create vite`), ESLint, Prettier, Vitest. Dev server on `127.0.0.1:5173` proxies `/api`, `/auth`, `/webhooks` to `127.0.0.1:4317`.
     - `npm run gen:types` writes `F/api/schema.d.ts` from `/openapi.json`.
@@ -243,7 +246,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `frontend/package.json`, `frontend/vite.config.ts`, `F/api/client.ts`, `F/app/app.tsx`, `frontend/tests/client.test.ts` (generated: `index.html`, `tsconfig*.json`, `eslint.config.js`, `main.tsx`)
   - **Deps:** T7 (OpenAPI; can be stubbed earlier) · **Size:** M
 
-- [ ] **T34: Graph view + live SSE**
+- [x] **T34: Graph view + live SSE**
   - **Acceptance:**
     - Session page renders nodes with Cytoscape + fcose (large waypoints, small tool dots, grey blocked, red error), node grab disabled.
     - `useStep(stepId)` subscribes to SSE and adds dots live; a `queued` event or `status: queued` shows "Queued" on the steered node; a session in `preparing` shows "Preparing `owner/repo` @ `sha`…" and polls every second.
@@ -251,7 +254,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `F/graph/graph-view.tsx`, `F/graph/to-elements.ts`, `F/api/use-step.ts`, `frontend/tests/graph.test.ts`
   - **Deps:** T8 · **Size:** M
 
-- [ ] **T38: E2E infrastructure**
+- [x] **T38: E2E infrastructure**
   - **Acceptance:**
     - `playwright.config.ts` with `globalSetup`/`globalTeardown`. `globalSetup`: `docker compose up -d postgres`, reset the test database (same steps as `BT/conftest.py`), start `ahoy serve --provider mock --github mock` with `AHOY_ENV=test` as a managed child process, and wait for `/api/health`. Vite is a Playwright `webServer` entry.
     - `FE/fixtures.ts`: `signIn(page, user)` (mock login), and a worker-scoped `backend` fixture with `restart()` (kill the child, start it again, wait for health).
@@ -261,7 +264,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `frontend/playwright.config.ts`, `FE/global-setup.ts`, `FE/fixtures.ts`, `FE/smoke.spec.ts` (+ CI job)
   - **Deps:** T34 · **Size:** M
 
-- [ ] **T26: Sign-in page, session list, repo picker, private-repo notice**
+- [x] **T26: Sign-in page, session list, repo picker, private-repo notice**
   - **Acceptance:**
     - Sign-in page: "Sign in with GitHub" and the one-sentence data notice from SPEC.
     - Home: own sessions (repo, ref, short SHA, status, last activity, "Shared"); "New session" opens the repo picker (search, branch dropdown, paste tag/SHA), and "Install on GitHub" when no repos. A 409 `private_repo_notice_required` shows the notice; acknowledging calls the ack route and retries.
@@ -271,7 +274,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `F/auth/sign-in-page.tsx`, `F/home/session-list.tsx`, `F/home/repo-picker.tsx`, `F/app/markdown.tsx`, `FE/signin.spec.ts` (notice dialog lives in `repo-picker.tsx`)
   - **Deps:** T38 · **Size:** M
 
-- [ ] **T9: Side panel + code viewer**
+- [x] **T9: Side panel + code viewer**
   - **Acceptance:**
     - Clicking a waypoint shows title, summary (shared markdown component), key points, confidence, and code refs with ⚠ on invalid ones.
     - Clicking a ref opens a shiki-highlighted viewer fed by `GET /api/sessions/{id}/files` (authz + path resolution + denylist), plus "Open on GitHub" at the pinned SHA.
@@ -284,6 +287,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 - [ ] CI green (backend + frontend)
 - [ ] **Real GitHub + real Gemini:** a new user signs in, installs the App on one repo, acknowledges the notice if private, and the Overview arrives (summary ≤150 words) — success criterion 1
 - [ ] Human: review the readability and tone of 2–3 real waypoints; adjust `prompts/system.md` if needed
+- [ ] **Carried over from Checkpoint B (never tested against real GitHub):** sign-in also straight after installing; installed repos listed; session reaches `ready` (real git fetch with the `x-access-token` header); install screen shows only Contents read + Metadata read; fork-commit spike recorded in plan.md. Set `APP_ORIGIN` back to `http://127.0.0.1:5173` in `backend/.env` once Vite runs
 
 ---
 

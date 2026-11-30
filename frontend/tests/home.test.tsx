@@ -1,0 +1,237 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { App } from '../src/app/app'
+
+const fetchMock = vi.fn<typeof fetch>()
+const assign = vi.fn()
+const push = vi.spyOn(window.history, 'pushState')
+
+/** An error response exactly as FastAPI builds it: `{"detail": <x>}`. */
+function apiError(status: number, detail: unknown): Response {
+  return json(status, { detail })
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+const me = {
+  id: 'u1',
+  login: 'alice',
+  avatar_url: 'https://a/x.png',
+  private_repo_notice_ack: false,
+}
+const repo = {
+  id: 7,
+  full_name: 'fixture/demo',
+  default_branch: 'main',
+  private: true,
+  installation_id: 1,
+}
+const session = {
+  id: 's1',
+  repo_id: 7,
+  repo_full_name: 'fixture/demo',
+  ref: 'main',
+  commit_sha: 'abcdef1234567890',
+  created_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+  owner: 'alice',
+  private: true,
+  shared: true,
+  status: 'ready',
+  status_reason: null,
+}
+
+type Handler = (init: RequestInit | undefined) => Response
+let routes: Record<string, Handler | Handler[]>
+
+function route(method: string, path: string, h: Handler | Handler[]): void {
+  routes[`${method} ${path}`] = h
+}
+
+function calls(method: string, path: string): RequestInit[] {
+  return fetchMock.mock.calls
+    .filter(([u, i]) => u === path && (i?.method ?? 'GET') === method)
+    .map(([, i]) => i ?? {})
+}
+
+beforeEach(() => {
+  routes = {}
+  fetchMock.mockReset()
+  fetchMock.mockImplementation((url, init) => {
+    const key = `${init?.method ?? 'GET'} ${String(url)}`
+    const h = routes[key]
+    if (!h) return Promise.resolve(json(404, { detail: `unmocked ${key}` }))
+    const fn = Array.isArray(h) ? h.shift()! : h
+    return Promise.resolve(fn(init))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('location', { assign, pathname: '/' })
+  assign.mockReset()
+  push.mockClear()
+  route('GET', '/api/me', () => json(200, me))
+  route('GET', '/api/sessions', () => json(200, [session]))
+  route('GET', '/api/repos', () =>
+    json(200, { install_url: 'https://github.com/apps/x/installations/new', repos: [repo] }),
+  )
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
+})
+
+async function openPicker(): Promise<void> {
+  render(<App pathname="/" />)
+  const btn = await screen.findByRole('button', { name: 'New session' })
+  btn.focus() // a real click focuses the button; fireEvent.click does not
+  fireEvent.click(btn)
+  await screen.findByRole('dialog')
+}
+
+async function pickRepo(): Promise<void> {
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(await dialog.findByRole('button', { name: /fixture\/demo/ }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Create session' }))
+}
+
+describe('session list', () => {
+  it('shows repo, ref, short SHA, status, relative time and Shared', async () => {
+    render(<App pathname="/" />)
+    const row = await screen.findByRole('button', { name: /fixture\/demo/ })
+    expect(row.textContent).toContain('main')
+    expect(row.textContent).toContain('abcdef1')
+    expect(row.textContent).not.toContain('abcdef12')
+    expect(row.textContent).toContain('ready')
+    expect(row.textContent).toContain('3 hours ago')
+    expect(row.textContent).toContain('Shared')
+    fireEvent.click(row)
+    expect(push).toHaveBeenCalledWith(null, '', '/s/s1')
+  })
+
+  it('shows a retry banner on 503', async () => {
+    route('GET', '/api/sessions', [
+      () => apiError(503, 'github_unavailable'),
+      () => json(200, [session]),
+    ])
+    render(<App pathname="/" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('fixture/demo')).toBeTruthy()
+  })
+})
+
+describe('repo picker', () => {
+  it('shows Install on GitHub when there are no repos', async () => {
+    route('GET', '/api/repos', () =>
+      json(200, { install_url: 'https://github.com/apps/x/installations/new', repos: [] }),
+    )
+    await openPicker()
+    const link = await screen.findByRole('link', { name: 'Install on GitHub' })
+    expect(link.getAttribute('href')).toBe('https://github.com/apps/x/installations/new')
+  })
+
+  it('creates a session with the default branch and navigates', async () => {
+    route('POST', '/api/sessions', () => json(201, { ...session, id: 'new1' }))
+    await openPicker()
+    await pickRepo()
+    await waitFor(() => expect(push).toHaveBeenCalledWith(null, '', '/s/new1'))
+    expect(JSON.parse(calls('POST', '/api/sessions')[0]!.body as string)).toEqual({ repo_id: 7 })
+  })
+
+  it('409 -> notice -> ack -> retry -> navigate; Esc closes the dialog', async () => {
+    route('POST', '/api/sessions', [
+      () => apiError(409, 'private_repo_notice_required'),
+      () => json(201, { ...session, id: 'new2' }),
+    ])
+    route('POST', '/api/me/private-repo-notice', () => json(200, {}))
+    await openPicker()
+    await pickRepo()
+    const dialog = await screen.findByRole('dialog', { name: 'Private repository' })
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    expect(dialog.textContent).toContain('Google Gemini')
+    fireEvent.click(screen.getByRole('button', { name: 'I understand' }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith(null, '', '/s/new2'))
+    expect(calls('POST', '/api/me/private-repo-notice')).toHaveLength(1)
+    expect(calls('POST', '/api/sessions')).toHaveLength(2)
+  })
+
+  it('Cancel on the notice does not ack', async () => {
+    route('POST', '/api/sessions', () => apiError(409, 'private_repo_notice_required'))
+    await openPicker()
+    await pickRepo()
+    await screen.findByRole('dialog', { name: 'Private repository' })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Private repository' })).toBeNull(),
+    )
+    expect(calls('POST', '/api/me/private-repo-notice')).toHaveLength(0)
+  })
+
+  it('404 repo_not_found (string detail) shows a message', async () => {
+    route('POST', '/api/sessions', () => apiError(404, 'repo_not_found'))
+    await openPicker()
+    await pickRepo()
+    expect((await screen.findByRole('alert')).textContent).toContain('no longer has access')
+  })
+
+  it('notice dialog traps Tab, moves focus in, and Esc restores focus', async () => {
+    route('POST', '/api/sessions', () => apiError(409, 'private_repo_notice_required'))
+    await openPicker()
+    await pickRepo()
+    const dialog = await screen.findByRole('dialog', { name: 'Private repository' })
+    const ok = within(dialog).getByRole('button', { name: 'I understand' })
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' })
+    expect(document.activeElement).toBe(ok)
+    cancel.focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(document.activeElement).toBe(ok)
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await screen.findByRole('dialog', { name: 'New session' })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New session' }))
+  })
+
+  it.each([
+    ['bad_ref', 'not a valid branch'],
+    ['ref_not_found', 'was not found'],
+    ['ref_not_on_default_branch', 'reachable from the default branch'],
+    ['tree_truncated', 'too large for GitHub'],
+    ['too_many_files', 'too many files'],
+    ['repo_too_large', 'too large'],
+    ['something_new', 'could not be created'],
+  ])('422 %s shows a message', async (reason, text) => {
+    route('POST', '/api/sessions', () => apiError(422, { reason }))
+    await openPicker()
+    await pickRepo()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain(text)
+  })
+})
+
+describe('sign-in and sign-out', () => {
+  it('sign-in button navigates to the GitHub login route', async () => {
+    window.history.replaceState(null, '', '/signin')
+    vi.stubGlobal('location', { assign, pathname: '/signin' })
+    route('GET', '/api/me', () => apiError(401, 'unauthenticated'))
+    render(<App pathname="/signin" />)
+    expect(screen.getByText(/sends it to Google Gemini/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with GitHub' }))
+    expect(assign).toHaveBeenCalledWith('/auth/github/login')
+  })
+
+  it('sign out posts /auth/logout then goes to /signin', async () => {
+    route('POST', '/auth/logout', () => new Response(null, { status: 204 }))
+    render(<App pathname="/" />)
+    fireEvent.click(await screen.findByRole('button', { name: /alice/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/signin'))
+    expect(calls('POST', '/auth/logout')).toHaveLength(1)
+  })
+})

@@ -1,0 +1,161 @@
+import type { paths } from './schema'
+
+export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
+
+type Op<P extends keyof paths, M extends Method> = NonNullable<paths[P][M]>
+
+/** Paths that define an operation for method M. */
+export type PathsFor<M extends Method> = {
+  [P in keyof paths]: NonNullable<paths[P][M]> extends never ? never : P
+}[keyof paths]
+
+type JsonOf<T> = T extends { content: { 'application/json': infer B } } ? B : never
+
+export type RequestBody<P extends keyof paths, M extends Method> =
+  Op<P, M> extends { requestBody?: infer R } ? JsonOf<NonNullable<R>> : never
+
+export type ResponseBody<P extends keyof paths, M extends Method> =
+  Op<P, M> extends { responses: infer R }
+    ? R extends { 200: infer T }
+      ? JsonOf<T>
+      : R extends { 201: infer T }
+        ? JsonOf<T>
+        : void
+    : void
+
+type PathParams<P extends keyof paths, M extends Method> =
+  Op<P, M> extends { parameters: { path: infer T } } ? T : never
+type QueryParams<P extends keyof paths, M extends Method> =
+  Op<P, M> extends { parameters: { query?: infer T } } ? NonNullable<T> : never
+
+export type RequestOptions<P extends keyof paths, M extends Method> = ([PathParams<P, M>] extends [
+  never,
+]
+  ? { path?: undefined }
+  : { path: PathParams<P, M> }) &
+  ([QueryParams<P, M>] extends [never] ? { query?: undefined } : { query?: QueryParams<P, M> }) &
+  ([RequestBody<P, M>] extends [never] ? { body?: undefined } : { body?: RequestBody<P, M> })
+
+/** FastAPI `detail`: a string, a validation error list, or an object such as `{ reason: ... }`. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly detail: unknown
+
+  constructor(status: number, detail: unknown) {
+    super(`API error ${status}`)
+    this.name = 'ApiError'
+    this.status = status
+    this.detail = detail
+  }
+
+  /** A string `detail` (e.g. 409 `private_repo_notice_required`), else `detail.reason` when it is a string. */
+  get reason(): string | undefined {
+    const d = this.detail
+    if (typeof d === 'string') return d
+    if (typeof d === 'object' && d !== null && 'reason' in d) {
+      const r = (d as { reason: unknown }).reason
+      return typeof r === 'string' ? r : undefined
+    }
+    return undefined
+  }
+}
+
+export const SIGNIN_PATH = '/signin'
+
+function buildUrl(
+  template: string,
+  path: Record<string, unknown> | undefined,
+  query: Record<string, unknown> | undefined,
+): string {
+  let url = template.replace(/\{([^}]+)\}/g, (_, key: string) => {
+    const value = path?.[key]
+    if (value === undefined || value === null) throw new Error(`missing path param ${key}`)
+    const text = String(value)
+    if (text === '' || text === '.' || text === '..') {
+      throw new TypeError(`invalid path param ${key}: ${JSON.stringify(text)}`)
+    }
+    return encodeURIComponent(text)
+  })
+  if (query) {
+    const qs = new URLSearchParams()
+    for (const [k, v] of Object.entries(query)) {
+      if (Array.isArray(v)) for (const item of v as unknown[]) qs.append(k, String(item))
+      else if (v !== undefined && v !== null) qs.append(k, String(v))
+    }
+    const s = qs.toString()
+    if (s) url += `?${s}`
+  }
+  return url
+}
+
+async function readDetail(res: Response): Promise<unknown> {
+  const text = await res.text()
+  if (!text) return res.statusText
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed === 'object' && parsed !== null && 'detail' in parsed) {
+      return (parsed as { detail: unknown }).detail
+    }
+    return parsed
+  } catch {
+    return text
+  }
+}
+
+async function request<P extends keyof paths, M extends Method>(
+  method: M,
+  path: P,
+  options: {
+    path?: Record<string, unknown> | undefined
+    query?: Record<string, unknown> | undefined
+    body?: unknown
+  } = {},
+): Promise<ResponseBody<P, M>> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-Ahoy-CSRF': '1',
+  }
+  const init: RequestInit = {
+    method: method.toUpperCase(),
+    credentials: 'same-origin',
+    headers,
+  }
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    init.body = JSON.stringify(options.body)
+  }
+  const res = await fetch(buildUrl(path, options.path, options.query), init)
+  if (res.status === 401) {
+    if (window.location.pathname !== SIGNIN_PATH) window.location.assign(SIGNIN_PATH)
+    throw new ApiError(401, await readDetail(res))
+  }
+  if (!res.ok) throw new ApiError(res.status, await readDetail(res))
+  if (res.status === 204) return undefined as ResponseBody<P, M>
+  const text = await res.text()
+  try {
+    return JSON.parse(text) as ResponseBody<P, M>
+  } catch {
+    throw new ApiError(
+      res.status,
+      `expected JSON response, got ${text === '' ? 'empty body' : 'non-JSON body'}`,
+    )
+  }
+}
+
+function verb<M extends Method>(method: M) {
+  return <P extends PathsFor<M>>(
+    path: P,
+    ...rest: Record<never, never> extends RequestOptions<P, M>
+      ? [options?: RequestOptions<P, M>]
+      : [options: RequestOptions<P, M>]
+  ): Promise<ResponseBody<P, M>> =>
+    request(method, path, (rest[0] ?? {}) as Record<string, unknown>)
+}
+
+export const api = {
+  get: verb('get'),
+  post: verb('post'),
+  put: verb('put'),
+  patch: verb('patch'),
+  delete: verb('delete'),
+}

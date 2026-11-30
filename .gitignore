@@ -1,6 +1,9 @@
 .env
 .env.*
 !.env.example
+# backend env files stay local, the example too (must come after the !.env.example rule)
+backend/.env
+backend/.env.example
 .venv/
 node_modules/
 dist/
@@ -15,3 +18,11 @@ htmlcov/
 .DS_Store
 .idea/
 /graphify-out/
+backend/graphify-out
+
+# Playwright
+playwright-report/
+test-results/
+
+# oh-my-claudecode state
+.omc/

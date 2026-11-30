@@ -238,7 +238,7 @@ async def authorize(user: User, session: Session, action: Action) -> None:
 | Toggle sharing | ✓ | 403 | 404 | 401 |
 | Delete session | ✓ (no repo check) | 403 | 404 | 401 |
 
-**Every ✓ except owner delete also requires current repo access**, checked for the **acting user** in two parts, cached together per `(user_id, repo_id)` for 5 minutes:
+**Every ✓ except owner delete also requires current repo access**, checked for the **acting user** in two parts, cached together per `(user_id, repo_id, installation_id)` for 5 minutes:
 1. **User can read it:** `GET /repositories/{repo_id}` with **their own** user token returns 200. Using the numeric id survives renames and transfers (a name-based call would get a 301). A GitHub App user token only sees private repos that both the user can access and the App is installed on.
 2. **The App can still read it:** the installation recorded on the session can still mint a token for that repo (installation not deleted or suspended, repo not removed from it).
 
@@ -247,7 +247,7 @@ For **public** repos, part 1 is true for every GitHub user, so a shared session 
 Webhooks (below) drop cached results early. Owners can always delete their own sessions, even after losing repo access (US15).
 
 Rules:
-- **404, not 403, for sessions the user may not see**, so session ids reveal nothing.
+- **404, not 403, for sessions the user may not see**, so session ids reveal nothing. A non-owner of a shared session is checked for repo access first; without it every action is 404, with it write actions are 403.
 - Session ids are random UUIDv4s; sharing never relies on a secret URL.
 - The owner losing repo access is treated the same as any other user losing it (US15): the session is hidden, not deleted. It reappears if access returns.
 - Settings (mode, allowlist, model) belong to the user and affect only their own steps.
@@ -270,7 +270,7 @@ Rules:
    - Sum of all blob sizes over 200 MB → refuse.
    - Refusals return **422** with the reason; no session is created.
 6. Create the `Session` row with `status = "preparing"` and return it (201). The client polls `GET /api/sessions/{id}` every second while it is `preparing`.
-7. In the background: fetch the snapshot into the **repo cache** (below), check its on-disk size (`.git` included) is under 200 MB, then set `status = "ready"` and start the Overview step. Any failure sets `status = "failed"` with a reason.
+7. In the background: fetch the snapshot into the **repo cache** (below), check its on-disk size (`.git` included) is under 200 MB, then set `status = "ready"` and start the Overview step (wedge `overview`, instruction "Give an overview of this repo: what it is, its main parts, and where to start reading."; on server start, a `ready` session without one gets it). Any failure sets `status = "failed"` with a reason.
 
 **Repo cache:**
 - Key: `(repo_id, commit_sha)`. Path: `${REPO_CACHE_DIR}/<repo_id>/<sha>/`. Content at a SHA never changes, so entries are shared between users safely; access always goes through `authorize` first.
@@ -280,11 +280,11 @@ Rules:
 - `git log` / `git blame` see up to `GIT_HISTORY_DEPTH` commits; deeper history shows as a shallow boundary.
 - Concurrent requests for the same key fetch once.
 - **Leases:** session preparation and every running step hold a lease on their snapshot. Eviction (LRU above `REPO_CACHE_MAX_GB`, default 20) never removes a leased snapshot. An evicted snapshot is re-fetched transparently on next use with a fresh installation token.
-- **Pasted SHAs:** GitHub may resolve a commit that exists only in a fork of the repo. T23 verifies this behaviour; if it does, a pasted SHA is accepted only when it is reachable from one of the repo's branches or tags.
+- **Refs and pasted SHAs:** GitHub may resolve a commit that exists only in a fork of the repo. So a ref is accepted when it is the default branch or exactly an existing branch or tag name. Any other ref GitHub resolves (a full or short SHA, `refs/pull/N/head`, …) must be reachable from the default branch (compare status `identical` or `behind`), else 422 `ref_not_on_default_branch`. Repo visibility and default branch are read by repo id at creation, not from the cached listing.
 
 **Webhooks** (`POST /webhooks/github`):
 - Verify `X-Hub-Signature-256` (HMAC-SHA256 over the raw body with `GITHUB_WEBHOOK_SECRET`, constant-time compare) before parsing. Reject with 401 otherwise. Deduplicate by `X-GitHub-Delivery`.
-- `installation.deleted` / `installation.suspend` and `installation_repositories.removed`: drop all cached access results for the affected repos.
+- `installation.deleted` / `installation.suspend`: drop all cached access results for that installation and for the listed repos. `installation_repositories.removed`: drop them for the removed repos. Any `installation` or `installation_repositories` event also clears the 60 s repo listings. A delivery is recorded in the same transaction as its database effects, so a failed delivery is processed again on redelivery.
 - `github_app_authorization.revoked`: delete that user's stored tokens and all their `auth_sessions`, and drop their cached access results.
 - Webhooks only make revocation faster. Correctness never depends on them, because `authorize` re-checks with GitHub at least every 5 minutes.
 
@@ -320,6 +320,7 @@ class CodeRef(BaseModel):
     start_line: int
     end_line: int
     note: str
+    valid: bool = True                    # set by the harness after checking the ref against the snapshot; never asked of the model
 
 class NextMove(BaseModel):
     label: str
@@ -352,7 +353,7 @@ Each step runs like this:
 
    All limits are set per provider, so local models can use smaller ones later.
 2. **Run the tool loop with no pauses.** The owner's command mode decides `run` or `block` for each call. A blocked call becomes a `blocked` node, and the model receives `"blocked by captain's policy; continue without it"`. A runaway guard allows at most 15 tool turns per step, then forces an `answer` with the tools removed.
-3. **Validate the answer** with Pydantic and check that it is not empty. If it fails, retry once with the error included. If it fails again, create an `error` node, which can still be steered.
+3. **Validate the answer** with Pydantic and check that it is not empty (the word and count limits in the schema comments are guidance: extra key points and next moves are trimmed, long titles and summaries are accepted). Check each code ref against the snapshot and set `valid`. If validation fails, retry once with the error included. If it fails again, create an `error` node, which can still be steered.
 4. **Verify code references.** The path must exist in the snapshot and the line range must fall inside the file. Invalid references get a ⚠ badge, so hallucinations stay visible.
 
 The step ends only at step 3, with a waypoint or an error node, and its `steps` row is closed (`done` or `error`) in the same transaction. If the sandbox, GitHub or Gemini fails irrecoverably mid-step, the step also ends in an `error` node; it never hangs. On server start, every `queued` or `running` step gets an `error: interrupted` node and status `interrupted`.
@@ -514,7 +515,7 @@ All `/api/*` routes need a valid session cookie (else 401) and go through `autho
 ### UI
 
 - **Sign-in page:** the aHoy name, one "Sign in with GitHub" button, and one sentence on what aHoy reads (code from repos you choose) and where it goes (Google Gemini).
-- **Session list (home):** the user's sessions with repo, ref, pinned short SHA, status, last activity and a "Shared" marker. "New session" opens the **repo picker** (search, branch dropdown, "or paste a tag/SHA"), with "Install on GitHub" when no repo is available. Picking a private repo for the first time shows the private-repo notice.
+- **Session list (home):** the user's sessions with repo, ref, pinned short SHA, status, last activity and a "Shared" marker. "New session" opens the **repo picker** (search, then a "branch, tag or SHA" field prefilled with the default branch; a branch dropdown needs a branch-list API and is deferred), with "Install on GitHub" when no repo is available. Picking a private repo for the first time shows the private-repo notice.
 - **Settings page:** command mode, Safe-mode allowlist, model, "Sessions I can no longer open" (delete only), and "Delete my account".
 - **Graph:** Cytoscape.js with the `fcose` force layout, in the style of the Obsidian graph view.
   - Waypoints are large labelled circles. Tool calls are small dots, blocked calls grey dots, and errors red.
