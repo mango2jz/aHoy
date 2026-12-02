@@ -105,7 +105,9 @@ export interface paths {
         };
         /**
          * Get Session
-         * @description The session, all its nodes (oldest first) and its steps.
+         * @description The session, all its nodes (oldest first) and its steps, with a strong ETag.
+         *
+         *     `load_session` (authorize) runs first, so a 304 never reaches anyone who would get 404.
          */
         get: operations["get_session_api_sessions__id__get"];
         put?: never;
@@ -810,6 +812,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SessionDetail"];
                 };
+            };
+            /** @description Not modified: `If-None-Match` matched the ETag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

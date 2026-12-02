@@ -265,7 +265,8 @@ Calm segmented control, red only when it means it.
 - Labels sit on the chart with a 4px chart-colored halo (paint-order stroke).
 
 ### Steering Wheel (signature)
-- A 172px-radius sheet dial with a 48px hub, split into up to eight wedges by rule hairlines. Model moves sit on the north arc under a thin ink-3 band captioned "Proposed by the crew for this waypoint"; fixed verbs (Deeper, Show code, Simpler, Custom…, Zoom out) fill the rest at 13.5px semibold.
+- A 172px-radius sheet dial with a 48px hub, split into eight 45° slots by rule hairlines. The first ring holds fixed verbs only, at 13.5px semibold, clockwise from the top: Deeper (N), Explore… (NE), Show code (E), Simpler (SE), Zoom out (S), Custom… (SW), Allow blocked… (W, only when the step had blocked commands). Empty slots are drawn blank and are never selectable. Model text never appears on the first ring (SPEC v6.1, D24).
+- **Explore… ring:** resting on Explore… opens an outer arc of up to five model directions around the dial, one wedge each, separated by rule hairlines, under a thin ink-3 caption "Proposed by the crew for this waypoint". Each wedge shows the short label; the full instruction appears as a caption line under the wheel while it is hovered. Explore… is drawn in ink-4 and is not selectable when the waypoint has no directions. The sketch (`chart.js`) predates this and still shows model moves on the north arc; DESIGN.md wins.
 - **Hover:** course-wash fill, 1.6px cobalt stroke, cobalt label semibold.
 - **Hub:** chart-colored with a rule ring, the current waypoint disc and "Release here to cancel".
 - The cursor rests in the hovered wedge, clear of its label; a two-line hint sits below the wheel.

@@ -17,7 +17,7 @@ test('sign in, create a private-repo session, see Overview, sign out', async ({ 
   const picker = page.getByRole('dialog', { name: 'New session' })
   await picker.getByLabel('Search repositories').fill('demo')
   await picker.getByRole('button', { name: /fixture\/demo/ }).click()
-  await picker.getByRole('button', { name: 'Create session' }).click()
+  await picker.getByRole('button', { name: 'Open repo' }).click()
   const notice = page.getByRole('dialog', { name: 'Private repository' })
   await notice.getByRole('button', { name: 'I understand' }).click()
   await expect(page).toHaveURL(/\/s\/[^/]+$/)

@@ -18,13 +18,16 @@ notice.
 """
 
 import asyncio
+import hashlib
 import logging
+import re
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ahoy.api.repos import repo_list
@@ -384,9 +387,52 @@ async def _owner_login(db: DB, user: User, session: Session) -> str:
     return owner.github_login if owner is not None else ""
 
 
-@router.get("/sessions/{id}")
-async def get_session(id: UUID, request: Request, user: CurrentUser, db: DB) -> SessionDetail:
-    """The session, all its nodes (oldest first) and its steps."""
+# The session page polls this every 3 s; a matching If-None-Match gets a bodiless 304.
+# `no-cache` makes any cache revalidate every time; `Vary: Cookie` keeps one user's copy
+# from being served to another.
+SESSION_CACHE_HEADERS = {"Cache-Control": "private, no-cache", "Vary": "Cookie"}
+
+
+def body_etag(body: bytes) -> str:
+    """A strong ETag over the exact response bytes."""
+    return '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+
+
+# One entity-tag (`"..."` or `W/"..."`, RFC 9110 §8.8.3) and the comma after it.
+_ENTITY_TAG = re.compile(r'[ \t]*(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")[ \t]*(?:,|$)')
+
+
+def if_none_match_hits(header: str | None, etag: str) -> bool:
+    """True if `If-None-Match` matches `etag` (RFC 9110 §13.1.2: weak comparison).
+
+    The header is `*` or a comma-separated list of entity-tags, each `"..."` or `W/"..."`.
+    A malformed header is ignored (no match), never an error.
+    """
+    if header is None:
+        return False
+    if header.strip() == "*":
+        return True
+    opaque: list[str] = []
+    pos = 0
+    while pos < len(header):
+        m = _ENTITY_TAG.match(header, pos)
+        if m is None or m.end() == pos:
+            return False  # malformed: ignore the whole header
+        opaque.append(m.group(1))
+        pos = m.end()
+    return etag in opaque
+
+
+@router.get(
+    "/sessions/{id}",
+    response_model=SessionDetail,
+    responses={304: {"description": "Not modified: `If-None-Match` matched the ETag"}},
+)
+async def get_session(id: UUID, request: Request, user: CurrentUser, db: DB) -> Response:
+    """The session, all its nodes (oldest first) and its steps, with a strong ETag.
+
+    `load_session` (authorize) runs first, so a 304 never reaches anyone who would get 404.
+    """
     session = await load_session(request, db, user, id, Action.VIEW)
     out = session_out(session, await _owner_login(db, user, session))
     nodes = await repo.load_nodes(db, session.id)
@@ -394,4 +440,13 @@ async def get_session(id: UUID, request: Request, user: CurrentUser, db: DB) -> 
         StepOut(id=s.id, status=s.status, parent_node_id=s.parent_node_id)
         for s in await repo.session_steps(db, session.id)
     ]
-    return SessionDetail(**out.model_dump(), nodes=nodes, steps=steps)
+    detail = SessionDetail(**out.model_dump(), nodes=nodes, steps=steps)
+    # Serialize once; the ETag is the hash of exactly the bytes sent.
+    response = JSONResponse(detail.model_dump(mode="json"))
+    etag = body_etag(bytes(response.body))
+    # Several If-None-Match lines are one list (RFC 9110 §5.3).
+    if_none_match = ", ".join(request.headers.getlist("if-none-match")) or None
+    if if_none_match_hits(if_none_match, etag):
+        return Response(status_code=304, headers={"ETag": etag, **SESSION_CACHE_HEADERS})
+    response.headers.update({"ETag": etag, **SESSION_CACHE_HEADERS})
+    return response

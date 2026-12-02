@@ -1,6 +1,6 @@
 # Build status
 
-What was actually built, and how it differs from `SPEC.md` and `todo.md`. Read this before you start a task.
+What was actually built, and how it differs from `SPEC.md` (core + `spec/` slices) and the plan files (`plan.md` and `<capability>.md`; `todo.md` until 2026-12-02). Read this before you start a task.
 
 ## Phase 1: Foundation (backend). Built and reviewed 2026-11-25
 
@@ -105,7 +105,7 @@ Also done: T2 (real probe: union wire, default model `gemini-3.5-flash`; see pla
 
 ## Phase 2: Identity and GitHub (backend). Built and reviewed 2026-11-25
 
-Done and reviewed: T35, T23a (repo cache), T20, T21, T22, T25, T23b, F1 (CLI hint). Each ⚠ row had a separate Opus review with mutation checks; T22, T23a, T23b, T35 and T21 took a second review round. Gate: see the Checkpoint B line in todo.md.
+Done and reviewed: T35, T23a (repo cache), T20, T21, T22, T25, T23b, F1 (CLI hint). Each ⚠ row had a separate Opus review with mutation checks; T22, T23a, T23b, T35 and T21 took a second review round. Gate: see the Checkpoint B list in plan.md.
 
 ### Decisions and deviations
 
@@ -195,4 +195,26 @@ All Phase 3 tasks built and reviewed: T5, T6, T7, T8, T9 (a+b), T26, T34, T38. F
   - Follow-up: `RepoListCache` has no stamp guard, so a listing request that started before an invalidation can store its old result for up to 60 s.
 
 ### Checkpoint C
-Waiting for the human: real GitHub + real Gemini, plus the Checkpoint B items carried over (see todo.md).
+Waiting for the human: real GitHub + real Gemini, plus the Checkpoint B items carried over (see plan.md → Checkpoint C).
+
+## Phase 4: Steering and branching (+ design system). Built and reviewed 2026-12-02 (Checkpoint D pending)
+
+Done and reviewed: T10, T11, plus orchestrator rows for the design system (the user decided every screen must obey `DESIGN.md`). Rows: 4.1 tokens + self-hosted fonts, 4.2 wheel logic, 4.3 wheel SVG, 4.4 chart restyle + route highlight, 4.5 steering wired (⚠, two Opus review rounds), 4.6 `e2e/branching.spec.ts`, 4.7 steer field caps, 4.8 every screen restyled, 4.9 visual polish, 4.10 repo picker as the `start.html` panel. Gate: backend 1104 passed / 8 skipped, ruff + mypy clean; frontend 150 unit tests, typecheck + lint clean; E2E 19 passed (5 consecutive green runs of the full suite; max criterion-6 delay 49 ms). CI not run (nothing pushed).
+
+### Decisions and deviations
+- **Design system.** `F/app/tokens.css` holds every DESIGN.md token; app CSS uses variables only (named size tokens for DESIGN.md's fixed sizes: `--h-top-bar`, `--w-panel`, `--gutter-code`, `--size-icon-btn`, `--fs-kbd`, `--w-newpanel`). Fonts are self-hosted variable woff2 in `frontend/public/fonts/` with `OFL.txt` (Next from `googlefonts/atkinson-hyperlegible-next`; Mono converted to woff2 from the `google/fonts` TTF). CSP unchanged (`default-src 'self'` covers fonts). `button.primary` is ink, not blue (cobalt is reserved for the route). Shiki uses a CSS-variables theme mapped to the syntax tokens; finer token kinds flatten to ink.
+- **DESIGN.md updated first** (2026-12-02): the wheel's first ring holds fixed verbs only; model directions live in the Explore… outer ring (SPEC v6.1). `design/sketch/chart.js` still shows the old north-arc moves; DESIGN.md wins.
+- **Wheel.** Slots clockwise: Deeper N, Explore… NE, Show code E, Simpler SE, Zoom out S, Custom… SW, Allow blocked… W (hidden until T15; its placeholder body is never sent while hidden), NW empty. Wedge ids `deeper / explore / show_code / simpler / zoom_out / custom`; fixed instruction templates live in `F/wheel/wedges.ts`. The Explore… ring opens after 250 ms resting on Explore… or on crossing its outer edge; up to 5 directions in server order (`target` ordering comes with T41/T52). The dial is clamped on screen (272 px margin with directions, 180 without); a release before the pointer has moved 6 px always cancels. Held Space/Enter auto-repeat never picks a wedge.
+- **Keyboard (deviation from T10's wording):** on a focused node row, **Space** opens the wheel and **Enter** selects the node, so the reading panel stays reachable by keyboard. T10 updated.
+- **Steer API (approved API change):** `SteerRequest.wedge` 1..32 `^[a-z_]+$`, `allow_command` ≤2000. The body field is `parent_id`.
+- **One Number Rule:** `stepNumbers(nodes)` in `F/graph/to-elements.ts` is the only source of step numbers: each step's final node (waypoint or error) by `created_at`. The chart, path trail, panel, wheel hint and footer use it. The figure key's waypoint count excludes the root.
+- **Chart.** Cytoscape styles read the tokens once (oklch converted to rgb, a documented fallback map for tests). Labels are single-font, so chart step numbers are sans, not mono (accepted deviation). Root is labelled "Start". No unread ring (no data). Tool dots are placed by fcose, not evenly along the branch. Fit zoom is capped at 1 so marks keep the sketch's screen scale.
+- **Session page.** Follows every open step (one EventSource per step id, never reopened); re-fetches `GET /api/sessions/{id}` every 3 s while visible and ready (fetch at once on becoming visible), which also picks up steps started elsewhere (E2E 3b re-enabled). An unchanged poll returns the same state, so Cytoscape is not touched; a terminal status from the poll wins over a stale live `running`. Owner check via `/api/me` (one extra fetch); viewers get no wheel; the avatar shows the signed-in login. Steer errors show inline (`.steer-error`).
+- **Test hooks:** `li[data-node-id]` in the node list; `window.__ahoyNodePos(id)` only in non-production builds (verified absent from the prod bundle).
+- **Screens.** Sign-in and home have no sketch; derived from DESIGN.md. The repo picker is the `start.html` right-hand panel (flat, no scrim); "Create session" is now "Open repo". Not built (no backend support): the first-question box, per-repo descriptions, the branch dropdown (free-text field kept). The keyboard "Nodes (N)" list stays docked under the canvas where the sketch has the inset strip, until that strip exists. The error panel lacks "What failed" / "What you can do"; the invalid-ref line has no line count.
+- **E2E.** Criterion 6 is measured on the Graph-nodes list row (same React commit as the canvas dot). Criterion 13 compares UI id/kind sets and the API's `(id, parent_id, kind)`. Only one Playwright run at a time: parallel runs collide on port 5174 and database `ahoy_e2e`.
+
+### Follow-ups
+- **Done (row 4.11, user-approved API change, Opus-reviewed):** `GET /api/sessions/{id}` sends a strong `ETag` (first 32 hex of sha256 over the exact body bytes), `Cache-Control: private, no-cache` and `Vary: Cookie`; a matching `If-None-Match` (lists, `*`, `W/` compared weakly) gives a bodiless 304. `authorize()` runs first, so a revoked viewer with a valid tag gets 404. The body is now serialized via `JSONResponse(model_dump(mode="json"))`. The frontend's `api.getIfChanged` (`cache: 'no-store'`) keeps one ETag per session; a 304 skips the merge and causes no re-render. Accepted nits: HEAD answers 405 (app-wide), an empty list element in `If-None-Match` is treated as malformed (costs a 200, never a wrong 304), and 404/401 carry no `Cache-Control`. Gate: backend 1107 passed / 8 skipped, frontend 152, E2E 19.
+- Visual polish left: wheel hint/footer are checked in unit tests and screenshots, but the pulse on two nodes at once and the Explore… ring have not been seen in a real browser with real directions (the mock waypoint has one next move).
+- T15 wires Allow blocked… (replace the wheel's placeholder body). T52 renames Show code → Show source and adds Learn….

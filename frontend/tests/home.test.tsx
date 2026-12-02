@@ -96,7 +96,7 @@ async function openPicker(): Promise<void> {
 async function pickRepo(): Promise<void> {
   const dialog = within(screen.getByRole('dialog'))
   fireEvent.click(await dialog.findByRole('button', { name: /fixture\/demo/ }))
-  fireEvent.click(dialog.getByRole('button', { name: 'Create session' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Open repo' }))
 }
 
 describe('session list', () => {
@@ -233,5 +233,38 @@ describe('sign-in and sign-out', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/signin'))
     expect(calls('POST', '/auth/logout')).toHaveLength(1)
+  })
+
+  describe('avatar menu keyboard and dismissal', () => {
+    async function openMenu(): Promise<HTMLElement> {
+      render(<App pathname="/" />)
+      const btn = await screen.findByRole('button', { name: /alice/ })
+      btn.focus()
+      fireEvent.click(btn)
+      return btn
+    }
+
+    it('focuses the first item on open and Arrow keys move between items', async () => {
+      await openMenu()
+      const item = screen.getByRole('menuitem', { name: 'Sign out' })
+      expect(document.activeElement).toBe(item)
+      fireEvent.keyDown(item, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(item) // one item: wraps to itself
+      fireEvent.keyDown(item, { key: 'ArrowUp' })
+      expect(document.activeElement).toBe(item)
+    })
+
+    it('Escape closes and returns focus to the button', async () => {
+      const btn = await openMenu()
+      fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Sign out' }), { key: 'Escape' })
+      expect(screen.queryByRole('menu')).toBeNull()
+      expect(document.activeElement).toBe(btn)
+    })
+
+    it('a click outside closes it', async () => {
+      await openMenu()
+      fireEvent.mouseDown(document.body)
+      expect(screen.queryByRole('menu')).toBeNull()
+    })
   })
 })

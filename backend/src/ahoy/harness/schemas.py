@@ -231,11 +231,12 @@ class SteerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     parent_id: UUID  # a waypoint or error node of the session
-    wedge: str
+    wedge: Annotated[str, StringConstraints(min_length=1, max_length=32, pattern=r"^[a-z_]+$")]
     instruction: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
     ]
-    allow_command: str | None = None  # stored on the step; used from T13 on
+    # stored on the step; used from T13 on
+    allow_command: Annotated[str, StringConstraints(max_length=2000)] | None = None
 
 
 class Steer(BaseModel):

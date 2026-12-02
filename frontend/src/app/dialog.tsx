@@ -1,12 +1,19 @@
 import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 
-/** Modal dialog: focus moves in on open, Esc closes, focus returns to the opener on close. */
+/**
+ * Flat side panel (no scrim). Focus moves in on open, Esc closes, focus returns to the opener on
+ * close. Only a `modal` panel traps Tab; the repo picker leaves the page beside it reachable.
+ */
 export function Dialog({
   title,
+  heading,
+  modal = false,
   onClose,
   children,
 }: {
   title: string
+  heading?: string
+  modal?: boolean
   onClose: () => void
   children: ReactNode
 }): ReactElement {
@@ -26,7 +33,7 @@ export function Dialog({
         onCloseRef.current()
         return
       }
-      if (e.key !== 'Tab' || !node) return
+      if (e.key !== 'Tab' || !node || !modal) return
       const items = [
         ...node.querySelectorAll<HTMLElement>(
           'input:not([disabled]), button:not([disabled]), a[href], select, textarea',
@@ -55,21 +62,19 @@ export function Dialog({
       document.removeEventListener('keydown', onKey)
       opener?.focus?.()
     }
-  }, [])
+  }, [modal])
 
   return (
-    <div className="backdrop">
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        className="dialog"
-      >
-        <h2>{title}</h2>
-        {children}
-      </div>
-    </div>
+    <aside
+      ref={ref}
+      role="dialog"
+      aria-modal={modal}
+      aria-label={title}
+      tabIndex={-1}
+      className="newpanel"
+    >
+      <h2>{heading ?? title}</h2>
+      {children}
+    </aside>
   )
 }

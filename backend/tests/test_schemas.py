@@ -228,3 +228,24 @@ def test_replayable_event_types_are_the_node_bearing_events() -> None:
         if "node" in t.model_fields
     }  # fmt: skip
     assert node_bearing == s.REPLAYABLE_EVENT_TYPES
+
+
+def _steer(**over: Any) -> dict[str, Any]:
+    return {"parent_id": str(uuid4()), "wedge": "deeper", "instruction": "i", **over}
+
+
+@pytest.mark.parametrize("wedge", ["", "a" * 33, "Deeper", "a-b"])
+def test_steer_request_rejects_bad_wedge(wedge: str) -> None:
+    with pytest.raises(ValidationError):
+        s.SteerRequest.model_validate(_steer(wedge=wedge))
+
+
+def test_steer_request_rejects_long_allow_command() -> None:
+    with pytest.raises(ValidationError):
+        s.SteerRequest.model_validate(_steer(allow_command="x" * 2001))
+
+
+@pytest.mark.parametrize("wedge", ["overview", "zoom_out", "a" * 32])
+def test_steer_request_accepts_valid(wedge: str) -> None:
+    r = s.SteerRequest.model_validate(_steer(wedge=wedge, allow_command="x" * 2000))
+    assert r.wedge == wedge

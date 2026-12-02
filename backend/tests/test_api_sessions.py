@@ -16,6 +16,7 @@ from uuid import UUID
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahoy.api import sessions as api_sessions
@@ -26,6 +27,7 @@ from ahoy.github.mock import MockGitHub
 from ahoy.harness.schemas import User
 from ahoy.store import auth as auth_store
 from ahoy.store import repo
+from ahoy.store.models import SessionRow
 from conftest import MakeSession
 from test_api_repos import CSRF, gh_of, make_api_app, signed_in
 
@@ -536,3 +538,98 @@ async def test_get_session_owner_shared_stranger(
         assert (await bob.get(f"/api/sessions/{unshared.id}")).status_code == 404
         assert (await mallory.get(f"/api/sessions/{shared.id}")).status_code == 404
         assert (await alice.get(f"/api/sessions/{UUID(int=1)}")).status_code == 404
+
+
+# --- ETag / 304 on GET /api/sessions/{id} (spec/sources.md -> API) ---------------------
+
+
+async def test_get_session_etag_and_304(
+    app: FastAPI, db: AsyncSession, make_session: MakeSession
+) -> None:
+    async with AsyncExitStack() as stack:
+        alice = await signed_in(stack, app, "alice")
+        session = await make_session(await user_of(db, alice))
+        url = f"/api/sessions/{session.id}"
+        first = await alice.get(url)
+        assert first.status_code == 200
+        etag = first.headers["etag"]
+        assert etag.startswith('"') and etag.endswith('"') and not etag.startswith("W/")
+        assert first.headers["cache-control"] == "private, no-cache"
+        assert first.headers["vary"] == "Cookie"
+        assert etag == api_sessions.body_etag(first.content)
+
+        again = await alice.get(url, headers={"If-None-Match": etag})
+        assert again.status_code == 304 and again.content == b""
+        assert again.headers["etag"] == etag
+        assert again.headers["cache-control"] == "private, no-cache"
+        assert again.headers["vary"] == "Cookie"
+        for name in ("content-security-policy", "x-content-type-options", "referrer-policy"):
+            assert name in again.headers
+
+        for header in (f'"x", {etag}', "*", f"W/{etag}", f'W/"x" , W/{etag}'):
+            got = await alice.get(url, headers={"If-None-Match": header})
+            assert got.status_code == 304, header
+        for header in ("garbage", etag[:-1], f"{etag},,", '"x"', ""):
+            got = await alice.get(url, headers={"If-None-Match": header})
+            assert got.status_code == 200, header
+            assert got.headers["etag"] == etag and got.json() == first.json()
+
+
+async def test_get_session_etag_changes_with_the_session(
+    app: FastAPI, db: AsyncSession, make_session: MakeSession
+) -> None:
+    async with AsyncExitStack() as stack:
+        alice = await signed_in(stack, app, "alice")
+        owner = await user_of(db, alice)
+        session = await make_session(owner)
+        url = f"/api/sessions/{session.id}"
+        etags = [(await alice.get(url)).headers["etag"]]
+
+        async def changed() -> None:
+            got = await alice.get(url, headers={"If-None-Match": etags[-1]})
+            assert got.status_code == 200
+            assert got.headers["etag"] not in etags
+            etags.append(got.headers["etag"])
+
+        root = (await repo.load_nodes(db, session.id))[0]
+        step = await repo.create_step(
+            db,
+            session_id=session.id,
+            parent_node_id=root.id,
+            steered_by=owner.id,
+            wedge="explain",
+            instruction="",
+            mode="read_only",
+            provider="mock",
+            model="mock",
+        )
+        await changed()  # a new step
+        await repo.start_step(db, step.id)
+        await changed()  # a step status
+        await repo.mark_interrupted(db, step.id)
+        await changed()  # a new node (and the step closes)
+        await db.execute(update(SessionRow).where(SessionRow.id == session.id).values(shared=True))
+        await changed()  # shared
+        await repo.set_session_status(db, session.id, "failed", "x")
+        await changed()  # the session status
+
+
+async def test_get_session_etag_never_skips_authz(
+    app: FastAPI, db: AsyncSession, make_session: MakeSession
+) -> None:
+    async with AsyncExitStack() as stack:
+        alice = await signed_in(stack, app, "alice")
+        bob = await signed_in(stack, app, "bob")
+        mallory = await signed_in(stack, app, "mallory")
+        session = await make_session(await user_of(db, alice))
+        url = f"/api/sessions/{session.id}"
+        etag = (await alice.get(url)).headers["etag"]
+        for client in (bob, mallory):  # unshared non-owner, stranger
+            for header in (etag, "*"):
+                got = await client.get(url, headers={"If-None-Match": header})
+                assert got.status_code == 404 and "etag" not in got.headers
+        anon = await stack.enter_async_context(
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
+        )
+        got = await anon.get(url, headers={"If-None-Match": etag})
+        assert got.status_code == 401 and "etag" not in got.headers

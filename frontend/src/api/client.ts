@@ -102,24 +102,30 @@ async function readDetail(res: Response): Promise<unknown> {
   }
 }
 
-async function request<P extends keyof paths, M extends Method>(
-  method: M,
-  path: P,
-  options: {
-    path?: Record<string, unknown> | undefined
-    query?: Record<string, unknown> | undefined
-    body?: unknown
-  } = {},
-): Promise<ResponseBody<P, M>> {
+type RawOptions = {
+  path?: Record<string, unknown> | undefined
+  query?: Record<string, unknown> | undefined
+  body?: unknown
+}
+
+/** Sends the request; a 401 sends the browser to sign-in. Errors other than 401 are left to the caller. */
+async function send(
+  method: Method,
+  path: string,
+  options: RawOptions,
+  extra: { headers?: Record<string, string>; cache?: RequestCache } = {},
+): Promise<Response> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Ahoy-CSRF': '1',
+    ...extra.headers,
   }
   const init: RequestInit = {
     method: method.toUpperCase(),
     credentials: 'same-origin',
     headers,
   }
+  if (extra.cache) init.cache = extra.cache
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json'
     init.body = JSON.stringify(options.body)
@@ -129,17 +135,56 @@ async function request<P extends keyof paths, M extends Method>(
     if (window.location.pathname !== SIGNIN_PATH) window.location.assign(SIGNIN_PATH)
     throw new ApiError(401, await readDetail(res))
   }
-  if (!res.ok) throw new ApiError(res.status, await readDetail(res))
-  if (res.status === 204) return undefined as ResponseBody<P, M>
+  return res
+}
+
+async function readJson<T>(res: Response): Promise<T> {
   const text = await res.text()
   try {
-    return JSON.parse(text) as ResponseBody<P, M>
+    return JSON.parse(text) as T
   } catch {
     throw new ApiError(
       res.status,
       `expected JSON response, got ${text === '' ? 'empty body' : 'non-JSON body'}`,
     )
   }
+}
+
+async function request<P extends keyof paths, M extends Method>(
+  method: M,
+  path: P,
+  options: RawOptions = {},
+): Promise<ResponseBody<P, M>> {
+  const res = await send(method, path, options)
+  if (!res.ok) throw new ApiError(res.status, await readDetail(res))
+  if (res.status === 204) return undefined as ResponseBody<P, M>
+  return readJson<ResponseBody<P, M>>(res)
+}
+
+export type Conditional<T> =
+  { notModified: true } | { notModified: false; data: T; etag: string | null }
+
+/**
+ * A conditional GET: sends `If-None-Match: etag` when given, and returns `{notModified: true}`
+ * on 304, else the data and the response's ETag. Opt-in; only for routes that send an ETag.
+ */
+export async function getIfChanged<P extends PathsFor<'get'>>(
+  path: P,
+  options: RequestOptions<P, 'get'>,
+  etag: string | null,
+): Promise<Conditional<ResponseBody<P, 'get'>>> {
+  const res = await send('get', path, options as RawOptions, {
+    headers: etag ? { 'If-None-Match': etag } : {},
+    // `no-store`: the app's own If-None-Match is the only revalidation. With the server's
+    // `no-cache`, the default fetch cache could revalidate by itself and hand us a cached 200
+    // for the server's 304, so the code would re-parse and re-merge an unchanged body and,
+    // worse, a 304 we asked for could never reach us.
+    cache: 'no-store',
+  })
+  if (res.status === 304) return { notModified: true }
+  if (!res.ok) throw new ApiError(res.status, await readDetail(res))
+  const data = await readJson<ResponseBody<P, 'get'>>(res)
+  return { notModified: false, data, etag: res.headers.get('ETag') }
 }
 
 function verb<M extends Method>(method: M) {

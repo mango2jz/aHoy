@@ -2,7 +2,14 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app/app'
 
-vi.mock('../src/graph/graph-view', () => ({ GraphView: () => <div data-testid="graph" /> }))
+// Every GraphView render's props, so a test can tell whether a poll re-rendered the graph.
+const graphProps = vi.hoisted(() => [] as { nodes: unknown }[])
+vi.mock('../src/graph/graph-view', () => ({
+  GraphView: (p: { nodes: unknown }) => {
+    graphProps.push(p)
+    return <div data-testid="graph" />
+  },
+}))
 
 class FakeES {
   static all: FakeES[] = []
@@ -52,15 +59,24 @@ const base = {
   steps: [],
 }
 
+// /api/me (fetched once per session page, for the owner check) is answered separately, so
+// fetchMock sees, and its call counts count, only the session requests.
+const meFetch = vi.fn(() => Promise.resolve(json({ id: 'u1', login: 'alice', avatar_url: '' })))
+
 beforeEach(() => {
+  graphProps.length = 0
   fetchMock.mockReset()
+  meFetch.mockClear()
   FakeES.all = []
   vi.stubGlobal('EventSource', FakeES)
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (url: RequestInfo | URL, init?: RequestInit) =>
+    String(url) === '/api/me' ? meFetch() : fetchMock(url, init),
+  )
 })
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  Reflect.deleteProperty(document, 'visibilityState')
 })
 
 describe('session page', () => {
@@ -180,5 +196,116 @@ describe('session page', () => {
     expect(items.filter((t) => t === 'Live answer')).toHaveLength(1)
     expect(items.filter((t) => t === 'read_file')).toHaveLength(1)
     expect(FakeES.all).toHaveLength(1)
+  })
+
+  describe('ETag polling', () => {
+    const tagged = (body: unknown, etag: string): Response =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', ETag: etag },
+      })
+    const notModified = (): Response => new Response(null, { status: 304 })
+    const sent = (i: number): string | null =>
+      new Headers(fetchMock.mock.calls[i]![1]?.headers).get('If-None-Match')
+
+    // Hidden then visible: the ready poll re-fetches at once instead of after 3 s.
+    let visibility: DocumentVisibilityState = 'visible'
+    beforeEach(() => {
+      visibility = 'visible'
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => visibility,
+      })
+    })
+    const poll = async (): Promise<void> => {
+      const before = fetchMock.mock.calls.length
+      act(() => {
+        visibility = 'hidden'
+        document.dispatchEvent(new Event('visibilitychange'))
+        visibility = 'visible'
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBe(before + 1))
+      await act(async () => {})
+    }
+    const node = (title: string) => ({
+      id: title,
+      kind: 'waypoint',
+      parent_id: null,
+      waypoint: { title },
+    })
+
+    it('sends If-None-Match, keeps state on 304 and updates on a later 200', async () => {
+      fetchMock
+        .mockResolvedValueOnce(tagged({ ...base, status: 'ready', nodes: [node('One')] }, '"e1"'))
+        .mockResolvedValueOnce(notModified())
+        .mockResolvedValueOnce(
+          tagged({ ...base, status: 'ready', nodes: [node('One'), node('Two')] }, '"e2"'),
+        )
+        .mockResolvedValueOnce(notModified())
+      render(<App pathname="/s/s1" />)
+      expect(await screen.findByText('One')).toBeTruthy()
+      await act(async () => {})
+      expect(sent(0)).toBeNull()
+      expect(fetchMock.mock.calls[0]![1]?.cache).toBe('no-store')
+
+      const renders = graphProps.length
+      const nodes = graphProps.at(-1)!.nodes
+      await poll()
+      expect(sent(1)).toBe('"e1"')
+      expect(graphProps.length).toBe(renders) // a 304 re-renders nothing
+      expect(graphProps.at(-1)!.nodes).toBe(nodes)
+
+      await poll()
+      expect(sent(2)).toBe('"e1"')
+      expect(await screen.findByText('Two')).toBeTruthy()
+      expect(graphProps.at(-1)!.nodes).not.toBe(nodes)
+
+      await poll()
+      expect(sent(3)).toBe('"e2"')
+      expect(screen.getByText('Two')).toBeTruthy()
+    })
+
+    it('keeps the ETag per session id', async () => {
+      fetchMock.mockImplementation((url) => {
+        const b = String(url).endsWith('/a')
+        return Promise.resolve(
+          tagged(
+            {
+              ...base,
+              id: b ? 'a' : 'b',
+              status: 'ready',
+              nodes: [node(b ? 'A title' : 'B title')],
+            },
+            b ? '"ea"' : '"eb"',
+          ),
+        )
+      })
+      render(<App />)
+      act(() => {
+        window.history.pushState(null, '', '/s/a')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      expect(await screen.findByText('A title')).toBeTruthy()
+      await poll()
+      act(() => {
+        window.history.pushState(null, '', '/s/b')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      expect(await screen.findByText('B title')).toBeTruthy()
+      await act(async () => {})
+      const detailCalls = (): (string | null)[][] =>
+        fetchMock.mock.calls
+          .filter(([u]) => String(u).startsWith('/api/sessions/'))
+          .map(([u, i]) => [String(u), new Headers(i?.headers).get('If-None-Match')])
+      expect(detailCalls()).toEqual([
+        ['/api/sessions/a', null],
+        ['/api/sessions/a', '"ea"'],
+        ['/api/sessions/b', null], // never a's tag
+      ])
+      await poll()
+      expect(detailCalls()[3]).toEqual(['/api/sessions/b', '"eb"'])
+      window.history.replaceState(null, '', '/')
+    })
   })
 })

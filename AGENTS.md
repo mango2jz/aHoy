@@ -1,50 +1,73 @@
 # aHoy
 
-**Generated:** 2026-11-24 · **Updated:** 2026-11-24
+**Generated:** 2026-11-24 · **Updated:** 2026-12-02
 
 ## Purpose
 
-aHoy is a steerable agent harness. The human is the "captain" and steers an LLM through a codebase by holding the mouse on graph nodes to open a radial steering wheel. Every explanation becomes a node in a branchable tree, laid out like the Obsidian graph view, and every tool call is shown as a dot on the route.
+aHoy is a steerable agent harness. The human is the "captain" and steers an LLM through any bounded source (a GitHub repo, a web page or paper, or a PDF) by holding the mouse on graph nodes to open a radial steering wheel. Every session starts with a known-knowns intake: the model proposes the claims the source relies on, and the captain marks what they know before the Overview. Every explanation becomes a node in a branchable tree, laid out like the Obsidian graph view, and every tool call is shown as a dot on the route.
 
-**Status: pre-code.** The spec is v5.1 (draft, waiting for approval): v4 was approved 2026-11-24, and v5 turns aHoy into a hosted multi-user web app with GitHub sign-in, authorization and GitHub repo access. The plan and task list in `tasks/` match v5.1 (T1–T38, checkpoints A–G), revised after an architect review and two critic passes. No implementation exists yet.
+**Status:** the spec is v6.1, approved 2026-12-02 (v6.0 earlier that day, v5.1 before it): a hosted multi-user web app with GitHub sign-in, authorization, GitHub repos and documents (Link, Upload), and the known/unknown framework (intake, claims, checks, knowledge map); v6.1 adds the Explore… wedge (model directions in a second ring). Phases 1–3 (T1–T9, T12, T19–T23, T25, T26, T31–T38) are built and reviewed; Checkpoint C was committed on 2026-11-30 ("checkpoint C: github login, initial node layouts"), but its checks in `tasks/plan.md` → Checkpoint C (CI, real GitHub + Gemini, readability review) are not ticked yet. Phases 4–7 (T10, T11, T13–T18, T24, T27–T30) are next. v6 is Phase 8 (T39–T58, Checkpoint H); it starts after Checkpoint C and needs T24 and T28. `tasks/build-status.md` records what was built and every deviation.
 
 ## Key Files
 
 | File | Description |
 |------|-------------|
-| `SPEC.md` | The spec (v5.1 draft, waiting for approval). It is the source of truth for decisions D1–D17, the user stories, the architecture, authentication, authorization, GitHub integration, the sandbox, the data models, the API sketch, the system prompt draft, the boundaries and the 14 success criteria |
+| `SPEC.md` | The **core** spec (v6.1, approved 2026-12-02): objective, decisions D1–D24, user-story index, non-goals, architecture and its invariants, the data model and DB roles, the boundaries and the 21 success criteria. It also maps every old "SPEC → Section" reference to its new file |
+| `spec/` | One slice per capability: `auth.md`, `github.md`, `sources.md`, `sandbox.md`, `harness.md`, `steering.md`, `claims.md`, `platform.md` (each with its design, API rows, UI and tests), plus `changelog.md` and `open-questions.md` |
+| `docs/research/epistemic-framework.md` | The research note behind v6 (cited in SPEC.md as R§n and In) |
+| `DESIGN.md` | The **UI design system** ("The Phylogeny Figure"): colors (OKLCH tokens), typography, layout, shapes, components, named rules and Do's/Don'ts. **Binding for every UI change** (see UI Rules below) |
+| `design/sketch/` | The static HTML **UI reference**: `index.html` (hub), `main.html` (workspace, wheel live), `start.html` (first run), `blocked.html`, `error.html`, `settings.html`, plus `sketch.css` (the token values) and `chart.js` (chart and wheel drawing, synthetic data). Open these for how a screen should look; do not copy them into the app as-is |
 
 ## Subdirectories
 
 | Directory | Purpose |
 |-----------|---------|
-| `tasks/` | The implementation plan and the 38-task checklist (see `tasks/AGENTS.md`) |
+| `tasks/` | The implementation plan (index, dependency graph, checkpoints), one task file per capability (58 tasks in all) and the build status (see `tasks/AGENTS.md`) |
 
-Planned, but not created yet (see `SPEC.md` → Project Structure):
-- `backend/`: Python FastAPI app with the whole harness
-- `frontend/`: React + TypeScript UI only
-- `.env.example`
+| `backend/` | Python FastAPI app with the whole harness |
+| `frontend/` | React + TypeScript UI only; every screen follows `DESIGN.md` and the `design/sketch/` examples |
+| `design/` | `sketch/`: the static HTML screens that show the target look (see UI Rules) |
+| `docs/research/` | Research notes; `epistemic-framework.md` is the basis for v6 |
 
 ## For AI Agents
 
 ### Working In This Directory
-- **Read `SPEC.md` before any change.** If a decision changes, update the spec first, then the code.
-- **Pick work from `tasks/todo.md` in dependency order.** Check off acceptance criteria as you go. Stop at each **Checkpoint** for human review.
-- **The Python owner is still undecided** (plan.md Open Question 1). The user is learning Python and may want to write the harness core themselves: T5 (context builder), T6 (step loop) and T12 (gate); plan.md recommends option (c): the user writes T5, T6 and T12, and Claude writes every other Python task. **Ask before implementing those tasks.**
-- **Git repo on `main`, no commits yet.** Commit only when the user asks.
+- **Read the phase brief before any change: `SPEC.md` (core) + the 1–3 `spec/` slices the task's plan file names.** Do not load the other slices. If a decision changes, update the spec first (core or slice, see `SPEC.md` → How this spec is split), then the code.
+- **Pick work in dependency order** from `tasks/plan.md` (phase index, dependency graph) and the capability file it links to (`tasks/<capability>.md`). Check off acceptance criteria as you go. Stop at each **Checkpoint** (in `plan.md`) for human review.
+- **Subagents write all the Python**, the harness core included (plan.md Open Question 1 was settled as option (a); see `tasks/build-status.md`).
+- **Git repo on `main`.** Commit only when the user asks.
+- **Before any UI work** (a component, a screen, a style, an icon, copy shown on screen), read `DESIGN.md` and open the matching sketch in `design/sketch/` (see UI Rules).
+
+### UI Rules (from DESIGN.md, never break these)
+`DESIGN.md` is the source of truth for how the UI looks; `design/sketch/` shows it. If the two disagree, `DESIGN.md` wins; fix the sketch or ask. If a screen has no sketch, derive it from `DESIGN.md` and say so in the task notes. A change to the design itself goes into `DESIGN.md` first, then the code (same order as the spec).
+- **Screen → sketch:** workspace and wheel → `main.html`; first run / new session → `start.html`; blocked command → `blocked.html`; error waypoint → `error.html`; settings → `settings.html`. Tokens → `sketch.css`; chart and wheel geometry → `chart.js`; the hub is `index.html`.
+- **Use the tokens, never raw values.** Colors, type, spacing and radii come from `DESIGN.md` (mirrored in `sketch.css`) as CSS variables. No hard-coded hex or off-scale pixel values, no new typeface (only Atkinson Hyperlegible Next and Mono), no dark or cream ground.
+- **Cobalt (`route`) marks the active route and the act of steering only.** Not links, buttons, selection or any off-route mark.
+- **Red means error or Auto mode only** (Auto always carries its triangle glyph); **blocked is slate with a slash.** No other hue carries state.
+- **Numbers are mono.** Every count, step number, line number and time uses Atkinson Hyperlegible Mono with tabular figures; a waypoint's step number is the same in the chart, the path trail and the panel.
+- **No cards or boxes in the reading panel.** Hierarchy comes from type, 1px rules and the cobalt trail.
+- **Only the steering wheel floats.** No shadow on anything else.
+- **No nautical ornament** (anchors, ropes, ship wheels) and no dark-IDE / glowing-node-graph / chat-column look. The metaphor lives in the words.
+- **Cytoscape and the custom SVG wheel must reproduce the sketch's marks** (disc sizes, tool-call dots, knock-out strokes, labels), not Cytoscape's defaults.
+- **Done for UI work** means: compared side by side with the matching sketch at 1440 × 900, every focusable element shows the focus ring, and no Do/Don't in `DESIGN.md` is broken. Say which sketch you compared against.
+- **Never ship the sketch files.** They use synthetic data (the fake repo "pocketwiki") and load fonts from Google Fonts; the app self-hosts its fonts.
 
 ### Architecture Invariants (from SPEC.md, never break these)
 - **All agent logic lives in the Python backend.** The frontend only renders and calls the API.
 - **Pydantic models are the single source of truth.** TypeScript types are generated with `npm run gen:types` and never hand-written.
-- **Every access to a session, its nodes, files or events goes through `authorize()`** (`authz.py`). Owner steers; viewers of a shared session only read; everyone must currently have GitHub read access to the repo (≤5 min cache). Unseeable sessions return 404.
+- **Every access to a session, its nodes, files or events goes through `authorize()`** (`authz.py`). Owner steers; viewers of a shared session only read; for repo sessions everyone must currently have GitHub read access to the repo (≤5 min cache); document sessions are owner-only. Unseeable sessions return 404.
 - **Auth is GitHub App sign-in.** Opaque cookie (`__Host-ahoy_sid` in prod, `ahoy_sid` in dev/test), stored only as a hash. Mock sign-in (`/auth/mock/login`) exists only with `--github mock` in dev/test. State-changing requests need `Origin == APP_ORIGIN` and `X-Ahoy-CSRF: 1`.
-- **The GitHub App has `Contents: read` + `Metadata: read` only.** aHoy never writes to GitHub. Sessions are pinned to a commit SHA.
+- **The GitHub App has `Contents: read` + `Metadata: read` only.** aHoy never writes to GitHub. Repo sessions are pinned to a commit SHA; document sessions to the SHA-256 of their bytes.
 - **Every shell command runs in the per-step sandbox container** via `ahoy-runner` (gVisor in prod/CI, runc in macOS dev; no network, empty env, read-only `/repo`, Auto mode works on a tmpfs copy). No GitHub token or secret ever enters it. Denylisted files are stripped from every snapshot.
 - **Every steer is a `steps` row**; nodes carry `step_id`. Repo access is checked by numeric repo id.
-- **A step never pauses to ask the captain.** It always ends in exactly one waypoint or error node.
+- **A step never pauses to ask the captain.** It always ends in exactly one waypoint, intake or error node.
 - **A node's context is built only from its own path from the root.** Sibling branches must never leak into it.
 - **Graph nodes are append-only**, enforced by Postgres grants (no `UPDATE`/`DELETE` for `ahoy_app`). Only whole-session or whole-account purge, via `purge_sessions()`. Roles come from `deploy/db/bootstrap.sh`; Alembic runs as `ahoy_owner`.
 - **The command mode is a per-user setting** (Read-only / Safe / Auto), separate from the wheel. The denylist (`.env*`, `*.pem`, `*.key`, `id_*`) and the scrubbed shell environment apply in every mode.
+- **Claim status is derived per path, never stored.** Claims and claim events are append-only (no `UPDATE`/`DELETE` for `ahoy_app`); a claim's status comes only from events on the node's own root path, so a check in one branch never changes a sibling branch's context or view. Declared is never validated; `validated` needs two passes.
+- **Document sessions are owner-only and have no shell.** No sharing (422), 404 for everyone else, no repo check; document tools only, `mode = "read_only"`, no sandbox step container.
+- **The model has no network tool.** A source is fetched or uploaded once, at session creation. The URL fetcher (`sources/fetch.py`) is the only new outbound path: http/https on 80/443, every resolved address public, connect to the checked IP, no proxies, checked redirects, size and time caps. A Link URL is never logged and never enters model context.
+- **Parsers run only in the `ahoy-extract` container** (no network, only the input file mounted, no secrets, 60 s wall-clock kill). Original documents are never served to the browser; extracted text is rendered as plain text.
 - **Secrets (`GEMINI_API_KEY`, GitHub App key/secrets, `TOKEN_ENCRYPTION_KEY`) live only in the backend environment.** They never reach the browser, the sandbox, the model, logs, or the DB in plaintext. GitHub user tokens are stored AES-GCM encrypted.
 
 ### Testing Requirements

@@ -108,21 +108,16 @@ export function RepoPicker({
 
   if (notice && picked) {
     return (
-      <Dialog key="notice" title="Private repository" onClose={() => setNotice(false)}>
+      <Dialog key="notice" title="Private repository" modal onClose={() => setNotice(false)}>
         <p>
-          <strong>{picked.full_name}</strong> is private. To explain it, aHoy sends its code to
-          Google Gemini. Only continue if you are allowed to share this code with Google.
+          <code>{picked.full_name}</code> is private. To explain it, aHoy sends its code to Google
+          Gemini. Only continue if you are allowed to share this code with Google.
         </p>
         <div className="actions">
-          <button
-            type="button"
-            className="primary"
-            disabled={busy}
-            onClick={() => void acknowledge()}
-          >
+          <button type="button" className="btn" disabled={busy} onClick={() => void acknowledge()}>
             I understand
           </button>
-          <button type="button" onClick={() => setNotice(false)}>
+          <button type="button" className="btn quiet" onClick={() => setNotice(false)}>
             Cancel
           </button>
         </div>
@@ -135,82 +130,112 @@ export function RepoPicker({
   )
 
   return (
-    <Dialog key="picker" title="New session" onClose={onClose}>
-      {loadError && <p role="alert">Could not load your repositories. Try again.</p>}
-      {repos === null && !loadError && <p>Loading repositories...</p>}
-      {repos !== null && repos.length === 0 && (
-        <p>
-          No repositories yet.{' '}
-          <a href={installUrl} rel="noopener noreferrer">
-            Install on GitHub
-          </a>{' '}
-          and choose the repos aHoy may read.
+    <Dialog key="picker" title="New session" heading="Open a repo" onClose={onClose}>
+      <form
+        className="newform"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit()
+        }}
+      >
+        <p className="intro">
+          aHoy reads one commit of a repo and charts it, starting with an Overview. It never writes
+          to GitHub.
         </p>
-      )}
-      {repos !== null && repos.length > 0 && !picked && (
-        <>
-          <label>
-            Search repositories
-            <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} />
-          </label>
-          <ul className="repos">
-            {shown.map((r) => (
-              <li key={r.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPicked(r)
-                    setRef(r.default_branch)
-                    setError(null)
-                  }}
-                >
-                  {r.full_name}
-                  {r.private && <span className="badge">Private</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {shown.length === 0 && <p>No repositories match.</p>}
-        </>
-      )}
-      {picked && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            void submit()
-          }}
-        >
-          <p>
-            <strong>{picked.full_name}</strong>
+        {loadError && (
+          <p role="alert" className="err-text">
+            Could not load your repositories. Try again.
           </p>
-          <label>
-            Branch, tag or SHA
-            <input type="text" value={ref} onChange={(e) => setRef(e.target.value)} />
-          </label>
-          <div className="actions">
-            <button type="submit" className="primary" disabled={busy}>
-              Create session
-            </button>
-            <button type="button" onClick={() => setPicked(null)}>
-              Back
-            </button>
+        )}
+        {repos === null && !loadError && <p className="quiet">Loading repositories...</p>}
+        {repos !== null && repos.length === 0 && (
+          <p className="help">
+            No repositories yet.{' '}
+            <a className="link" href={installUrl} rel="noopener noreferrer">
+              Install on GitHub
+            </a>{' '}
+            and choose the repos aHoy may read.
+          </p>
+        )}
+        {repos !== null && repos.length > 0 && (
+          <div className="field">
+            <label htmlFor="repo-search">Search repositories</label>
+            <div className="searchbox">
+              <svg className="ic" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.2" />
+                <path d="m10.2 10.2 3.3 3.3" />
+              </svg>
+              <input
+                id="repo-search"
+                className="input"
+                type="search"
+                placeholder="Search the repos aHoy can read"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </div>
+            <ul className="repos">
+              {shown.map((r) => (
+                <li key={r.id}>
+                  <button
+                    type="button"
+                    className="repo-row"
+                    aria-pressed={picked?.id === r.id}
+                    onClick={() => {
+                      setPicked(r)
+                      setRef(r.default_branch)
+                      setError(null)
+                    }}
+                  >
+                    <span className="radio" aria-hidden="true" />
+                    <code>{r.full_name}</code>
+                    <span className="aside">{r.private ? 'Private' : 'Public'}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {shown.length === 0 && <p className="quiet">No repositories match.</p>}
           </div>
-        </form>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {repos !== null && repos.length > 0 && installUrl && (
-        <p>
-          <a href={installUrl} rel="noopener noreferrer">
-            Install on GitHub
-          </a>{' '}
-          to add more repositories.
-        </p>
-      )}
-      <div className="actions">
-        <button type="button" onClick={onClose}>
-          Close
-        </button>
-      </div>
+        )}
+        {picked && (
+          <div className="field">
+            <label htmlFor="repo-ref">Branch, tag or SHA</label>
+            <input
+              id="repo-ref"
+              className="input m"
+              type="text"
+              autoComplete="off"
+              value={ref}
+              onChange={(e) => setRef(e.target.value)}
+            />
+            <p className="help">
+              The session stays pinned to that commit, even if the branch moves.
+            </p>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="err-text">
+            {error}
+          </p>
+        )}
+        {repos !== null && repos.length > 0 && installUrl && (
+          <p className="help">
+            Missing one?{' '}
+            <a className="link" href={installUrl} rel="noopener noreferrer">
+              Install on GitHub
+            </a>{' '}
+            to add more repositories.
+          </p>
+        )}
+        <div className="actions">
+          <button type="submit" className="btn" disabled={busy || !picked}>
+            Open repo
+          </button>
+          <button type="button" className="btn quiet" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </form>
     </Dialog>
   )
 }

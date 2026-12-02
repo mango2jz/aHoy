@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { ApiError, api } from '../api/client'
 import { AvatarMenu, type Me } from '../app/avatar-menu'
 import { navigate } from '../app/navigation'
+import { TopBar } from '../app/top-bar'
 import { RepoPicker } from './repo-picker'
 import { SessionList, type SessionOut } from './session-list'
 
@@ -38,43 +39,46 @@ export function HomePage(): ReactElement {
   }, [load])
 
   return (
-    <main className="home">
-      <header>
-        <h1>aHoy</h1>
-        {me && <AvatarMenu me={me} />}
-      </header>
-      <div className="toolbar">
-        <h2>Sessions</h2>
-        <button type="button" className="primary" onClick={() => setPicking(true)}>
-          New session
-        </button>
+    <div className="screen-page">
+      <TopBar>
+        <span className="owner">{me && <AvatarMenu me={me} />}</span>
+      </TopBar>
+      <div className={picking ? 'home-split open' : 'home-split'}>
+        <main className="home">
+          <div className="toolbar">
+            <h1>Sessions</h1>
+            <button type="button" className="btn" onClick={() => setPicking(true)}>
+              New session
+            </button>
+          </div>
+          {unavailable && (
+            <div role="alert" className="banner">
+              GitHub is unavailable right now, so your sessions cannot be listed.{' '}
+              <button type="button" className="btn quiet small" onClick={retry}>
+                Retry
+              </button>
+            </div>
+          )}
+          {loadFailed && (
+            <div role="alert" className="banner">
+              Could not load your sessions.{' '}
+              <button type="button" className="btn quiet small" onClick={retry}>
+                Retry
+              </button>
+            </div>
+          )}
+          {sessions && <SessionList sessions={sessions} onOpen={(id) => navigate(`/s/${id}`)} />}
+        </main>
+        {picking && (
+          <RepoPicker
+            onClose={() => setPicking(false)}
+            onCreated={(id) => {
+              setPicking(false)
+              navigate(`/s/${id}`)
+            }}
+          />
+        )}
       </div>
-      {unavailable && (
-        <div role="alert" className="banner">
-          GitHub is unavailable right now, so your sessions cannot be listed.{' '}
-          <button type="button" onClick={retry}>
-            Retry
-          </button>
-        </div>
-      )}
-      {loadFailed && (
-        <div role="alert" className="banner">
-          Could not load your sessions.{' '}
-          <button type="button" onClick={retry}>
-            Retry
-          </button>
-        </div>
-      )}
-      {sessions && <SessionList sessions={sessions} onOpen={(id) => navigate(`/s/${id}`)} />}
-      {picking && (
-        <RepoPicker
-          onClose={() => setPicking(false)}
-          onCreated={(id) => {
-            setPicking(false)
-            navigate(`/s/${id}`)
-          }}
-        />
-      )}
-    </main>
+    </div>
   )
 }

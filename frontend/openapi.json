@@ -717,6 +717,7 @@
           "allow_command": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -737,6 +738,9 @@
             "type": "string"
           },
           "wedge": {
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[a-z_]+$",
             "title": "Wedge",
             "type": "string"
           }
@@ -1198,7 +1202,7 @@
     },
     "/api/sessions/{id}": {
       "get": {
-        "description": "The session, all its nodes (oldest first) and its steps.",
+        "description": "The session, all its nodes (oldest first) and its steps, with a strong ETag.\n\n`load_session` (authorize) runs first, so a 304 never reaches anyone who would get 404.",
         "operationId": "get_session_api_sessions__id__get",
         "parameters": [
           {
@@ -1222,6 +1226,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified: `If-None-Match` matched the ETag"
           },
           "422": {
             "content": {

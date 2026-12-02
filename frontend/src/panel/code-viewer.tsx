@@ -97,27 +97,36 @@ export default function CodeViewer({
 
   return (
     <section className="code-viewer" aria-label={`Code: ${cite.path}`}>
-      <header>
-        <strong>
-          {cite.path}:{cite.start_line}-{cite.end_line}
-        </strong>
-        <button type="button" onClick={onClose}>
-          Close
-        </button>
-      </header>
-      {!current ? <p role="status">Loading code…</p> : null}
-      {current && 'error' in current ? <p role="alert">{current.error}</p> : null}
-      {file ? (
-        <>
+      <div className="codehead">
+        <h3>
+          <code>
+            {cite.path}:{cite.start_line}-{cite.end_line}
+          </code>
+        </h3>
+        {file ? (
           <a
             href={githubUrl(file.github_url, cite)}
             target="_blank"
             rel="noopener noreferrer nofollow"
           >
+            <svg className="ic" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6.5 3.5H3v9.5h9.5V9.5M9 2.8h4.2V7M13 3 7.5 8.5" />
+            </svg>
             Open on GitHub
           </a>
+        ) : null}
+        <button type="button" className="btn quiet small" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      {!current ? <p role="status">Loading code…</p> : null}
+      {current && 'error' in current ? <p role="alert">{current.error}</p> : null}
+      {file ? (
+        <>
           {file.truncated || file.clipped_lines > 0 ? (
-            <p role="note">Some of this file was shortened.</p>
+            <p role="note" className="help">
+              Some of this file was shortened.
+            </p>
           ) : null}
           <pre className="code-lines">
             <code>

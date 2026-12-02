@@ -23,10 +23,11 @@ export class ErrorBoundary extends Component<Props, { failed: boolean }> {
   render(): ReactNode {
     if (!this.state.failed) return this.props.children
     return (
-      <div role="alert">
+      <div role="alert" className="notice">
         <p>Couldn&apos;t load this part of the page.</p>
         <button
           type="button"
+          className="btn quiet"
           onClick={() => {
             this.props.onRetry?.()
             this.setState({ failed: false })
@@ -35,7 +36,7 @@ export class ErrorBoundary extends Component<Props, { failed: boolean }> {
           Retry
         </button>
         {this.props.onClose ? (
-          <button type="button" onClick={this.props.onClose}>
+          <button type="button" className="btn quiet" onClick={this.props.onClose}>
             Close
           </button>
         ) : null}

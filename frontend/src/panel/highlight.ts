@@ -1,5 +1,10 @@
 // Fine-grained shiki: core + JS regex engine + one theme, grammars loaded on demand.
-import { createHighlighterCore, type HighlighterCore, type ThemedToken } from 'shiki/core'
+import {
+  createCssVariablesTheme,
+  createHighlighterCore,
+  type HighlighterCore,
+  type ThemedToken,
+} from 'shiki/core'
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 
 type Loader = () => Promise<{ default: unknown }>
@@ -29,13 +34,15 @@ const LANGS: Record<string, { id: string; load: Loader }> = {
   cpp: { id: 'cpp', load: () => import('shiki/langs/cpp.mjs') },
 }
 
+const THEME = createCssVariablesTheme({ name: 'ahoy', variablePrefix: '--shiki-' })
+
 let highlighter: Promise<HighlighterCore> | null = null
 
 function getHighlighter(): Promise<HighlighterCore> {
   highlighter ??= (async () => {
-    const theme = (await import('shiki/themes/github-light.mjs')).default
+    // Token colors are CSS variables (--shiki-*), set from the DESIGN.md syntax tokens in app.css.
     return createHighlighterCore({
-      themes: [theme],
+      themes: [THEME],
       langs: [],
       engine: createJavaScriptRegexEngine(),
     })
@@ -56,7 +63,7 @@ export async function tokenize(code: string, path: string): Promise<ThemedToken[
   try {
     const h = await getHighlighter()
     await h.loadLanguage((await entry.load()).default as never)
-    return h.codeToTokens(code, { lang: entry.id, theme: 'github-light' }).tokens
+    return h.codeToTokens(code, { lang: entry.id, theme: 'ahoy' }).tokens
   } catch {
     return null
   }

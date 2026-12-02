@@ -1,0 +1,145 @@
+/* Steering wheel. Tokens only; the one lifted object in the app (DESIGN.md "Wheel lift"). */
+.wheel-root {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  font-family: var(--sans);
+}
+.wheel-menu,
+.wheel-menu svg {
+  position: absolute;
+  overflow: visible;
+}
+.wheel-menu {
+  pointer-events: none;
+}
+.wheel-menu [data-wheel-hit] {
+  pointer-events: auto;
+}
+.wheel-shadow-a {
+  flood-color: var(--ink);
+  flood-opacity: 0.16;
+}
+.wheel-shadow-b {
+  flood-color: var(--ink);
+  flood-opacity: 0.14;
+}
+.wheel-face {
+  fill: var(--paper);
+}
+.wheel-wedge {
+  fill: var(--paper);
+  stroke: none;
+}
+.wheel-wedge-empty {
+  fill: var(--chart);
+}
+.wheel-item {
+  cursor: pointer;
+  outline: none;
+}
+.wheel-item[aria-disabled='true'] {
+  cursor: default;
+}
+.wheel-item:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--focus-radius);
+}
+.wheel-item.is-active .wheel-wedge {
+  fill: var(--route-tint);
+  stroke: var(--route);
+  stroke-width: 1.6;
+}
+.wheel-sep {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+.wheel-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  fill: var(--ink);
+  text-anchor: middle;
+  user-select: none;
+}
+.wheel-ring .wheel-label {
+  font-size: var(--fs-caption);
+}
+.wheel-item[aria-disabled='true'] .wheel-label {
+  fill: var(--ink-4);
+}
+.wheel-item.is-active .wheel-label {
+  fill: var(--route);
+  paint-order: stroke;
+  stroke: var(--route-tint);
+  stroke-width: var(--sp-xs);
+  stroke-linejoin: round;
+}
+.wheel-hub {
+  fill: var(--chart);
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+.wheel-hub-dot {
+  fill: var(--route);
+}
+.wheel-hub-caption {
+  font-size: var(--fs-caption);
+  fill: var(--ink-3);
+  text-anchor: middle;
+}
+.wheel-ring-caption {
+  font-size: var(--fs-caption);
+  fill: var(--ink-3);
+  letter-spacing: 0.01em;
+}
+.wheel-hint {
+  position: absolute;
+  width: 340px;
+  text-align: center;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.wheel-hint p {
+  margin: 0;
+}
+.wheel-hint .wheel-hint-a {
+  color: var(--ink-2);
+}
+.wheel-hint-num {
+  color: var(--route);
+}
+.wheel-custom {
+  position: absolute;
+  width: 340px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-xxs);
+  font-size: var(--fs-caption);
+  color: var(--ink-3);
+}
+.wheel-custom input {
+  font: inherit;
+  font-size: var(--fs-body-list);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  padding: var(--sp-xs) var(--sp-sm);
+}
+.wheel-custom input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wheel-root *,
+  .wheel-root *::before,
+  .wheel-root *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

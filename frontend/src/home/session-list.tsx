@@ -36,14 +36,15 @@ export function SessionList({
   sessions: SessionOut[]
   onOpen: (id: string) => void
 }): ReactElement {
-  if (sessions.length === 0) return <p>No sessions yet. Start one with New session.</p>
+  if (sessions.length === 0)
+    return <p className="quiet">No sessions yet. Start one with New session.</p>
   return (
     <ul className="sessions">
       {sessions.map((s) => (
         <li key={s.id}>
           <button type="button" className="session-row" onClick={() => onOpen(s.id)}>
             <span className="repo">{s.repo_full_name}</span>
-            <span className="ref">{s.ref}</span>
+            <span className="ref num">{s.ref}</span>
             <code>{s.commit_sha.slice(0, 7)}</code>
             <span className={`status status-${s.status}`}>
               {s.status}
@@ -51,8 +52,10 @@ export function SessionList({
                 ? `: ${STATUS_REASONS[s.status_reason] ?? s.status_reason}`
                 : ''}
             </span>
-            <time dateTime={s.created_at}>{relativeTime(s.created_at)}</time>
-            {s.shared && <span className="badge">Shared</span>}
+            <time className="num" dateTime={s.created_at}>
+              {relativeTime(s.created_at)}
+            </time>
+            {s.shared && <span className="tag">Shared</span>}
           </button>
         </li>
       ))}

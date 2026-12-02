@@ -224,3 +224,24 @@ describe('error boundary', () => {
     expect(await screen.findByText('fine')).toBeTruthy()
   })
 })
+
+describe('SidePanel footer', () => {
+  it('names the step and the keys while the wheel is open, else the usual sentence', () => {
+    const { container, rerender } = render(
+      <SidePanel sessionId="s1" node={null} repo="o/r" sha="abc" steering={{ step: 3 }} />,
+    )
+    const foot = container.querySelector('.foot')!
+    expect(foot.textContent).toBe(
+      'Steering step 3 · Arrow keys pick a direction, Enter steers, Esc cancels.',
+    )
+    expect(foot.querySelector('.num')?.textContent).toBe('3')
+    rerender(
+      <SidePanel sessionId="s1" node={null} repo="o/r" sha="abc" steering={{ step: null }} />,
+    )
+    expect(container.querySelector('.foot')!.textContent).toBe(
+      'Steering · Arrow keys pick a direction, Enter steers, Esc cancels.',
+    )
+    rerender(<SidePanel sessionId="s1" node={null} repo="o/r" sha="abc" />)
+    expect(container.querySelector('.foot')!.textContent).toContain('The next step sees only')
+  })
+})

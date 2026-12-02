@@ -103,7 +103,7 @@ test.describe.serial('Phase 3: first steer end to end', () => {
     const picker = page.getByRole('dialog', { name: 'New session' })
     await picker.getByLabel('Search repositories').fill('public')
     await picker.getByRole('button', { name: /fixture\/public/ }).click()
-    await picker.getByRole('button', { name: 'Create session' }).click()
+    await picker.getByRole('button', { name: 'Open repo' }).click()
     await expect(page).toHaveURL(/\/s\/[^/]+$/)
     sessionId = page.url().split('/s/')[1]!
     const nodes = await openNodes(page)
@@ -279,8 +279,9 @@ test.describe.serial('Phase 3: first steer end to end', () => {
     expect(consoleErrors, consoleErrors.join('\n')).toEqual([])
   })
 
-  test.fixme('3b Live update without reload (no wheel yet)', () => {
-    // Phase 4: the page does not follow steps started elsewhere; the wheel steers in-page.
+  test('3b Live update without reload', () => {
+    // Steps started elsewhere (here: the API in test 3) are picked up by the page's 3 s
+    // re-fetch of the session and followed live, so their nodes appear without a reload.
     expect(liveUpdateError, 'page showed steer nodes without reload').toBe('')
   })
 })
