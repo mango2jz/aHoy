@@ -211,7 +211,7 @@ Overlays sit on the canvas at 16px from its edges: the figure key (panel letter,
 
 Spacing is a loose 4px-based rhythm of 4, 6, 8, 12, 16, 20 and 28px; 28px is the panel's side gutter. The chart graticule is a 120px grid.
 
-**Undefined:** responsive behavior, narrower windows and any breakpoints are not designed. The artifact is a fixed-size sketch.
+**Narrow window** (below 1100px wide, for example with browser DevTools docked): the chart fills the width and the reading panel becomes a side sheet over the chart's right edge, `min(480px, 100vw - 48px)` wide, with a 1px rule on its left and no shadow (the One Ply Rule still holds). A Panel icon button in the top bar shows and hides it (`aria-expanded`); selecting a node opens it, and Esc inside it closes it and returns focus to the button. At 1100px and wider nothing changes. The page never scrolls sideways down to 360px. The sketches stay fixed at 1440.
 
 ## Elevation & Depth
 
@@ -270,6 +270,8 @@ Calm segmented control, red only when it means it.
 - **Hover:** course-wash fill, 1.6px cobalt stroke, cobalt label semibold.
 - **Hub:** chart-colored with a rule ring, the current waypoint disc and "Release here to cancel".
 - The cursor rests in the hovered wedge, clear of its label; a two-line hint sits below the wheel.
+- **Hold ring:** while a press on a waypoint or error node is held, a 2.4px cobalt arc with round caps, 7px outside the disc, fills clockwise from 12 o'clock over the 300 ms hold (as in `main.html`). With reduced motion it shows whole at once. It is removed when the press moves or ends early, and when the wheel opens. Space opens the wheel without it.
+- **Dragging:** dragging a waypoint, error, blocked or root disc moves it (cursor `grab`, then `grabbing`); dragging the background pans; holding still for 300 ms opens the wheel instead. Tool-call dots move only with the layout. Dragged positions last for the open page, not across reloads. The layout leaves room for labels, so a label is never drawn under another disc.
 
 ### Path Trail (signature)
 - The route as a sounding line: the chart's active route drawn vertically. A thin cobalt line (1.4px at 45% opacity) carries one bead per tool call (2.3px radius, cobalt, with a 1px sheet rim, 7.5px pitch), so each segment's count can be read and its length scales with the calls (4, 3, 6 in the sketch). Waypoints are 10px cobalt points with a 2px sheet ring; step numbers in cobalt mono; titles as links; the steering verb in ink-3 at the right. The current row is ink, semibold, with an extra cobalt ring.

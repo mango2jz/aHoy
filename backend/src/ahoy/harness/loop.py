@@ -1,4 +1,4 @@
-"""The step loop (SPEC -> Agent step, steps 1-4): read-only tools, no pauses.
+"""The step loop (SPEC -> Agent step, steps 1-4): read tools and the gated shell, no pauses.
 
 `run_step` drives one admitted step from `running` to exactly one final node (a waypoint
 or an error node), written with `store.close_step` so the node and the step's closed
@@ -12,12 +12,16 @@ Errors. Tool refusals (`PathError`, `ToolError`, bad arguments) are tool output 
 model, not step errors. Anything else (provider, store, GitHub, a bug) ends the step in an
 error node with a short fixed text; exception text never reaches the node, since it can
 carry secrets. Cancellation ends the step in an error node and is then re-raised.
+
+Shell. Each `shell` call goes through the gate with the mode and allowlist captured at
+admission. A block is a `blocked` node and the step goes on; a run goes to the step's
+sandbox (`tools/shell.py`), started at the first run decision and ended in `run_step`'s
+`finally` whatever way the step ends. Runner failures are tool output (D3).
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -32,6 +36,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ahoy.github.http import GitHubError
 from ahoy.harness.context import ContextLimits, build_messages, load_system_prompt, repo_map
 from ahoy.harness.events import EventBus, node_event, node_seq, tool_started_seq
+from ahoy.harness.gate import Policy
+from ahoy.harness.gate import check as gate_check
 from ahoy.harness.schemas import (
     AnswerTurn,
     AnyTurn,
@@ -51,16 +57,24 @@ from ahoy.harness.schemas import (
 )
 from ahoy.providers.base import Message, Provider, ProviderError
 from ahoy.sandbox.paths import PathError, Snapshot
+from ahoy.sandbox.runner_client import snapshot_id_for
 from ahoy.store import repo as store
 from ahoy.store.repo import NotFoundError, StepClosedError, StepStateError
 from ahoy.tools import ToolError
 from ahoy.tools.fs import list_dir, read_file
 from ahoy.tools.search import search
+from ahoy.tools.shell import (
+    ShellClient,
+    StepSandbox,
+    clean_args,
+    clean_text,
+    model_output,
+    run_shell,
+)
 
 log = logging.getLogger("ahoy.loop")
 
 MAX_TOOL_TURNS = 15
-SHELL_UNAVAILABLE = "shell is not available yet"
 
 # User-safe error texts (never exception text).
 ERR_INVALID_TWICE: Final = "The model gave an invalid answer twice."
@@ -95,13 +109,17 @@ class StepContext:
 
     step: Step
     session: Session
-    mode: CommandMode  # owner's command mode at admission (no shell yet: unused)
-    allowlist: tuple[str, ...]  # owner's Safe-mode allowlist at admission (unused yet)
+    mode: CommandMode  # owner's command mode at admission
+    allowlist: tuple[str, ...]  # owner's Safe-mode allowlist at admission
     model: str
     provider: Provider
     snapshot_root: Path  # leased by the caller for the whole step
     limits: ContextLimits = field(default_factory=ContextLimits)
     max_tool_turns: int = MAX_TOOL_TURNS
+    # The sandbox runner; None (no AHOY_RUNNER_SOCKET) fails every shell call closed.
+    shell: ShellClient | None = None
+    # The command the owner approved with "Allow blocked…"; the loop runs it at most once.
+    pre_authorized: frozenset[str] = frozenset()
 
 
 # --- answer validation and code-ref checks ----------------------------------------------
@@ -212,6 +230,11 @@ def _format_read(result: Any) -> str:
     return "\n".join([head, *numbered])
 
 
+class _ShellArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command: StrictStr
+
+
 def run_tool(snapshot_root: Path, tool: str, args: dict[str, Any]) -> str:
     """Run a read-only tool synchronously; refusals come back as `error: ...` text.
 
@@ -301,6 +324,12 @@ class _Run:
     nodes: list[GraphNode] = field(default_factory=list)  # this step's tool/blocked nodes
     finish: asyncio.Task[GraphNode] | None = None
     refused: bool = False  # start_step refused: the step is not this run's to close
+    sandbox: StepSandbox | None = None  # created at the step's first run decision
+    # "Allow blocked…": the approved command, until its first run uses it up (once-only).
+    pre_authorized: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        self.pre_authorized = self.ctx.pre_authorized
 
     @property
     def step(self) -> Step:
@@ -387,7 +416,7 @@ class _Run:
             system_prompt=load_system_prompt(),
             repo_map=rmap,
             path=self.path,
-            step_nodes=self.nodes,
+            step_nodes=[_model_view(n) for n in self.nodes],
             steer=self.steer,
             limits=self.ctx.limits,
         )
@@ -396,25 +425,68 @@ class _Run:
         k = len(self.nodes) + 1
         self.bus.publish(
             self.step.id,
-            ToolStartedEvent(seq=tool_started_seq(k), name=turn.tool, args=turn.args, why=turn.why),
+            ToolStartedEvent(
+                seq=tool_started_seq(k),
+                name=turn.tool,
+                args=clean_args(turn.args),
+                why=clean_text(turn.why),
+            ),
         )
         if turn.tool == "shell":
-            command = turn.args.get("command")
-            node = self._node(
-                kind="blocked",
-                blocked=Blocked(
-                    command=command if isinstance(command, str) else json.dumps(turn.args),
-                    reason=SHELL_UNAVAILABLE,
-                    why=turn.why,
-                ),
-            )
+            node = await self.shell_turn(turn)
         else:
             output = await asyncio.to_thread(run_tool, self.ctx.snapshot_root, turn.tool, turn.args)
             node = self._node(
-                kind="tool", tool=ToolCall(name=turn.tool, args=turn.args, output=output)
+                kind="tool",
+                tool=ToolCall(name=turn.tool, args=clean_args(turn.args), output=output),
             )
         stored = await self.append(node)
         self.bus.publish(self.step.id, node_event(stored, node_seq(k)))
+
+    async def shell_turn(self, turn: ToolTurn) -> GraphNode:
+        """Gate the command; a block is a `blocked` node, a run goes to the sandbox."""
+        try:
+            command = _ShellArgs.model_validate(turn.args).command
+        except ValidationError as exc:
+            output = _bad_args("shell", exc)
+            return self._node(
+                kind="tool", tool=ToolCall(name="shell", args=clean_args(turn.args), output=output)
+            )
+        decision = gate_check(
+            command, self.ctx.mode, Policy(self.ctx.allowlist), self.pre_authorized
+        )
+        if decision.blocked:
+            return self._node(
+                kind="blocked",
+                blocked=Blocked(
+                    command=clean_text(command),
+                    reason=clean_text(decision.reason),
+                    why=clean_text(turn.why),
+                ),
+            )
+        approved_by: UUID | None = None
+        if command in self.pre_authorized:
+            # Used up before the run starts: a second identical call is gated afresh.
+            self.pre_authorized = frozenset()
+            approved_by = self.step.steered_by  # the owner (only the owner steers)
+        if self.sandbox is None:
+            self.sandbox = StepSandbox(
+                self.ctx.shell,
+                self.step.id,
+                snapshot_id_for(self.ctx.session.repo_id, self.ctx.session.commit_sha),
+                self.ctx.mode,
+            )
+        result = await run_shell(self.sandbox, decision)
+        return self._node(
+            kind="tool",
+            tool=ToolCall(
+                name="shell",
+                args=clean_args(turn.args),
+                output=result.output,
+                exit_code=result.exit_code,
+                approved_by=approved_by,
+            ),
+        )
 
     async def answer(self, first: _Attempt, base: list[Message]) -> Waypoint:
         """Validate an answer, retrying once with its problems; returns a verified waypoint."""
@@ -477,6 +549,16 @@ class _Run:
             tool_turns += 1
 
 
+def _model_view(node: GraphNode) -> GraphNode:
+    """A shell node as the model sees it: output capped (the node keeps all of it)."""
+    if node.kind != "tool" or node.tool is None or node.tool.name != "shell":
+        return node
+    capped = model_output(node.tool.output)
+    if capped == node.tool.output:
+        return node
+    return node.model_copy(update={"tool": node.tool.model_copy(update={"output": capped})})
+
+
 def _failed(task: asyncio.Task[GraphNode]) -> bool:
     return task.done() and (task.cancelled() or task.exception() is not None)
 
@@ -492,6 +574,16 @@ async def run_step(
     then CancelledError propagates.
     """
     run = _Run(sessionmaker=sessionmaker, ctx=ctx, bus=bus)
+    try:
+        return await _run_and_close(run)
+    finally:
+        # Success, error node, cancellation and shutdown alike; never raises.
+        if run.sandbox is not None:
+            await run.sandbox.end()
+
+
+async def _run_and_close(run: _Run) -> GraphNode:
+    ctx = run.ctx
     try:
         try:
             draft = run.final_node(waypoint=await run.loop())

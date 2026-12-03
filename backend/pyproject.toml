@@ -21,6 +21,7 @@ dependencies = [
 
 [project.scripts]
 ahoy = "ahoy.cli:main"
+ahoy-runner = "ahoy.runner.server:main"
 
 [dependency-groups]
 dev = [
@@ -44,6 +45,9 @@ packages = ["src/ahoy"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Sandbox tests need Docker and the sandbox image; run them with `-m sandbox`.
+addopts = "-m 'not sandbox'"
+markers = ["sandbox: needs Docker and the ahoy-sandbox image (run with -m sandbox)"]
 
 [tool.ruff]
 line-length = 100

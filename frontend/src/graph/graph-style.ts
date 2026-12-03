@@ -158,7 +158,11 @@ export function buildStyle(tokens: ChartTokens = readTokens()): StylesheetJsonBl
     { selector: 'node.tool.route', style: { 'border-width': 1.5 } },
     { selector: 'node.blocked.route', style: { 'background-color': c.chart } },
     { selector: 'node.error.route', style: { 'background-color': c['red-tint'], color: c.red } },
-    { selector: 'node.current', style: { 'font-weight': 700 } },
+    // The current node and the one being dragged draw (with their labels) above the rest.
+    { selector: 'node.current', style: { 'font-weight': 700, 'z-index': 20 } },
+    { selector: 'node:grabbed', style: { 'z-index': 30 } },
+    // No Cytoscape press box: the hold ring is the only press feedback (DESIGN.md "Hold ring").
+    { selector: 'node:active', style: { 'overlay-opacity': 0 } },
     { selector: 'node.error.current', style: { 'font-weight': 700 } },
     // Running or queued step.
     {

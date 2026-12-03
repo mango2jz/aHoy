@@ -58,8 +58,14 @@ export function WaypointPanel({
           </span>
         ) : null}
         {blocked > 0 ? (
-          <span>
-            <span className="num">{blocked}</span> blocked
+          <span className="badge-blocked">
+            <svg viewBox="0 0 10 10" aria-hidden="true">
+              <circle cx="5" cy="5" r="3.6" />
+              <line x1="2.6" y1="7.4" x2="7.4" y2="2.6" />
+            </svg>
+            <span>
+              <span className="num">{blocked}</span> blocked
+            </span>
           </span>
         ) : null}
         <span className="conf">{w.confidence} confidence</span>

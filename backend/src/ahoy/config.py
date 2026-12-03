@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     user_max_daily_steps: int = 200
     user_max_sessions: int = 50
     ahoy_sandbox_runtime: str | None = None
+    # Tag of the image built from runner/Dockerfile (default ahoy-sandbox:local).
+    ahoy_sandbox_image: str | None = None
     runner_socket: str | None = None
 
     _key_from_file: SecretStr | None = PrivateAttr(default=None)

@@ -30,7 +30,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 ## Phase 5: Sandbox, shell and command modes
 
-- [ ] **T24: Sandbox runner + image + sandbox tests**
+- [ ] **T24: Sandbox runner + image + sandbox tests** *(built and reviewed 2026-12-02; local runc suite green; ticked once the runsc CI job is green)*
   - **Acceptance:**
     - `ahoy-runner`: Unix-socket server with `start_step(step_id, snapshot_id, mode)`, `run(step_id, argv | shell_cmd, timeout_s)`, `end_step(step_id)`; drives the `docker` CLI via `create_subprocess_exec`.
     - Container flags exactly as SPEC → Sandbox. Auto mode: `--tmpfs /work:rw,exec,size=512m,uid=65534,gid=65534`, `/repo` copied in at start, then `chmod -R u+w /work`; commands run there. Step container killed after 10 min.
@@ -42,7 +42,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/runner/server.py`, `B/runner/docker.py`, `B/sandbox/runner_client.py`, `runner/Dockerfile`, `BT/test_sandbox.py` (wiring: `ahoy-runner` script entry in `pyproject.toml`, CI job, `FE/global-setup.ts`)
   - **Deps:** T1, T32, T38 · **Size:** M
 
-- [ ] **T13: Shell tool via runner + block-and-continue** *(v4: local subprocess + env scrub)*
+- [x] **T13: Shell tool via runner + block-and-continue** *(v4: local subprocess + env scrub)*
   - **Acceptance:**
     - `shell` passes the gate decision to the runner: argv for Safe and pre-authorized commands, `/bin/sh -c` for Auto. 30 s timeout; output to the model capped at 300 lines / 24 KB; full output (≤1 MB) in the node.
     - A blocked command inserts a `blocked` node, the model gets "blocked by captain's policy; continue without it", and the step still ends in a waypoint. Mode, provider, model and `steered_by` are on the `steps` row.
@@ -51,7 +51,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/tools/shell.py`, `B/harness/loop.py`, `BT/test_shell.py`
   - **Deps:** T6, T12, T24 · **Size:** M
 
-- [ ] **T14: Settings API + settings page + mode UI**
+- [x] **T14: Settings API + settings page + mode UI**
   - **Acceptance:**
     - `B/api/me.py` takes over `/api/me`, the notice ack route, and adds `GET`/`PUT /api/me/settings`: mode, allowlist, model id from `ALLOWED_MODELS`; never a key. Default Safe. Only the caller's future steps are affected.
     - Settings page: mode, allowlist editor, model picker.
@@ -60,7 +60,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/api/me.py`, `F/settings/settings-page.tsx`, `F/app/top-bar.tsx`, `BT/test_api_settings.py`, `FE/modes.spec.ts`
   - **Deps:** T11, T13 · **Size:** M
 
-- [ ] **T15: "Allow blocked…" escalation**
+- [x] **T15: "Allow blocked…" escalation**
   - **Acceptance:**
     - The wedge appears only on waypoints whose step had blocked commands, only for the owner; picking a command sends `allow_command`.
     - The child step runs exactly that string once in the sandbox, with `approved_by=<owner id>`. A second identical call in the same step is blocked.

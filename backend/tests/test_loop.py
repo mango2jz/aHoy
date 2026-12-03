@@ -22,16 +22,17 @@ from ahoy.harness.loop import (
     ERR_INVALID_TWICE,
     ERR_PROVIDER,
     FORCE_ANSWER_NOTE,
-    SHELL_UNAVAILABLE,
     StepContext,
     normalize_waypoint,
     run_step,
     validate_waypoint,
 )
 from ahoy.harness.schemas import (
+    DEFAULT_SAFE_ALLOWLIST,
     AnswerTurn,
     AnyTurn,
     CodeRef,
+    CommandMode,
     GraphNode,
     NextMove,
     Session,
@@ -42,11 +43,20 @@ from ahoy.harness.schemas import (
     Waypoint,
 )
 from ahoy.providers.base import Message, ProviderError
-from ahoy.providers.mock import MockProvider
+from ahoy.providers.mock import MockProvider, demo_script
+from ahoy.sandbox.runner_client import RunnerError, RunnerTimeout, RunnerUnavailable
 from ahoy.store import repo
 from ahoy.store.models import StepRow
 from ahoy.store.repo import StepStateError
+from ahoy.tools.shell import (
+    FAIL_ENDED,
+    FAIL_NO_ANSWER,
+    FAIL_UNAVAILABLE,
+    NOTE_KILLED,
+    NOTE_TIMED_OUT,
+)
 from conftest import SameSession
+from test_shell import FakeClient, result
 
 MakeUser = Callable[[], Awaitable[UUID]]
 APP_PY = "".join(f"line {i}\n" for i in range(1, 11))  # 10 lines
@@ -449,24 +459,6 @@ async def test_tool_refusals_are_tool_output(
     assert "secret" not in "".join(outputs)
 
 
-async def test_shell_turn_becomes_blocked_node(
-    db: AsyncSession, make_user: MakeUser, snapshot: Path
-) -> None:
-    session, step = await new_step(db, make_user)
-    provider = MockProvider([tool("shell", command="ls -la"), answer()])
-    bus = Recorder()
-    final = await run_step(
-        SameSession(db).maker(), make_ctx(session, step, provider, snapshot), bus
-    )
-    assert final.kind == "waypoint"
-    nodes = await repo.step_nodes(db, step.id)
-    assert nodes[0].kind == "blocked" and nodes[0].blocked is not None
-    assert nodes[0].blocked.command == "ls -la"
-    assert nodes[0].blocked.reason == SHELL_UNAVAILABLE
-    assert any(BLOCKED_NOTICE in m.text for m in provider.calls[1][0])
-    assert [e.type for e in bus.published] == ["tool_started", "blocked", "waypoint"]
-
-
 class Scripted:
     """A provider the test feeds one turn at a time; `waiting` fires at each call."""
 
@@ -756,3 +748,353 @@ async def test_double_cancel_during_the_cancel_close_still_one_error_node(
     assert [(n.kind, n.error) for n in nodes] == [("error", ERR_CANCELLED)]
     assert await step_status(db, step.id) == "error"
     assert [(e.type, e.seq) for e in bus.published] == [("error", 2)]
+
+
+# --- shell (T13) ----------------------------------------------------------------------------
+
+
+def shell_ctx(
+    session: Session,
+    step: Step,
+    provider: Any,
+    snap: Path,
+    client: Any,
+    mode: CommandMode = "safe",
+) -> StepContext:
+    return StepContext(
+        step=step,
+        session=session,
+        mode=mode,
+        allowlist=DEFAULT_SAFE_ALLOWLIST,
+        model="mock",
+        provider=provider,
+        snapshot_root=snap,
+        shell=client,
+    )
+
+
+def shell(command: str) -> ToolTurn:
+    return ToolTurn(action="tool", tool="shell", args={"command": command}, why="try it")
+
+
+async def test_blocked_command_then_waypoint(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient()
+    provider = MockProvider([shell("ls; rm -rf x"), answer()])
+    bus = Recorder()
+    final = await run_step(
+        SameSession(db).maker(), shell_ctx(session, step, provider, snapshot, client), bus
+    )
+    assert final.kind == "waypoint"
+    nodes = await repo.step_nodes(db, step.id)
+    assert nodes[0].kind == "blocked" and nodes[0].blocked is not None
+    assert nodes[0].blocked.command == "ls; rm -rf x"
+    assert nodes[0].blocked.reason.startswith("Safe mode:")
+    assert nodes[0].blocked.why == "try it"
+    assert any(BLOCKED_NOTICE in m.text for m in provider.calls[1][0])
+    assert [e.type for e in bus.published] == ["tool_started", "blocked", "waypoint"]
+    assert client.calls == []
+    row = (await db.execute(select(StepRow).where(StepRow.id == step.id))).scalar_one()
+    assert (row.mode, row.provider, row.model, row.steered_by) == (
+        "safe",
+        "mock",
+        "mock",
+        step.steered_by,
+    )
+
+
+SC4_BLOCKED = [
+    "ls; rm -rf x",
+    "cat a | sh",
+    "echo $(whoami)",
+    "cat .env",
+    r"find . -exec sh {} \;",
+    "rg --pre sh x",
+    "git show HEAD:.env",
+]
+
+
+@pytest.mark.parametrize("command", SC4_BLOCKED)
+async def test_success_criterion_4_blocked_in_safe_mode(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path, command: str
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient()
+    provider = MockProvider([shell(command), answer()])
+    final = await run_step(
+        SameSession(db).maker(), shell_ctx(session, step, provider, snapshot, client), EventBus()
+    )
+    assert final.kind == "waypoint"
+    nodes = await repo.step_nodes(db, step.id)
+    assert [n.kind for n in nodes] == ["blocked", "waypoint"]
+    assert client.calls == []  # never reaches the runner, not even start_step
+
+
+async def test_success_criterion_4_ls_runs_as_argv(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient([result("README.md\nsrc\n")])
+    provider = MockProvider([shell("ls"), answer()])
+    bus = Recorder()
+    final = await run_step(
+        SameSession(db).maker(), shell_ctx(session, step, provider, snapshot, client), bus
+    )
+    assert final.kind == "waypoint"
+    assert client.ops() == ["start_step", "run", "end_step"]
+    assert client.calls[0][1] == (step.id, f"4242/{'a' * 40}", "safe")
+    assert client.calls[1][1] == {"argv": ["ls"], "shell_cmd": None, "timeout_s": 30}
+    nodes = await repo.step_nodes(db, step.id)
+    tool_node = nodes[0]
+    assert tool_node.kind == "tool" and tool_node.tool is not None
+    assert tool_node.tool.name == "shell" and tool_node.tool.args == {"command": "ls"}
+    assert (tool_node.tool.output, tool_node.tool.exit_code) == ("README.md\nsrc\n", 0)
+    assert any("README.md\nsrc" in m.text for m in provider.calls[1][0])
+    assert [e.type for e in bus.published] == ["tool_started", "tool_done", "waypoint"]
+
+
+async def test_read_only_never_starts_a_container(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient()
+    provider = MockProvider([shell("ls"), shell("git log"), answer()])
+    ctx = shell_ctx(session, step, provider, snapshot, client, mode="read_only")
+    final = await run_step(SameSession(db).maker(), ctx, EventBus())
+    assert final.kind == "waypoint"
+    nodes = await repo.step_nodes(db, step.id)
+    assert [n.kind for n in nodes] == ["blocked", "blocked", "waypoint"]
+    assert client.calls == []
+
+
+async def test_auto_blocks_denylisted_names_and_runs_the_rest_via_shell(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient()
+    provider = MockProvider([shell("cat .env"), shell("ls | wc -l"), answer()])
+    ctx = shell_ctx(session, step, provider, snapshot, client, mode="auto")
+    final = await run_step(SameSession(db).maker(), ctx, EventBus())
+    assert final.kind == "waypoint"
+    nodes = await repo.step_nodes(db, step.id)
+    assert [n.kind for n in nodes] == ["blocked", "tool", "waypoint"]
+    assert nodes[0].blocked is not None and "denylisted" in nodes[0].blocked.reason
+    assert client.ops() == ["start_step", "run", "end_step"]
+    assert client.calls[0][1][2] == "auto"
+    assert client.calls[1][1] == {"argv": None, "shell_cmd": "ls | wc -l", "timeout_s": 30}
+
+
+@pytest.mark.parametrize(
+    ("make_client", "expected", "ends"),
+    [
+        (lambda: None, FAIL_UNAVAILABLE, 0),
+        (lambda: FakeClient(start_exc=RunnerUnavailable("unreachable")), FAIL_UNAVAILABLE, 0),
+        (
+            lambda: FakeClient(run_exc=RunnerError("sandbox_failed", "x")),
+            "shell failed: sandbox",
+            1,
+        ),
+        (lambda: FakeClient(run_exc=RunnerError("step_sandbox_ended", "x")), FAIL_ENDED, 1),
+        (lambda: FakeClient([result("half\n", exit_code=137, killed=True)]), NOTE_KILLED, 1),
+        (lambda: FakeClient([result("", exit_code=137, timed_out=True)]), NOTE_TIMED_OUT, 1),
+        (lambda: FakeClient(start_exc=RunnerTimeout("no answer")), FAIL_NO_ANSWER, 1),
+        (lambda: FakeClient(run_exc=RunnerTimeout("no answer")), FAIL_NO_ANSWER, 1),
+    ],
+    ids=[
+        "no-runner",
+        "unavailable",
+        "runner-error",
+        "ended",
+        "killed",
+        "timed-out",
+        "start-no-answer",
+        "run-no-answer",
+    ],
+)
+async def test_runner_failures_are_tool_output_and_the_step_ends(
+    db: AsyncSession,
+    make_user: MakeUser,
+    snapshot: Path,
+    make_client: Callable[[], FakeClient | None],
+    expected: str,
+    ends: int,
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = make_client()
+    provider = MockProvider([shell("ls"), shell("ls"), answer()])
+    ctx = shell_ctx(session, step, provider, snapshot, client)
+    final = await asyncio.wait_for(run_step(SameSession(db).maker(), ctx, EventBus()), 10)
+    assert final.kind == "waypoint"
+    nodes = await repo.step_nodes(db, step.id)
+    assert [n.kind for n in nodes] == ["tool", "tool", "waypoint"]
+    first = nodes[0].tool
+    assert first is not None and expected in first.output
+    assert any(expected in m.text for m in provider.calls[1][0])  # the model was told
+    if client is not None:
+        assert client.ops().count("end_step") == ends
+        assert client.ops().count("start_step") == 1
+    if expected in (NOTE_KILLED, NOTE_TIMED_OUT, FAIL_NO_ANSWER):  # D5: no sandbox after
+        second = nodes[1].tool
+        assert second is not None and second.output == FAIL_ENDED
+        assert client is not None and client.ops().count("run") <= 1
+
+
+async def test_end_step_once_when_the_step_errors(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient(end_exc=RunnerError("sandbox_failed", "end failed"))
+    provider = MockProvider([shell("ls")])  # then exhausted: a provider error
+    final = await run_step(
+        SameSession(db).maker(), shell_ctx(session, step, provider, snapshot, client), EventBus()
+    )
+    assert final.kind == "error" and final.error == ERR_PROVIDER  # end_step's failure hid nothing
+    assert client.ops() == ["start_step", "run", "end_step"]
+
+
+async def test_end_step_once_on_cancel(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient()
+    provider = Scripted()
+    ctx = shell_ctx(session, step, provider, snapshot, client)
+    task = asyncio.create_task(run_step(SameSession(db).maker(), ctx, EventBus()))
+    await provider.waiting.get()
+    provider.turns.put_nowait(shell("ls"))
+    await provider.waiting.get()  # the shell node is committed; the loop waits again
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert client.ops() == ["start_step", "run", "end_step"]
+    nodes = await repo.step_nodes(db, step.id)
+    assert [n.kind for n in nodes] == ["tool", "error"] and nodes[-1].error == ERR_CANCELLED
+
+
+async def test_cancel_while_the_command_runs_ends_the_sandbox(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    running = asyncio.Event()
+
+    class Hanging(FakeClient):
+        async def run(self, step_id: UUID, **kw: Any) -> Any:
+            self.calls.append(("run", kw))
+            running.set()
+            await asyncio.sleep(3600)
+
+    session, step = await new_step(db, make_user)
+    client = Hanging()
+    provider = MockProvider([shell("ls"), answer()])
+    ctx = shell_ctx(session, step, provider, snapshot, client)
+    task = asyncio.create_task(run_step(SameSession(db).maker(), ctx, EventBus()))
+    await running.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert client.ops() == ["start_step", "run", "end_step"]
+    assert finals(await repo.step_nodes(db, step.id))[0].error == ERR_CANCELLED
+
+
+async def test_start_failure_never_calls_end_step(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient(start_exc=RunnerError("sandbox_failed", "no docker"))
+    provider = MockProvider([shell("ls"), answer()])
+    final = await run_step(
+        SameSession(db).maker(), shell_ctx(session, step, provider, snapshot, client), EventBus()
+    )
+    assert final.kind == "waypoint"
+    assert client.ops() == ["start_step"]
+
+
+async def test_model_sees_capped_output_and_the_node_keeps_all(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    big = "".join(f"row {i}\n" for i in range(1, 2001))
+    client = FakeClient([result(big)])
+    provider = MockProvider([shell("ls"), answer()])
+    await run_step(
+        SameSession(db).maker(), shell_ctx(session, step, provider, snapshot, client), EventBus()
+    )
+    node = (await repo.step_nodes(db, step.id))[0]
+    assert node.tool is not None and node.tool.output == big
+    seen = "\n".join(m.text for m in provider.calls[1][0])
+    assert "row 299" in seen and "row 300" not in seen and "row 2000" not in seen
+    assert "[output truncated: 2000 lines" in seen
+
+
+async def test_full_output_up_to_1_mb_is_stored(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    big = ("y" * 1023 + "\n") * 1024  # exactly 1 MB, as the runner caps it
+    client = FakeClient([result(big, truncated=True)])
+    provider = MockProvider([shell("ls"), answer()])
+    await run_step(
+        SameSession(db).maker(), shell_ctx(session, step, provider, snapshot, client), EventBus()
+    )
+    node = (await repo.step_nodes(db, step.id))[0]
+    assert node.tool is not None
+    assert len(node.tool.output.encode()) <= 1024 * 1024
+    assert node.tool.output.startswith("y" * 1023 + "\n") and node.tool.output.endswith("1 MB]")
+
+
+async def test_mock_shell_trigger_runs_through_the_loop(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient([result("abc123 init\n")])
+    provider = MockProvider(demo_script("look [[shell: git log --oneline]]"))
+    final = await run_step(
+        SameSession(db).maker(), shell_ctx(session, step, provider, snapshot, client), EventBus()
+    )
+    assert final.kind == "waypoint"
+    nodes = await repo.step_nodes(db, step.id)
+    assert [n.tool.name for n in nodes if n.tool] == ["list_dir", "shell"]
+    assert client.calls[1][1]["argv"][:3] == ["git", "log", "--oneline"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "kinds"),
+    [("safe", ["blocked", "tool", "waypoint"]), ("auto", ["tool", "tool", "waypoint"])],
+)
+async def test_nul_and_lone_surrogates_in_a_command_are_stored_safely(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path, mode: CommandMode, kinds: list[str]
+) -> None:
+    session, step = await new_step(db, make_user)
+    client = FakeClient()
+    nul = ToolTurn(action="tool", tool="shell", args={"command": "ls\x00 x"}, why="w\x00")
+    provider = MockProvider([nul, shell("ls \ud800"), answer()])
+    ctx = shell_ctx(session, step, provider, snapshot, client, mode=mode)
+    final = await run_step(SameSession(db).maker(), ctx, EventBus())
+    assert final.kind == "waypoint"
+    nodes = await repo.step_nodes(db, step.id)
+    assert [n.kind for n in nodes] == kinds
+    stored = [
+        n.blocked.command if n.blocked else n.tool.args["command"]  # type: ignore[union-attr]
+        for n in nodes[:2]
+    ]
+    assert stored == ["ls� x", "ls ?"]
+
+
+async def test_tool_started_event_carries_cleaned_args_and_why(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    turn = ToolTurn(
+        action="tool", tool="shell", args={"command": "ls \ud800\x00"}, why="w\ud800\x00"
+    )
+    provider = MockProvider([turn, answer()])
+    bus = Recorder()
+    ctx = shell_ctx(session, step, provider, snapshot, FakeClient(), mode="auto")
+    final = await run_step(SameSession(db).maker(), ctx, bus)
+    assert final.kind == "waypoint"
+    started = bus.published[0]
+    assert started.type == "tool_started"
+    assert started.args == {"command": "ls ?\N{REPLACEMENT CHARACTER}"}
+    assert started.why == "w?\N{REPLACEMENT CHARACTER}"
+    started.model_dump_json()  # serialisable for SSE (a lone surrogate would raise)

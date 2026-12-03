@@ -66,6 +66,13 @@ const detail = (steps: Step[] = [], owner = 'alice') => ({
 let me = 'alice'
 let current = detail()
 let steer: (body: unknown) => Promise<Response>
+const settingsBody = {
+  mode: 'safe' as string,
+  allowlist: ['ls'],
+  model: 'mock',
+  allowed_models: ['mock'],
+  default_allowlist: ['ls'],
+}
 const calls: { method: string; url: string; body: unknown }[] = []
 
 function fakeFetch(url: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -74,6 +81,7 @@ function fakeFetch(url: RequestInfo | URL, init?: RequestInit): Promise<Response
   const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined
   calls.push({ method, url: u, body })
   if (u === '/api/me') return Promise.resolve(json({ id: 'u', login: me, avatar_url: '' }))
+  if (u === '/api/me/settings') return Promise.resolve(json(settingsBody))
   if (u === '/api/sessions/s1/steer') return steer(body)
   return Promise.resolve(json(current))
 }
@@ -83,6 +91,7 @@ const gets = () => calls.filter((c) => c.method === 'GET' && c.url === '/api/ses
 let n = 0
 beforeEach(() => {
   me = 'alice'
+  settingsBody.mode = 'safe'
   current = detail()
   calls.length = 0
   graphProps.length = 0
@@ -348,5 +357,102 @@ describe('steering from the session page', () => {
     expect(posts()).toHaveLength(0)
     chooseActive()
     await vi.waitFor(() => expect(posts()).toHaveLength(1))
+  })
+})
+
+describe('Allow blocked… on the session page', () => {
+  const blk = (id: string, step: string, command: string) => ({
+    id,
+    kind: 'blocked',
+    parent_id: 'w1',
+    created_at: '2026-01-01T00:00:01Z',
+    step_id: step,
+    blocked: { command, reason: 'not on the allowlist' },
+  })
+  const setNodes = (extra: object[], wStep: string | null = 'st1') => {
+    current = {
+      ...detail(),
+      nodes: [root, { ...w1, step_id: wStep }, ...extra],
+    } as unknown as typeof current
+  }
+  const allowItem = () => screen.queryByRole('menuitem', { name: 'Allow blocked…' })
+  const open = async () => {
+    const btn = await overviewButton()
+    openWheel(btn)
+  }
+
+  it('one blocked command: visible to the owner in Safe, and picking it posts the exact string', async () => {
+    const cmd = 'ls; rm -rf x '
+    setNodes([blk('b1', 'st1', cmd)])
+    await open()
+    fireEvent.click(allowItem()!)
+    await vi.waitFor(() => expect(posts()).toHaveLength(1))
+    expect(posts()[0]!.body).toEqual({
+      parent_id: 'w1',
+      wedge: 'allow_blocked',
+      instruction: 'Run the command the captain just allowed.',
+      allow_command: cmd,
+    })
+  })
+
+  it('several commands: a chooser, duplicates collapsed, the chosen one is posted', async () => {
+    setNodes([blk('b1', 'st1', 'rm a'), blk('b2', 'st1', 'curl b'), blk('b3', 'st1', 'rm a')])
+    await open()
+    fireEvent.click(allowItem()!)
+    expect(posts()).toHaveLength(0)
+    expect(screen.getAllByText('rm a')).toHaveLength(1)
+    fireEvent.click(screen.getByText('curl b'))
+    await vi.waitFor(() => expect(posts()).toHaveLength(1))
+    expect((posts()[0]!.body as { allow_command: string }).allow_command).toBe('curl b')
+  })
+
+  it('identical commands collapse to one, which sends at once', async () => {
+    setNodes([blk('b1', 'st1', 'rm a'), blk('b2', 'st1', 'rm a')])
+    await open()
+    fireEvent.click(allowItem()!)
+    await vi.waitFor(() => expect(posts()).toHaveLength(1))
+  })
+
+  it('leaves out commands over 2000 characters, which the API would refuse', async () => {
+    setNodes([blk('b1', 'st1', 'x'.repeat(2001))])
+    await open()
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(allowItem()).toBeNull()
+    cleanup()
+    setNodes([blk('b1', 'st1', 'x'.repeat(2000)), blk('b2', 'st1', 'y'.repeat(2001))])
+    await open()
+    fireEvent.click(allowItem()!)
+    await vi.waitFor(() => expect(posts()).toHaveLength(1))
+    expect((posts()[0]!.body as { allow_command: string }).allow_command).toHaveLength(2000)
+  })
+
+  it('is hidden with no blocked nodes', async () => {
+    setNodes([])
+    await open()
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(allowItem()).toBeNull()
+  })
+
+  it('is hidden when the blocked nodes belong to a different step', async () => {
+    setNodes([blk('b1', 'other', 'rm a')])
+    await open()
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(allowItem()).toBeNull()
+  })
+
+  it.each(['read_only', 'auto'])('is hidden in %s mode', async (mode) => {
+    settingsBody.mode = mode
+    setNodes([blk('b1', 'st1', 'rm a')])
+    await open()
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(allowItem()).toBeNull()
+  })
+
+  it('a viewer gets no wheel at all', async () => {
+    me = 'bob'
+    setNodes([blk('b1', 'st1', 'rm a')])
+    await open()
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(posts()).toHaveLength(0)
   })
 })

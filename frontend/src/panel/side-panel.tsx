@@ -40,7 +40,8 @@ export function SidePanel({
     : null
   return (
     <aside className="panel" aria-label="Selected node">
-      <div className="scroll">
+      {/* Focusable so keyboard users can scroll it (and Esc can close the narrow sheet). */}
+      <div className="scroll" tabIndex={0}>
         {path && path.rows.length > 1 ? <PathTrail rows={path.rows} onSelect={onSelect} /> : null}
         {!node || !meta ? (
           <p className="quiet">Select a node.</p>

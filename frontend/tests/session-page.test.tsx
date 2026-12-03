@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app/app'
 
 // Every GraphView render's props, so a test can tell whether a poll re-rendered the graph.
-const graphProps = vi.hoisted(() => [] as { nodes: unknown }[])
+const graphProps = vi.hoisted(() => [] as { nodes: unknown; onSelect?: (id: string) => void }[])
 vi.mock('../src/graph/graph-view', () => ({
-  GraphView: (p: { nodes: unknown }) => {
+  GraphView: (p: { nodes: unknown; onSelect?: (id: string) => void }) => {
     graphProps.push(p)
     return <div data-testid="graph" />
   },
@@ -63,14 +63,28 @@ const base = {
 // fetchMock sees, and its call counts count, only the session requests.
 const meFetch = vi.fn(() => Promise.resolve(json({ id: 'u1', login: 'alice', avatar_url: '' })))
 
+const settingsBody = {
+  mode: 'safe',
+  allowlist: ['ls', 'cat'],
+  model: 'mock',
+  allowed_models: ['mock'],
+  default_allowlist: ['ls', 'cat'],
+}
+const settingsFetch = vi.fn(() => Promise.resolve(json(settingsBody)))
+
 beforeEach(() => {
+  settingsFetch.mockClear()
   graphProps.length = 0
   fetchMock.mockReset()
   meFetch.mockClear()
   FakeES.all = []
   vi.stubGlobal('EventSource', FakeES)
   vi.stubGlobal('fetch', (url: RequestInfo | URL, init?: RequestInit) =>
-    String(url) === '/api/me' ? meFetch() : fetchMock(url, init),
+    String(url) === '/api/me'
+      ? meFetch()
+      : String(url) === '/api/me/settings'
+        ? settingsFetch()
+        : fetchMock(url, init),
   )
 })
 afterEach(() => {
@@ -79,7 +93,53 @@ afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState')
 })
 
+const stubWidth = (narrow: boolean): void => {
+  vi.stubGlobal(
+    'matchMedia',
+    (query: string) =>
+      ({
+        matches: narrow && query.includes('max-width: 1099px'),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList,
+  )
+}
+
 describe('session page', () => {
+  describe('narrow window', () => {
+    const node = { id: 'w1', kind: 'waypoint', parent_id: null, waypoint: { title: 'Mock answer' } }
+
+    it('wide: no panel toggle, the panel is always shown', async () => {
+      stubWidth(false)
+      fetchMock.mockResolvedValue(json({ ...base, status: 'ready', nodes: [node] }))
+      const { container } = render(<App pathname="/s/s1" />)
+      await screen.findByTestId('graph')
+      expect(screen.queryByRole('button', { name: /reading panel/ })).toBeNull()
+      expect(container.querySelector('#reading-panel')!.getAttribute('data-open')).toBe('true')
+    })
+
+    it('narrow: the toggle hides and shows the sheet; selecting opens it; Esc closes it', async () => {
+      stubWidth(true)
+      fetchMock.mockResolvedValue(json({ ...base, status: 'ready', nodes: [node] }))
+      const { container } = render(<App pathname="/s/s1" />)
+      await screen.findByTestId('graph')
+      const slot = container.querySelector<HTMLElement>('#reading-panel')!
+      const toggle = screen.getByRole('button', { name: 'Hide reading panel' })
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      fireEvent.click(toggle)
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      expect(toggle.getAttribute('aria-label')).toBe('Show reading panel')
+      expect(slot.getAttribute('data-open')).toBe('false')
+      expect(slot.hasAttribute('inert')).toBe(true)
+      act(() => graphProps.at(-1)!.onSelect!('w1'))
+      expect(slot.getAttribute('data-open')).toBe('true')
+      fireEvent.keyDown(slot, { key: 'Escape' })
+      expect(slot.getAttribute('data-open')).toBe('false')
+      expect(document.activeElement).toBe(toggle)
+    })
+  })
+
   it('polls while preparing, then shows the graph nodes', { timeout: 10_000 }, async () => {
     const node = {
       id: 'w1',

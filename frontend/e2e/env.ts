@@ -1,7 +1,7 @@
 // Shared E2E constants. Everything is overridable by env so the user's own dev stack
 // (backend 4317, Vite 5173, database `ahoy`) is never touched.
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 export const BACKEND_PORT = Number(process.env.AHOY_E2E_BACKEND_PORT ?? 4318)
 export const VITE_PORT = Number(process.env.AHOY_E2E_VITE_PORT ?? 5174)
@@ -20,3 +20,14 @@ export const STATE_DIR = join(tmpdir(), `ahoy-e2e-${BACKEND_PORT}`)
 export const PID_FILE = join(STATE_DIR, 'backend.pid')
 export const LOG_FILE = join(STATE_DIR, 'backend.log')
 export const VITE_LOG_FILE = join(STATE_DIR, 'vite.log')
+
+// The backend's default cache (cwd backend/), made explicit so the runner gets the same path.
+export const REPO_CACHE_DIR =
+  process.env.AHOY_E2E_REPO_CACHE_DIR ?? resolve(import.meta.dirname, '../../backend/.repo-cache')
+
+// The sandbox runner (`ahoy-runner`): Unix socket only, in a 0700 directory it creates.
+export const RUNNER_SOCKET = join(STATE_DIR, 'runner', 'r.sock')
+export const RUNNER_PID_FILE = join(STATE_DIR, 'runner.pid')
+export const RUNNER_LOG_FILE = join(STATE_DIR, 'runner.log')
+export const SANDBOX_IMAGE = process.env.AHOY_SANDBOX_IMAGE ?? 'ahoy-sandbox:local'
+export const SANDBOX_RUNTIME = process.env.AHOY_SANDBOX_RUNTIME ?? 'runc'

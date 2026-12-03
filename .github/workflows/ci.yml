@@ -142,7 +142,7 @@ jobs:
         run: npm run gen:types:check
 
   # Playwright against the real backend (`--provider mock --github mock`) behind Vite.
-  # Global setup resets `ahoy_e2e` and starts the backend itself; the runner (T24) is not used.
+  # Global setup resets `ahoy_e2e` and starts the backend and ahoy-runner (T24) itself.
   e2e:
     runs-on: ubuntu-latest
     needs: detect-frontend
@@ -190,8 +190,14 @@ jobs:
       - name: Install Playwright Chromium
         working-directory: frontend
         run: npx playwright install --with-deps chromium
+      # The E2E runner uses Docker's default runtime (runc); runsc is the sandbox job's.
+      - name: Build the sandbox image
+        run: docker build -t ahoy-sandbox:local runner/
       - name: E2E
         working-directory: frontend
+        env:
+          AHOY_SANDBOX_RUNTIME: runc
+          AHOY_SANDBOX_IMAGE: ahoy-sandbox:local
         run: npm run test:e2e
       - name: Upload Playwright report
         if: ${{ failure() }}
@@ -203,5 +209,53 @@ jobs:
             frontend/test-results
           if-no-files-found: ignore
 
-  # TODO(T24): sandbox job — install gVisor (`runsc`), build the ahoy-runner
-  # image and run the sandbox tests under runsc.
+  # Sandbox tests (T24) against a real ahoy-runner under gVisor. The default backend job
+  # deselects them (`-m 'not sandbox'` in pyproject.toml).
+  sandbox:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      AHOY_ENV: test
+      AHOY_SANDBOX_RUNTIME: runsc
+      AHOY_SANDBOX_IMAGE: ahoy-sandbox:local
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      # gVisor's official install flow (gvisor.dev/docs/user_guide/install/), pinned to a dated
+      # release. The .sha512 comes from the same bucket as the tarball: it checks integrity
+      # (a corrupt or truncated download), not authenticity.
+      - name: Install gVisor (runsc) and register it with Docker
+        working-directory: ${{ runner.temp }}
+        env:
+          GVISOR_RELEASE: "20261102.0"
+        run: |
+          set -euo pipefail
+          url="https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/$(uname -m)"
+          wget -q "${url}/gvisor.tar.zstd" "${url}/gvisor.tar.zstd.sha512"
+          sha512sum -c gvisor.tar.zstd.sha512
+          sudo tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin
+          sudo /usr/local/bin/runsc install
+          sudo systemctl reload docker
+          runsc --version
+
+      - name: Smoke-test runsc
+        run: |
+          docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'
+          docker run --rm --runtime=runsc hello-world
+
+      - name: Build the sandbox image
+        working-directory: .
+        run: docker build -t "$AHOY_SANDBOX_IMAGE" runner/
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Sandbox tests (runsc)
+        run: uv run pytest tests/test_sandbox.py -m sandbox -v

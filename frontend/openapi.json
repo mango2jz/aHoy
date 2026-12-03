@@ -628,6 +628,55 @@
         "title": "SessionOut",
         "type": "object"
       },
+      "SettingsView": {
+        "additionalProperties": false,
+        "description": "The caller's settings plus the choices the settings page offers (never a key).",
+        "properties": {
+          "allowed_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Models",
+            "type": "array"
+          },
+          "allowlist": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowlist",
+            "type": "array"
+          },
+          "default_allowlist": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Default Allowlist",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "read_only",
+              "safe",
+              "auto"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "allowlist",
+          "model",
+          "allowed_models",
+          "default_allowlist"
+        ],
+        "title": "SettingsView",
+        "type": "object"
+      },
       "StatusEvent": {
         "properties": {
           "seq": {
@@ -948,6 +997,38 @@
         "title": "ToolStartedEvent",
         "type": "object"
       },
+      "UserSettings": {
+        "additionalProperties": false,
+        "description": "Per-user settings: command mode, Safe-mode allowlist, model id (also the PUT body).",
+        "properties": {
+          "allowlist": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowlist",
+            "type": "array"
+          },
+          "mode": {
+            "default": "safe",
+            "enum": [
+              "read_only",
+              "safe",
+              "auto"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "UserSettings",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1121,6 +1202,61 @@
           }
         },
         "summary": "Ack Private Repo Notice"
+      }
+    },
+    "/api/me/settings": {
+      "get": {
+        "operationId": "get_settings_api_me_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings"
+      },
+      "put": {
+        "description": "Only the caller's future steps change (steps copy the settings at admission).",
+        "operationId": "put_settings_api_me_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Settings"
       }
     },
     "/api/repos": {

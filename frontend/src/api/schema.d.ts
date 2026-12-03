@@ -58,6 +58,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_me_settings_get"];
+        /**
+         * Put Settings
+         * @description Only the caller's future steps change (steps copy the settings at admission).
+         */
+        put: operations["put_settings_api_me_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repos": {
         parameters: {
             query?: never;
@@ -482,6 +503,25 @@ export interface components {
             /** Status Reason */
             status_reason: string | null;
         };
+        /**
+         * SettingsView
+         * @description The caller's settings plus the choices the settings page offers (never a key).
+         */
+        SettingsView: {
+            /** Allowed Models */
+            allowed_models: string[];
+            /** Allowlist */
+            allowlist: string[];
+            /** Default Allowlist */
+            default_allowlist: string[];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "read_only" | "safe" | "auto";
+            /** Model */
+            model: string;
+        };
         /** StatusEvent */
         StatusEvent: {
             /** Seq */
@@ -609,6 +649,22 @@ export interface components {
             /** Why */
             why: string;
         };
+        /**
+         * UserSettings
+         * @description Per-user settings: command mode, Safe-mode allowlist, model id (also the PUT body).
+         */
+        UserSettings: {
+            /** Allowlist */
+            allowlist?: string[];
+            /**
+             * Mode
+             * @default safe
+             * @enum {string}
+             */
+            mode: "read_only" | "safe" | "auto";
+            /** Model */
+            model: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -717,6 +773,59 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_settings_api_me_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsView"];
+                };
+            };
+        };
+    };
+    put_settings_api_me_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

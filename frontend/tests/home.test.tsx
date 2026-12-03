@@ -246,12 +246,15 @@ describe('sign-in and sign-out', () => {
 
     it('focuses the first item on open and Arrow keys move between items', async () => {
       await openMenu()
-      const item = screen.getByRole('menuitem', { name: 'Sign out' })
-      expect(document.activeElement).toBe(item)
-      fireEvent.keyDown(item, { key: 'ArrowDown' })
-      expect(document.activeElement).toBe(item) // one item: wraps to itself
-      fireEvent.keyDown(item, { key: 'ArrowUp' })
-      expect(document.activeElement).toBe(item)
+      const settings = screen.getByRole('menuitem', { name: 'Settings' })
+      const out = screen.getByRole('menuitem', { name: 'Sign out' })
+      expect(document.activeElement).toBe(settings)
+      fireEvent.keyDown(settings, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(out)
+      fireEvent.keyDown(out, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(settings) // wraps
+      fireEvent.keyDown(settings, { key: 'ArrowUp' })
+      expect(document.activeElement).toBe(out)
     })
 
     it('Escape closes and returns focus to the button', async () => {

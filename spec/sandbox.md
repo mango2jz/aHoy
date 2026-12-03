@@ -5,7 +5,7 @@ Decisions: D11, D16 · Plan: [tasks/sandbox.md](../tasks/sandbox.md) · Often re
 
 ## User stories
 
-- **US7 Command modes:** A mode switch in the top bar (shortcut: Shift+Tab) sets how commands are handled for my next steps. The mode used is recorded on each step.
+- **US7 Command modes:** A mode switch in the top bar (shortcut: Shift+Tab, only while focus is on the page body or the chart, so it never takes over backward focus movement inside a control) sets how commands are handled for my next steps. The mode used is recorded on each step.
 - **US8 Blocked commands:**
   - When a mode refuses a command, it shows as a grey "blocked" dot, the model is told it was blocked, and the step continues.
   - The waypoint shows a "1 command blocked" badge, and its wheel offers "Allow blocked…". Choosing it starts a child step that runs that exact command once.
@@ -52,7 +52,7 @@ Per step, the runner starts one container at the step's first shell call, reuses
 
 ## Shell gate (from Tools)
 
-**Safe-mode allowlist** (default, editable per user in settings): `ls`, `cat`, `head`, `tail`, `wc`, `find`, `rg`, `grep`, `tree`, `git status`, `git log`, `git diff`, `git show`, `git blame`.
+**Safe-mode allowlist** (default; per user, a user may remove entries and re-add any default, but never add another program, since `sh`, `node` or `python` would defeat Safe mode): `ls`, `cat`, `head`, `tail`, `wc`, `find`, `rg`, `grep`, `tree`, `git status`, `git log`, `git diff`, `git show`, `git blame`.
 
 In Safe mode, allowed commands are parsed with `shlex.split` and executed by the runner as an argv list, which means **no shell is involved**, so chaining is impossible. Any of `;` `&&` `||` `|` `>` `<` `` ` `` `$(` or a newline blocks the command before parsing anyway. Auto mode runs through `/bin/sh -c` inside the sandbox.
 
@@ -69,7 +69,7 @@ In Safe mode, allowed commands are parsed with `shlex.split` and executed by the
 
 The table is data in `gate.py` and covered by the gate test suite.
 
-**Escalation (US8):** "Allow blocked…" starts a child step pre-authorized to run **exactly that command string, once**. It is recorded with `approved_by=<owner user id>`. Like every command, it runs in the sandbox.
+**Escalation (US8):** "Allow blocked…" starts a child step pre-authorized to run **exactly that command string, once**. The server accepts it only when the string equals a blocked command of the parent waypoint's own step (else 422 `bad_allow_command`) and writes the step's instruction itself. The resulting tool node is recorded with `approved_by=<owner user id>`; the steps row holds `allow_command` and `steered_by`. The wedge is shown to the owner only, in Safe mode. Like every command, it runs in the sandbox.
 
 ## API
 

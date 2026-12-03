@@ -1,7 +1,16 @@
 import cytoscape, { type Core } from 'cytoscape'
 import fcose from 'cytoscape-fcose'
-import { useEffect, useImperativeHandle, useMemo, useRef, type ReactElement, type Ref } from 'react'
-import { useHoldGesture, type Point } from '../wheel/use-hold-gesture'
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type Ref,
+} from 'react'
+import { HOLD_MS, useHoldGesture, type Point } from '../wheel/use-hold-gesture'
 import { fixedNodeConstraint, pulseAllowed } from './pin'
 import { FigureKey } from './figure-key'
 import { buildStyle } from './graph-style'
@@ -29,6 +38,56 @@ function fitCapped(core: Core): void {
   }
 }
 
+/** fcose spacing; labels count toward node size so a label never sits under another disc. */
+const LAYOUT = {
+  name: 'fcose',
+  animate: false,
+  fit: false,
+  padding: 40,
+  nodeDimensionsIncludeLabels: true,
+  nodeRepulsion: 6500,
+  idealEdgeLength: 90,
+} as const
+
+/** Kinds a user may drag; tool-call dots only move with the layout. */
+const DRAGGABLE = new Set<GraphNode['kind']>(['root', 'waypoint', 'error', 'blocked'])
+
+/** Gap between a held disc and its hold ring, in model px (DESIGN.md "Hold ring"). */
+const HOLD_RING_GAP = 7
+
+interface Ring {
+  x: number
+  y: number
+  r: number
+}
+
+/** The cobalt arc that fills over the hold; remounted (by key) for every hold. */
+function HoldRing({ x, y, r }: Ring): ReactElement {
+  const el = useRef<SVGCircleElement>(null)
+  const c = 2 * Math.PI * r
+  useLayoutEffect(() => {
+    const circle = el.current
+    if (!circle) return
+    // Commit the full offset first, so the transition to 0 runs.
+    circle.getBoundingClientRect()
+    circle.style.strokeDashoffset = '0'
+  }, [])
+  return (
+    <svg className="hold-ring-layer" aria-hidden="true">
+      <circle
+        ref={el}
+        className="hold-ring"
+        cx={x}
+        cy={y}
+        r={r}
+        strokeDasharray={c}
+        strokeDashoffset={c}
+        style={{ transitionDuration: `${HOLD_MS}ms` }}
+      />
+    </svg>
+  )
+}
+
 /** Kinds a hold opens the wheel on (the steer API's parent rule). */
 const STEERABLE = new Set<GraphNode['kind']>(['waypoint', 'error'])
 
@@ -51,6 +110,8 @@ interface Props {
   onSelect: (nodeId: string) => void
   /** A hold (>=300 ms, <6 px) on a waypoint or error node; omitted for viewers. */
   onHold?: ((nodeId: string, point: Point, opener: HTMLElement) => void) | undefined
+  /** True while the steering wheel is open: nodes cannot be dragged under it. */
+  wheelOpen?: boolean
   ref?: Ref<GraphHandle>
 }
 
@@ -61,6 +122,7 @@ export function GraphView({
   activeSteps,
   onSelect,
   onHold,
+  wheelOpen = false,
   ref,
 }: Props): ReactElement {
   const host = useRef<HTMLDivElement>(null)
@@ -71,6 +133,9 @@ export function GraphView({
   // The node a pending hold started on, and whether the tap that ends an opened hold is ignored.
   const holdNode = useRef<string | null>(null)
   const swallowTap = useRef(false)
+  const [ring, setRing] = useState<(Ring & { key: number }) | null>(null)
+  const ringSeq = useRef(0)
+  const [dragging, setDragging] = useState(false)
 
   useEffect(() => {
     onSelectRef.current = onSelect
@@ -115,7 +180,19 @@ export function GraphView({
   )
 
   const hold = useHoldGesture({
+    onStart: () => {
+      const core = cy.current
+      const id = holdNode.current
+      if (!core || !id) return
+      const node = core.getElementById(id)
+      if (node.empty()) return
+      const p = node.renderedPosition()
+      const r = node.renderedWidth() / 2 + HOLD_RING_GAP * core.zoom()
+      ringSeq.current += 1
+      setRing({ x: p.x, y: p.y, r, key: ringSeq.current })
+    },
     onOpen: (point) => {
+      setRing(null)
       const id = holdNode.current
       holdNode.current = null
       const el = host.current
@@ -125,6 +202,7 @@ export function GraphView({
       onHoldRef.current(id, point, el)
     },
     onCancel: () => {
+      setRing(null)
       holdNode.current = null
     },
   })
@@ -157,7 +235,7 @@ export function GraphView({
     const core = cytoscape({
       container: host.current,
       style: buildStyle(),
-      autoungrabify: true,
+      autoungrabify: false,
       userPanningEnabled: true,
       userZoomingEnabled: true,
       minZoom: 0.2,
@@ -170,8 +248,33 @@ export function GraphView({
       }
       onSelectRef.current(e.target.id() as string)
     })
+    // Cytoscape sets no cursor itself: grab over a draggable disc, grabbing while dragged.
+    core.on('mouseover', 'node', (e) => {
+      if (host.current && e.target.grabbable()) host.current.style.cursor = 'grab'
+    })
+    core.on('mouseout', 'node', () => {
+      if (host.current) host.current.style.cursor = ''
+    })
+    core.on('grab', 'node', () => setDragging(true))
+    core.on('free', 'node', () => setDragging(false))
+    // A drag ends without selecting: swallow a tap that follows a moved node.
+    core.on('dragfree', 'node', () => {
+      swallowTap.current = true
+      setTimeout(() => {
+        swallowTap.current = false
+      }, 0)
+    })
     cy.current = core
+    // The canvas changes size with the window and the panel sheet; Cytoscape must be told.
+    const resized =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            if (!core.destroyed()) core.resize()
+          })
+    if (host.current) resized?.observe(host.current)
     return () => {
+      resized?.disconnect()
       core.destroy()
       cy.current = null
       laidOut.current = false
@@ -196,8 +299,11 @@ export function GraphView({
             if (pp)
               el.position = { x: pp.x + 30 + Math.random() * 20, y: pp.y + 30 + Math.random() * 20 }
           }
-          core.add(el)
-          if (el.group === 'nodes') added++
+          const made = core.add(el)
+          if (el.group === 'nodes') {
+            added++
+            if (!DRAGGABLE.has(el.data.kind as GraphNode['kind'])) made.ungrabify()
+          }
         } else {
           existing.data(el.data)
           existing.classes((el.classes as string | undefined) ?? '')
@@ -207,11 +313,8 @@ export function GraphView({
     if (added > 0) {
       core
         .layout({
-          name: 'fcose',
-          animate: false,
+          ...LAYOUT,
           randomize: !laidOut.current,
-          fit: false,
-          padding: 40,
           // Old nodes keep their positions on updates.
           ...(laidOut.current && pinned.length > 0 ? { fixedNodeConstraint: pinned } : {}),
         } as cytoscape.LayoutOptions)
@@ -260,6 +363,11 @@ export function GraphView({
     }
   }, [pulseKey])
 
+  // No dragging while the wheel is open: the pointer is aiming at a wedge.
+  useEffect(() => {
+    cy.current?.autoungrabify(wheelOpen)
+  }, [wheelOpen])
+
   const counts = useMemo(() => figureCounts(nodes), [nodes])
   const zoomBy = (factor: number): void => {
     const core = cy.current
@@ -273,7 +381,7 @@ export function GraphView({
   return (
     <div className="graph-stage">
       <div
-        className="graph-canvas"
+        className={`graph-canvas${dragging ? ' is-dragging' : ''}`}
         ref={host}
         role="presentation"
         // Focus returns here when a wheel opened by a hold closes.
@@ -285,12 +393,22 @@ export function GraphView({
           const id = steerableAt(ev.clientX, ev.clientY)
           if (!id) return
           // A second pointer during a hold is refused and must not retarget it.
-          if (hold.onPointerDown(ev)) holdNode.current = id
+          // Set first: onStart reads it while the hold begins.
+          const prev = holdNode.current
+          holdNode.current = id
+          if (!hold.onPointerDown(ev)) holdNode.current = prev
         }}
         onPointerMove={hold.onPointerMove}
-        onPointerUp={hold.onPointerUp}
-        onPointerCancel={hold.onPointerCancel}
+        onPointerUp={(ev) => {
+          setRing(null)
+          hold.onPointerUp(ev)
+        }}
+        onPointerCancel={(ev) => {
+          setRing(null)
+          hold.onPointerCancel(ev)
+        }}
       />
+      {ring ? <HoldRing key={ring.key} x={ring.x} y={ring.y} r={ring.r} /> : null}
       <FigureKey counts={counts} />
       <div className="graph-tools">
         <button type="button" className="iconbtn" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>

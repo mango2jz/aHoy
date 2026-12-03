@@ -17,7 +17,7 @@ function setup(over: Partial<WheelProps> = {}) {
     <Wheel
       center={C}
       nextMoves={moves}
-      allowBlocked={false}
+      blockedCommands={[]}
       openedBy="keyboard"
       onChoose={onChoose}
       onCancel={onCancel}
@@ -45,7 +45,7 @@ describe('Wheel', () => {
     expect(screen.queryByText(/Direction number/)).toBeNull()
     expect(screen.getByRole('menu', { name: 'Steering wheel for How auth works' })).toBeTruthy()
     cleanup()
-    setup({ allowBlocked: true })
+    setup({ blockedCommands: ['ls; rm x'] })
     expect(screen.getAllByRole('menuitem')).toHaveLength(7)
   })
 
@@ -181,7 +181,7 @@ describe('Wheel', () => {
       <Wheel
         center={{ x: 5, y: 5 }}
         nextMoves={moves}
-        allowBlocked={false}
+        blockedCommands={[]}
         openedBy="pointer"
         onChoose={onChoose}
         onCancel={onCancel}
@@ -199,5 +199,90 @@ describe('Wheel', () => {
     expect(screen.queryByText(/Proposed by the crew/)).not.toBeNull()
     fireEvent.pointerEnter(screen.getByRole('menuitem', { name: 'Deeper' }))
     expect(screen.queryByText(/Proposed by the crew/)).toBeNull()
+  })
+
+  describe('Allow blocked…', () => {
+    const allow = {
+      wedge: 'allow_blocked',
+      instruction: 'Run the command the captain just allowed.',
+    }
+    it('one command: choosing the wedge sends it at once, unmodified, and the hint names it', () => {
+      const cmd = 'ls; rm -rf x '
+      const { onChoose } = setup({ blockedCommands: [cmd] })
+      const w = screen.getByRole('menuitem', { name: 'Allow blocked…' })
+      fireEvent.pointerEnter(w)
+      expect(screen.getByRole('status').textContent).toContain(cmd)
+      fireEvent.click(w)
+      expect(onChoose).toHaveBeenCalledTimes(1)
+      expect(onChoose).toHaveBeenCalledWith({ ...allow, allow_command: cmd })
+    })
+
+    it('several commands: a chooser lists each in mono; Down + Enter sends the picked one', () => {
+      const { onChoose, onCancel } = setup({ blockedCommands: ['rm a', 'curl b', 'sqlite3 c'] })
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Allow blocked…' }))
+      expect(onChoose).not.toHaveBeenCalled()
+      const items = screen.getAllByRole('menuitem', { name: /^(rm a|curl b|sqlite3 c)$/ })
+      expect(items.map((i) => i.textContent)).toEqual(['rm a', 'curl b', 'sqlite3 c'])
+      expect(document.activeElement).toBe(items[0])
+      key('ArrowDown')
+      expect(document.activeElement).toBe(items[1])
+      // a held key never picks
+      fireEvent.keyDown(window, { key: 'Enter', repeat: true })
+      expect(onChoose).not.toHaveBeenCalled()
+      key('Enter')
+      expect(onChoose).toHaveBeenCalledTimes(1)
+      expect(onChoose).toHaveBeenCalledWith({ ...allow, allow_command: 'curl b' })
+      expect(onCancel).not.toHaveBeenCalled()
+    })
+
+    it('several commands: clicking one sends it; the placeholder body is never sent', () => {
+      const { onChoose } = setup({ blockedCommands: ['rm a', 'curl b'] })
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Allow blocked…' }))
+      fireEvent.click(screen.getByText('curl b'))
+      expect(onChoose).toHaveBeenCalledTimes(1)
+      const body = onChoose.mock.calls[0]![0]
+      expect(body.allow_command).toBe('curl b')
+      expect(JSON.stringify(body)).not.toContain('retry')
+    })
+
+    it('Escape closes the chooser first, then the wheel', () => {
+      const { onChoose, onCancel } = setup({ blockedCommands: ['rm a', 'curl b'] })
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Allow blocked…' }))
+      key('Escape')
+      expect(screen.queryByText('curl b')).toBeNull()
+      expect(screen.getByRole('menuitem', { name: 'Allow blocked…' })).toBeTruthy()
+      expect(onCancel).not.toHaveBeenCalled()
+      key('Escape')
+      expect(onCancel).toHaveBeenCalledTimes(1)
+      expect(onChoose).not.toHaveBeenCalled()
+    })
+
+    it('closes the chooser, without error, if the command list empties while it is open', () => {
+      const { onChoose, rerender } = setup({ blockedCommands: ['rm a', 'curl b'] })
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Allow blocked…' }))
+      rerender(
+        <Wheel
+          center={C}
+          nextMoves={moves}
+          blockedCommands={[]}
+          openedBy="keyboard"
+          onChoose={onChoose}
+          onCancel={vi.fn()}
+          nodeLabel="How auth works"
+        />,
+      )
+      key('ArrowDown')
+      expect(screen.queryByText('rm a')).toBeNull()
+      expect(onChoose).not.toHaveBeenCalled()
+    })
+
+    it('Enter that opens the chooser (keyboard) picks nothing', () => {
+      const { onChoose } = setup({ blockedCommands: ['rm a', 'curl b'] })
+      key('ArrowUp') // wraps from Deeper to the last wedge, Allow blocked…
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('Allow blocked…')
+      key('Enter')
+      expect(screen.getByText('rm a')).toBeTruthy()
+      expect(onChoose).not.toHaveBeenCalled()
+    })
   })
 })

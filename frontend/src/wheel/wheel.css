@@ -135,6 +135,46 @@
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
+/* Allow blocked… chooser: flat list in the Custom… panel style, no card, no shadow. */
+.wheel-chooser {
+  position: absolute;
+  width: 340px;
+  pointer-events: auto;
+  font-size: var(--fs-caption);
+  color: var(--ink-3);
+}
+.wheel-chooser ul {
+  list-style: none;
+  margin: var(--sp-xxs) 0 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.wheel-chooser li {
+  padding: var(--sp-xs) var(--sp-sm);
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: var(--fs-mono);
+  line-height: var(--lh-mono);
+}
+.wheel-chooser li.is-active {
+  background: var(--route-tint);
+  color: var(--route);
+}
+.wheel-chooser li:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.wheel-cmd {
+  font-family: var(--mono);
+  font-size: var(--fs-mono);
+}
 @media (prefers-reduced-motion: reduce) {
   .wheel-root *,
   .wheel-root *::before,

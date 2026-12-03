@@ -27,6 +27,7 @@ from ahoy.logging import install_logging
 from ahoy.providers.base import Provider
 from ahoy.providers.gemini import GeminiProvider
 from ahoy.providers.mock import MockProvider, demo_script
+from ahoy.sandbox.runner_client import RunnerClient
 from ahoy.security import AhoyApp
 from ahoy.store.db import make_engine, make_sessionmaker
 
@@ -118,6 +119,7 @@ def create_app(settings: Settings, provider_name: ProviderName, github_name: Git
         snapshot_fetch=preparer.snapshot_fetch,
         provider_for=_provider_for(provider_name, settings),
         provider_name=provider_name,
+        shell=RunnerClient(settings.runner_socket) if settings.runner_socket else None,
     )
 
     @app.get("/api/health")
@@ -141,7 +143,7 @@ def create_app(settings: Settings, provider_name: ProviderName, github_name: Git
 def _provider_for(name: ProviderName, settings: Settings) -> ProviderFor:
     """Each step's provider: a fresh scripted mock, or one shared Gemini client."""
     if name == "mock":
-        return lambda _step: MockProvider(demo_script())
+        return lambda step: MockProvider(demo_script(step.instruction, step.allow_command))
     shared: list[Provider] = []
 
     def gemini(_step: Step) -> Provider:

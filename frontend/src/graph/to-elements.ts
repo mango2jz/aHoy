@@ -122,6 +122,13 @@ export function toElements(nodes: GraphNode[], opts: ToElementsOptions = {}): El
     ...(opts.activeStep ? [opts.activeStep] : []),
     ...(opts.activeSteps ?? []),
   ])
+  // Policy-blocked commands per step, shown on the step's final waypoint ("N blocked").
+  const blockedByStep = new Map<string, number>()
+  for (const n of nodes) {
+    if (n.kind === 'blocked' && n.step_id) {
+      blockedByStep.set(n.step_id, (blockedByStep.get(n.step_id) ?? 0) + 1)
+    }
+  }
   const out: ElementDefinition[] = []
   for (const n of nodes) {
     const on = route.has(n.id)
@@ -131,6 +138,8 @@ export function toElements(nodes: GraphNode[], opts: ToElementsOptions = {}): El
     let title = n.kind === 'waypoint' || n.kind === 'root' ? nodeTitle(n) : ''
     if (n.kind === 'error') title = 'Step failed\nStill steerable'
     let label = num !== null ? `${num}\u2002${title}` : title
+    const blockedCount = n.kind === 'waypoint' && n.step_id ? blockedByStep.get(n.step_id) : 0
+    if (blockedCount) label = `${label}\n${blockedCount} blocked`
     const status = active.get(n.id)
     if (status === 'running') classes.push('pulse')
     if (status === 'queued') {

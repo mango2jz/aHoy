@@ -411,12 +411,12 @@ async def test_steer_from_overview_context_excludes_siblings(env: Env) -> None:
     assert a_step.parent_node_id == overview.id and a_step.status == "done"
 
     b = env.providers.add("then B", list_dir(), answer("Second"))
-    resp = await steer(alice, session.id, overview.id, "then B", allow_command="ls -la")
+    resp = await steer(alice, session.id, overview.id, "then B")
     assert resp.status_code == 201
     b_id = UUID(resp.json()["step_id"])
     await env.runner.drain()
     b_step = await env.step(b_id)
-    assert b_step.allow_command == "ls -la" and b_step.status == "done"
+    assert b_step.allow_command is None and b_step.status == "done"
     b_nodes = await env.nodes(b_id)
     assert [n.kind for n in b_nodes] == ["tool", "waypoint"]
     assert b_nodes[0].parent_id == overview.id

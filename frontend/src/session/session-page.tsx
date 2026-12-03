@@ -4,10 +4,14 @@ import { useStep, type StepState } from '../api/use-step'
 import { GraphView, type GraphHandle } from '../graph/graph-view'
 import { NodeList } from '../graph/node-list'
 import { AvatarMenu } from '../app/avatar-menu'
-import { TopBar } from '../app/top-bar'
+import { useMediaQuery } from '../app/use-media-query'
+import { ModeSwitch, nextMode } from '../app/mode-switch'
+import { RemoteBadge, RepoCrumb, TopBar } from '../app/top-bar'
+import { useSettings } from '../settings/use-settings'
 import { SidePanel } from '../panel/side-panel'
 import { nodeTitle, stepNumbers, type ActiveStep, type GraphNode } from '../graph/to-elements'
 import { Wheel } from '../wheel/wheel'
+import type { SteerChoice } from '../wheel/wedges'
 import type { Point } from '../wheel/use-hold-gesture'
 
 type Detail = ResponseBody<'/api/sessions/{id}', 'get'>
@@ -16,6 +20,7 @@ type Detail = ResponseBody<'/api/sessions/{id}', 'get'>
 export const READY_POLL_MS = 3000
 
 const OPEN = new Set(['queued', 'running'])
+const NARROW = '(max-width: 1099px)'
 
 interface WheelState {
   nodeId: string
@@ -77,6 +82,9 @@ function steerErrorText(e: unknown): string {
   }
 }
 
+/** The API caps allow_command at 2000 characters; longer commands could only 422. */
+const MAX_ALLOW_COMMAND = 2000
+
 export function SessionPage({ id }: { id: string }): ReactElement {
   const [detail, setDetail] = useState<Detail | null>(null)
   // The latest merged detail, so a response is merged (and its open steps followed) at once.
@@ -98,6 +106,14 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   const restoreFocus = useRef<HTMLElement | null>(null)
   const [steerError, setSteerError] = useState<string | null>(null)
   const graph = useRef<GraphHandle>(null)
+  // Below 1100px the reading panel is a sheet over the chart (DESIGN.md "Narrow window").
+  const narrow = useMediaQuery(NARROW)
+  const [panelOpen, setPanelOpen] = useState(true)
+  const panelToggle = useRef<HTMLButtonElement>(null)
+  const select = useCallback((nodeId: string) => {
+    setSelectedId(nodeId)
+    setPanelOpen(true)
+  }, [])
 
   const follow = useCallback((stepId: string, parent?: string) => {
     if (parent) setSteerParents((p) => (p[stepId] ? p : { ...p, [stepId]: parent }))
@@ -245,6 +261,28 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   }, [order, live, detail])
 
   const isOwner = me !== null && detail !== null && detail.owner.toLowerCase() === me.toLowerCase()
+  const { settings, error: settingsError, save } = useSettings(isOwner)
+  const mode = settings?.mode
+  const wheelOpen = wheel !== null
+
+  // Shift+Tab cycles the command mode (spec/sandbox.md US7), but only with focus on the page
+  // body or the chart itself, never inside an input, dialog, the reading panel or any other
+  // control: there it keeps meaning "focus backward" (recorded deviation, plan D2).
+  useEffect(() => {
+    if (!isOwner || mode === undefined || wheelOpen) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
+      if (e.defaultPrevented) return
+      const t = e.target
+      const onBody = t === document.body || t === document.documentElement
+      const onChart = t instanceof Element && t.classList.contains('graph-canvas')
+      if (!onBody && !onChart) return
+      e.preventDefault()
+      save({ mode: nextMode(mode) })
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [isOwner, mode, wheelOpen, save])
 
   const openWheel = useCallback(
     (nodeId: string, center: Point, openedBy: WheelState['openedBy'], opener: HTMLElement) => {
@@ -283,7 +321,7 @@ export function SessionPage({ id }: { id: string }): ReactElement {
 
   const wheelNodeId = wheel?.nodeId
   const onChoose = useCallback(
-    (body: { wedge: string; instruction: string }) => {
+    (body: SteerChoice) => {
       if (!wheelNodeId) return
       closeWheel()
       // No client-side dedupe: two quick steers on one node are two siblings.
@@ -343,25 +381,48 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   const sha = detail.commit_sha.slice(0, 7)
   const selected = nodes.find((n) => n.id === selectedId) ?? null
   const wheelNode = wheel && isOwner ? nodes.find((n) => n.id === wheel.nodeId) : undefined
+  // Allow blocked… needs the owner, a waypoint, a blocked node in that waypoint's own step,
+  // and Safe mode (pre-authorization only works there). Same data as the "N blocked" badge.
+  const blockedCommands =
+    wheelNode?.kind === 'waypoint' && wheelNode.step_id && mode === 'safe'
+      ? [
+          ...new Set(
+            nodes
+              .filter((n) => n.kind === 'blocked' && n.step_id === wheelNode.step_id)
+              .map((n) => n.blocked?.command ?? '')
+              .filter((c) => c !== '' && c.length <= MAX_ALLOW_COMMAND),
+          ),
+        ]
+      : []
   return (
     <div className="session-page">
       <TopBar
         crumb={
-          <span className="repo">
-            <b>{detail.repo_full_name}</b>
-            <code title={`Pinned to commit ${detail.commit_sha} (from ${detail.ref})`}>
-              @ {sha}
-            </code>
-          </span>
+          <RepoCrumb repo={detail.repo_full_name} sha={detail.commit_sha} branch={detail.ref} />
         }
       >
-        <span className="remote" title="Everything in the context is sent to Google.">
-          <svg className="ic" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4.5 12.5h7a3 3 0 0 0 .4-5.97A4.25 4.25 0 0 0 3.7 7.6 2.5 2.5 0 0 0 4.5 12.5Z" />
-            <path d="M8 11V7.2M6.3 8.8 8 7.1l1.7 1.7" />
-          </svg>
-          Remote: <strong>Gemini</strong>
-        </span>
+        {isOwner && settings ? (
+          // Document sessions (none yet) pass `disabledReason={NO_COMMANDS_TIP}` here.
+          <ModeSwitch mode={settings.mode} onChange={(m) => save({ mode: m })} />
+        ) : null}
+        <RemoteBadge />
+        {isOwner && settings ? <span className="model quiet">{settings.model}</span> : null}
+        {narrow ? (
+          <button
+            ref={panelToggle}
+            type="button"
+            className="iconbtn panel-toggle"
+            aria-expanded={panelOpen}
+            aria-controls="reading-panel"
+            aria-label={panelOpen ? 'Hide reading panel' : 'Show reading panel'}
+            onClick={() => setPanelOpen((o) => !o)}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+              <path d="M10 2.5v11" />
+            </svg>
+          </button>
+        ) : null}
         <span className="owner">{me !== null ? <AvatarMenu me={{ login: me }} /> : null}</span>
       </TopBar>
       {detail.status === 'preparing' ? (
@@ -380,34 +441,52 @@ export function SessionPage({ id }: { id: string }): ReactElement {
               nodes={nodes}
               selectedId={selectedId}
               activeSteps={activeSteps}
-              onSelect={setSelectedId}
+              onSelect={select}
               onHold={isOwner ? onHold : undefined}
+              wheelOpen={wheel !== null}
             />
             <NodeList
               nodes={nodes}
               selectedId={selectedId}
-              onSelect={setSelectedId}
+              onSelect={select}
               onSteer={isOwner ? onKeySteer : undefined}
               status={latest?.status ?? null}
               toolStarted={latest?.toolStarted ?? null}
             />
+            {settingsError ? (
+              <p role="alert" className="steer-error err-text">
+                Couldn't change the command mode. It is back to the saved one.
+              </p>
+            ) : null}
             {steerError ? (
               <p role="alert" className="steer-error err-text">
                 {steerError}
               </p>
             ) : null}
           </div>
-          <SidePanel
-            sessionId={id}
-            node={selected}
-            repo={detail.repo_full_name}
-            sha={sha}
-            nodes={nodes}
-            onSelect={setSelectedId}
-            steering={
-              wheel && wheelNode ? { step: stepNumbers(nodes).get(wheelNode.id) ?? null } : null
-            }
-          />
+          <div
+            id="reading-panel"
+            className="panel-slot"
+            data-open={!narrow || panelOpen}
+            inert={narrow && !panelOpen}
+            onKeyDown={(e) => {
+              if (!narrow || e.key !== 'Escape' || e.defaultPrevented) return
+              setPanelOpen(false)
+              panelToggle.current?.focus()
+            }}
+          >
+            <SidePanel
+              sessionId={id}
+              node={selected}
+              repo={detail.repo_full_name}
+              sha={sha}
+              nodes={nodes}
+              onSelect={select}
+              steering={
+                wheel && wheelNode ? { step: stepNumbers(nodes).get(wheelNode.id) ?? null } : null
+              }
+            />
+          </div>
         </div>
       )}
       {following.map((stepId) => (
@@ -417,7 +496,7 @@ export function SessionPage({ id }: { id: string }): ReactElement {
         <Wheel
           center={wheel.center}
           nextMoves={wheelNode.kind === 'waypoint' ? (wheelNode.waypoint?.next_moves ?? []) : []}
-          allowBlocked={false}
+          blockedCommands={blockedCommands}
           openedBy={wheel.openedBy}
           onChoose={onChoose}
           onCancel={closeWheel}

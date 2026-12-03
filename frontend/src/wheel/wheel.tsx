@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import {
   SLOTS,
   angleToIndex,
@@ -9,6 +9,7 @@ import {
   steerBody,
   type Direction,
   type NextMove,
+  type SteerChoice,
   type Slot,
   type Wedge,
 } from './wedges'
@@ -17,9 +18,10 @@ import './wheel.css'
 export interface WheelProps {
   center: { x: number; y: number }
   nextMoves: NextMove[]
-  allowBlocked: boolean
+  /** Distinct exact commands blocked in the node's step; empty hides Allow blocked… */
+  blockedCommands: string[]
   openedBy: 'pointer' | 'keyboard'
-  onChoose(body: { wedge: string; instruction: string }): void
+  onChoose(body: SteerChoice): void
   onCancel(): void
   nodeLabel: string
   /** The node's step number, shown in the steering line under the dial. */
@@ -87,7 +89,7 @@ const sameActive = (a: Active | null, b: Active | null) =>
 export function Wheel({
   center,
   nextMoves,
-  allowBlocked,
+  blockedCommands,
   openedBy,
   onChoose,
   onCancel,
@@ -97,8 +99,8 @@ export function Wheel({
   const uid = useId().replace(/:/g, '')
   const dirs = useMemo(() => exploreRing(nextMoves), [nextMoves])
   const wedges = useMemo(
-    () => firstRing({ hasDirections: dirs.length > 0, allowBlocked }),
-    [dirs.length, allowBlocked],
+    () => firstRing({ hasDirections: dirs.length > 0, allowBlocked: blockedCommands.length > 0 }),
+    [dirs.length, blockedCommands.length],
   )
   const bySlot = useMemo(() => new Map<Slot, Wedge>(wedges.map((w) => [w.slot, w])), [wedges])
   const selectable = useMemo(
@@ -113,11 +115,14 @@ export function Wheel({
   const [ringOpen, setRingOpen] = useState(false)
   const [custom, setCustom] = useState(false)
   const [customError, setCustomError] = useState(false)
+  const [chooser, setChooser] = useState(false)
+  const [chooserIdx, setChooserIdx] = useState(0)
   const [pointerDown, setPointerDown] = useState(openedBy === 'pointer')
   const [kbd, setKbd] = useState(openedBy === 'keyboard')
   const moved = useRef(false)
   const itemRefs = useRef(new Map<string, SVGGElement>())
   const inputRef = useRef<HTMLInputElement>(null)
+  const chooserRefs = useRef(new Map<number, HTMLLIElement>())
 
   const ringStart = SLOT_DEG.NE - (dirs.length * RING_STEP) / 2
 
@@ -164,12 +169,14 @@ export function Wheel({
       } else if (w.kind === 'text') {
         setCustom(true)
         setCustomError(false)
-      } else {
-        // T15 wires the real allow-blocked flow; until then the wedge only exists when allowBlocked is true
-        onChoose({ wedge: 'allow_blocked', instruction: 'Allow the blocked commands and retry.' })
+      } else if (blockedCommands.length === 1) {
+        onChoose(steerBody({ kind: 'allow', command: blockedCommands[0]! }))
+      } else if (blockedCommands.length > 1) {
+        setChooser(true)
+        setChooserIdx(0)
       }
     },
-    [bySlot, dirs, onChoose],
+    [bySlot, dirs, onChoose, blockedCommands],
   )
 
   // Pointer mode: the hold's pointer is still down.
@@ -234,7 +241,11 @@ export function Wheel({
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
-        if (custom) {
+        if (chooser) {
+          setChooser(false)
+          setActive({ kind: 'slot', slot: 'W' })
+          setKbd(true)
+        } else if (custom) {
           setCustom(false)
           setActive({ kind: 'slot', slot: 'SW' })
           setKbd(true)
@@ -246,6 +257,26 @@ export function Wheel({
         return
       }
       if (custom) return
+      if (chooser) {
+        const n = blockedCommands.length
+        if (n === 0) {
+          setChooser(false)
+          return
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+          e.preventDefault()
+          setChooserIdx((i) => (i + 1) % n)
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+          e.preventDefault()
+          setChooserIdx((i) => (i - 1 + n) % n)
+        } else if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          // A held key never picks a command.
+          const command = blockedCommands[chooserIdx]
+          if (!e.repeat && command !== undefined) onChoose(steerBody({ kind: 'allow', command }))
+        }
+        return
+      }
       const arrow = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].indexOf(e.key)
       if (arrow >= 0) {
         e.preventDefault()
@@ -273,7 +304,19 @@ export function Wheel({
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [custom, ringOpen, active, dirs.length, selectable, activate, onCancel])
+  }, [
+    custom,
+    chooser,
+    chooserIdx,
+    blockedCommands,
+    ringOpen,
+    active,
+    dirs.length,
+    selectable,
+    activate,
+    onChoose,
+    onCancel,
+  ])
 
   const activeKey = active
     ? active.kind === 'slot'
@@ -281,8 +324,11 @@ export function Wheel({
       : `dir:${active.index}`
     : null
   useEffect(() => {
-    if (kbd && activeKey && !custom) itemRefs.current.get(activeKey)?.focus()
-  }, [kbd, activeKey, custom, ringOpen])
+    if (kbd && activeKey && !custom && !chooser) itemRefs.current.get(activeKey)?.focus()
+  }, [kbd, activeKey, custom, chooser, ringOpen])
+  useEffect(() => {
+    if (chooser) chooserRefs.current.get(chooserIdx)?.focus()
+  }, [chooser, chooserIdx])
 
   const submitCustom = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -309,7 +355,18 @@ export function Wheel({
   })
 
   const activeDir: Direction | undefined = active?.kind === 'dir' ? dirs[active.index] : undefined
-  const hintLines = activeDir ? [activeDir.instruction] : HINT_DEFAULT
+  const onAllow = active?.kind === 'slot' && active.slot === 'W' && blockedCommands.length > 0
+  const hintLines: ReactNode[] = activeDir
+    ? [activeDir.instruction]
+    : onAllow
+      ? blockedCommands.length === 1
+        ? [
+            <>
+              Runs once, exactly: <code className="wheel-cmd">{blockedCommands[0]}</code>
+            </>,
+          ]
+        : [`Choose one of ${blockedCommands.length} blocked commands to run once.`]
+      : HINT_DEFAULT
 
   const ringAngles = (i: number): [number, number] => [
     ringStart + i * RING_STEP,
@@ -513,7 +570,35 @@ export function Wheel({
           )}
         </svg>
       </div>
-      {custom ? (
+      {chooser ? (
+        <div
+          className="wheel-chooser"
+          data-wheel-hit=""
+          style={{ left: c.x - 170, top: c.y + R_OUT + 14 }}
+        >
+          <p id={`choose-${uid}`}>
+            Run one blocked command, once. Up and Down choose, Enter runs, Esc cancels.
+          </p>
+          <ul role="menu" aria-labelledby={`choose-${uid}`}>
+            {blockedCommands.map((cmd, i) => (
+              <li
+                key={cmd}
+                ref={(el) => {
+                  if (el) chooserRefs.current.set(i, el)
+                  else chooserRefs.current.delete(i)
+                }}
+                role="menuitem"
+                tabIndex={i === chooserIdx ? 0 : -1}
+                className={`wheel-cmd${i === chooserIdx ? ' is-active' : ''}`}
+                onClick={() => onChoose(steerBody({ kind: 'allow', command: cmd }))}
+                onPointerEnter={() => setChooserIdx(i)}
+              >
+                {cmd}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : custom ? (
         <form
           className="wheel-custom"
           data-wheel-hit=""
@@ -549,8 +634,8 @@ export function Wheel({
             {nodeLabel}
           </p>
           <div role="status">
-            {hintLines.map((l) => (
-              <p key={l}>{l}</p>
+            {hintLines.map((l, i) => (
+              <p key={i}>{l}</p>
             ))}
           </div>
         </div>

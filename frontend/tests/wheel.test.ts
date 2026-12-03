@@ -115,6 +115,14 @@ describe('steerBody', () => {
       instruction: 'go',
     })
   })
+  it('builds allow_blocked with the exact command and the fixed template', () => {
+    const command = '  sqlite3 "a b"; ls  '
+    expect(steerBody({ kind: 'allow', command })).toEqual({
+      wedge: 'allow_blocked',
+      instruction: 'Run the command the captain just allowed.',
+      allow_command: command,
+    })
+  })
   it('throws on empty custom', () => {
     expect(() => steerBody({ kind: 'custom', text: '   ' })).toThrow()
   })
@@ -190,6 +198,14 @@ describe('useHoldGesture', () => {
     act(() => void vi.advanceTimersByTime(300))
     expect(onCancel).not.toHaveBeenCalled()
     expect(onOpen).toHaveBeenCalledWith({ x: 0, y: 0 })
+  })
+  it('calls onStart once when a hold begins, not for a refused second pointer', () => {
+    const onStart = vi.fn()
+    const { result } = renderHook(() => useHoldGesture({ onStart, onOpen: vi.fn() }))
+    act(() => result.current.onPointerDown(ev(4, 5)))
+    expect(onStart).toHaveBeenCalledWith({ x: 4, y: 5 })
+    act(() => result.current.onPointerDown(ev(50, 50, 2)))
+    expect(onStart).toHaveBeenCalledTimes(1)
   })
   it('clears the timer on unmount', () => {
     const onOpen = vi.fn()

@@ -280,6 +280,16 @@ async def delete_user_auth_rows(db: AsyncSession, user_id: UUID) -> None:
     await db.execute(delete(GitHubTokensRow).where(GitHubTokensRow.user_id == user_id))
 
 
+async def set_user_settings(db: AsyncSession, user_id: UUID, new: UserSettings) -> None:
+    """Replace the user's settings (column-level UPDATE grant on `users.settings`)."""
+    stmt = update(UserRow).where(UserRow.id == user_id).values(settings=new.model_dump(mode="json"))
+
+    async def work() -> None:
+        await db.execute(stmt)
+
+    await _write(db, work)
+
+
 async def ack_private_repo_notice(db: AsyncSession, user_id: UUID) -> None:
     """Record that the user acknowledged the private-repo notice (DB clock). Idempotent:
     the first acknowledgement's time is kept."""

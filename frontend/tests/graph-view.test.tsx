@@ -14,6 +14,8 @@ const fake = vi.hoisted(() => {
     fitZoom: 2.4,
     zoom: 1,
     centers: 0,
+    ungrabbed: new Set<string>(),
+    autoungrabify: null as boolean | null,
   }
   function ele(id: string | null, data: Record<string, unknown> = {}) {
     return {
@@ -34,6 +36,11 @@ const fake = vi.hoisted(() => {
       },
       stop: () => undefined,
       removeStyle: () => undefined,
+      renderedWidth: () => 20,
+      grabbable: () => !state.ungrabbed.has(id ?? ''),
+      ungrabify: () => {
+        if (id) state.ungrabbed.add(id)
+      },
     }
   }
   function cytoscape() {
@@ -49,8 +56,14 @@ const fake = vi.hoisted(() => {
       },
       getElementById: (id: string) => els.get(id) ?? ele(null),
       add: (el: { group: string; data: Record<string, unknown> }) => {
-        if (el.group === 'nodes') els.set(el.data.id as string, ele(el.data.id as string, el.data))
+        const made = ele(el.data.id as string, el.data)
+        if (el.group === 'nodes') els.set(el.data.id as string, made)
+        return made
       },
+      autoungrabify: (v: boolean) => {
+        state.autoungrabify = v
+      },
+      resize: () => undefined,
       nodes: () => [...els.values()],
       layout: () => ({ run: () => undefined }),
       fit: () => {
@@ -91,6 +104,8 @@ beforeEach(() => {
   fake.state.fitZoom = 2.4
   fake.state.zoom = 1
   fake.state.centers = 0
+  fake.state.ungrabbed.clear()
+  fake.state.autoungrabify = null
 })
 afterEach(() => {
   cleanup()
@@ -180,5 +195,69 @@ describe('GraphView', () => {
     expect(window.__ahoyNodePos?.('missing')).toBeNull()
     unmount()
     expect(window.__ahoyNodePos).toBeUndefined()
+  })
+  it('draws the hold ring on a held waypoint and removes it when the wheel opens', () => {
+    vi.useFakeTimers()
+    fake.state.boxes.set('a', { x1: 0, y1: 0, x2: 20, y2: 20, w: 20, h: 20 })
+    fake.state.positions.set('a', { x: 10, y: 10 })
+    const onHold = vi.fn()
+    const { container } = render(
+      <GraphView
+        nodes={nodes}
+        activeSteps={[]}
+        selectedId={null}
+        onSelect={() => undefined}
+        onHold={onHold}
+      />,
+    )
+    const canvas = container.querySelector('.graph-canvas')!
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 10, clientY: 10 })
+    const ring = container.querySelector('.hold-ring')!
+    expect(ring).not.toBeNull()
+    // disc radius 10 + 7 px gap at zoom 1
+    expect(ring.getAttribute('r')).toBe('17')
+    expect((ring as SVGCircleElement).style.strokeDashoffset).toBe('0')
+    act(() => void vi.advanceTimersByTime(300))
+    expect(onHold).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.hold-ring')).toBeNull()
+  })
+
+  it('removes the hold ring when the press moves or ends early', () => {
+    vi.useFakeTimers()
+    fake.state.boxes.set('a', { x1: 0, y1: 0, x2: 20, y2: 20, w: 20, h: 20 })
+    const onHold = vi.fn()
+    const { container } = render(
+      <GraphView
+        nodes={nodes}
+        activeSteps={[]}
+        selectedId={null}
+        onSelect={() => undefined}
+        onHold={onHold}
+      />,
+    )
+    const canvas = container.querySelector('.graph-canvas')!
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 10, clientY: 10 })
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 30, clientY: 10 })
+    expect(container.querySelector('.hold-ring')).toBeNull()
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 10, clientY: 10 })
+    expect(container.querySelector('.hold-ring')).not.toBeNull()
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 10, clientY: 10 })
+    expect(container.querySelector('.hold-ring')).toBeNull()
+    act(() => void vi.advanceTimersByTime(300))
+    expect(onHold).not.toHaveBeenCalled()
+  })
+
+  it('tool-call dots cannot be dragged; nodes lock while the wheel is open', () => {
+    const withTool = [
+      ...nodes,
+      { id: 't', kind: 'tool', parent_id: 'a', created_at: t(3) },
+    ] as unknown as GraphNode[]
+    const props = { activeSteps: [], selectedId: null, onSelect: () => undefined }
+    const { rerender } = render(<GraphView {...props} nodes={withTool} />)
+    expect(fake.state.ungrabbed.has('t')).toBe(true)
+    expect(fake.state.ungrabbed.has('a')).toBe(false)
+    expect(fake.state.autoungrabify).toBe(false)
+    rerender(<GraphView {...props} nodes={withTool} wheelOpen />)
+    expect(fake.state.autoungrabify).toBe(true)
   })
 })

@@ -15,6 +15,8 @@ import {
   PG_HOST,
   PG_PORT,
   LOG_FILE,
+  REPO_CACHE_DIR,
+  RUNNER_SOCKET,
   PID_FILE,
   STATE_DIR,
 } from './env.ts'
@@ -36,6 +38,9 @@ export function backendEnv(tokenKey: string): Record<string, string> {
     DATABASE_URL: dbUrl('ahoy_app', APP_PASSWORD),
     MIGRATION_DATABASE_URL: dbUrl('ahoy_owner', OWNER_PASSWORD),
     TOKEN_ENCRYPTION_KEY: tokenKey,
+    // Shared with ahoy-runner: the runner bind-mounts snapshots from the same absolute path.
+    REPO_CACHE_DIR,
+    RUNNER_SOCKET,
   }
 }
 

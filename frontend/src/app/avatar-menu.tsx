@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { api } from '../api/client'
+import { navigate } from './navigation'
 import type { components } from '../api/schema'
 
 export type Me = components['schemas']['Me']
@@ -66,6 +67,16 @@ export function AvatarMenu({ me }: { me: Pick<Me, 'login'> }): ReactElement {
       </button>
       {open && (
         <div role="menu" className="menu" ref={menu} onKeyDown={onMenuKey}>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false)
+              navigate('/settings')
+            }}
+          >
+            Settings
+          </button>
           <button type="button" role="menuitem" onClick={() => void signOut()}>
             Sign out
           </button>

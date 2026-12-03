@@ -24,11 +24,20 @@ export type Choice =
   | { kind: 'fixed'; id: 'deeper' | 'zoom_out' | 'show_code' | 'simpler' }
   | { kind: 'custom'; text: string }
   | { kind: 'direction'; d: Direction }
+  | { kind: 'allow'; command: string }
+
+export interface SteerChoice {
+  wedge: string
+  instruction: string
+  allow_command?: string
+}
 
 /** Slots clockwise from top; N is centred on 0 degrees, 45 degrees each. */
 export const SLOTS: readonly Slot[] = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 
 export const MAX_DIRECTIONS = 5
+
+export const ALLOW_BLOCKED_INSTRUCTION = 'Run the command the captain just allowed.'
 
 const FIXED_TEMPLATES = {
   deeper: "Go one level more detailed on this node's topic.",
@@ -67,7 +76,7 @@ export function exploreRing(nextMoves: NextMove[]): Direction[] {
     .map((m, index) => ({ index, label: m.label, instruction: m.instruction }))
 }
 
-export function steerBody(choice: Choice): { wedge: string; instruction: string } {
+export function steerBody(choice: Choice): SteerChoice {
   switch (choice.kind) {
     case 'fixed':
       return { wedge: choice.id, instruction: FIXED_TEMPLATES[choice.id] }
@@ -78,6 +87,13 @@ export function steerBody(choice: Choice): { wedge: string; instruction: string 
     }
     case 'direction':
       return { wedge: 'explore', instruction: choice.d.instruction }
+    case 'allow':
+      // The exact blocked command, unmodified; the server re-checks it against the step's blocked nodes.
+      return {
+        wedge: 'allow_blocked',
+        instruction: ALLOW_BLOCKED_INSTRUCTION,
+        allow_command: choice.command,
+      }
   }
 }
 

@@ -37,11 +37,13 @@ from ahoy.providers.base import Provider
 from ahoy.store import auth as auth_store
 from ahoy.store import repo as store
 from ahoy.store.repo import StoreError
+from ahoy.tools.shell import ShellClient
 
 log = logging.getLogger("ahoy.runner")
 
 # The steer of the Overview step (SPEC -> US1), recorded like a captain's steer.
 OVERVIEW_WEDGE: Final = "overview"
+ALLOW_BLOCKED_WEDGE: Final = "allow_blocked"
 OVERVIEW_INSTRUCTION: Final = (
     "Give an overview of this repo: what it is, its main parts, and where to start reading."
 )
@@ -65,6 +67,7 @@ class StepRunner:
         snapshot_fetch: SnapshotFetch,
         provider_for: ProviderFor,
         provider_name: str,
+        shell: ShellClient | None = None,
     ) -> None:
         # A callable, so a sessionmaker installed later (tests) is picked up.
         self._sessionmaker = sessionmaker
@@ -73,6 +76,7 @@ class StepRunner:
         self.snapshot_fetch = snapshot_fetch
         self.provider_for = provider_for
         self.provider_name = provider_name  # recorded on each step row
+        self.shell = shell  # the sandbox runner client; None fails shell calls closed
         self._tasks: dict[UUID, asyncio.Task[None]] = {}  # step id -> task
         self._by_session: dict[UUID, set[UUID]] = {}  # session id -> step ids
 
@@ -221,6 +225,8 @@ class StepRunner:
             model=step.model,
             provider=self.provider_for(step),
             snapshot_root=root,
+            shell=self.shell,
+            pre_authorized=pre_authorized(step),
         )
 
     async def _close_shielded(
@@ -262,6 +268,13 @@ class StepRunner:
             log.error("closing step %s failed (%s)", step.id, type(exc).__name__)
             return
         self.bus.publish(step.id, node_event(stored, node_seq(k)))
+
+
+def pre_authorized(step: Step) -> frozenset[str]:
+    """The step's "Allow blocked…" command (the steer API checked it), else nothing."""
+    if step.wedge == ALLOW_BLOCKED_WEDGE and step.allow_command is not None:
+        return frozenset({step.allow_command})
+    return frozenset()
 
 
 async def _cancel_all(tasks: list[asyncio.Task[None]]) -> None:

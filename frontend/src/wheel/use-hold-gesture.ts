@@ -18,6 +18,9 @@ export type HoldEvent =
 
 export const IDLE: HoldState = { phase: 'idle' }
 
+/** How long a press must stay still to open the wheel (DESIGN.md, Hold ring). */
+export const HOLD_MS = 300
+
 /** Pure state machine. `open` is reached only from `pending` on the timer. */
 export function holdReducer(state: HoldState, e: HoldEvent): HoldState {
   switch (e.type) {
@@ -39,15 +42,23 @@ export function holdReducer(state: HoldState, e: HoldEvent): HoldState {
 export interface HoldOptions {
   holdMs?: number
   moveTolerance?: number
+  /** A hold began (idle -> pending): draw the hold ring. */
+  onStart?: (point: Point) => void
   onOpen: (point: Point) => void
   onCancel?: () => void
 }
 
-export function useHoldGesture({ holdMs = 300, moveTolerance = 6, onOpen, onCancel }: HoldOptions) {
+export function useHoldGesture({
+  holdMs = HOLD_MS,
+  moveTolerance = 6,
+  onStart,
+  onOpen,
+  onCancel,
+}: HoldOptions) {
   const [, dispatch] = useReducer(holdReducer, IDLE)
   const state = useRef<HoldState>(IDLE)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const cbs = useRef({ onOpen, onCancel })
+  const cbs = useRef({ onStart, onOpen, onCancel })
   // The pointer that started the current hold; every other pointer is ignored until it ends.
   const pointer = useRef<number | null>(null)
 
@@ -70,6 +81,7 @@ export function useHoldGesture({ holdMs = 300, moveTolerance = 6, onOpen, onCanc
           timer.current = null
           sendRef.current({ type: 'timer' })
         }, holdMs)
+        if (prev.phase === 'idle') cbs.current.onStart?.(next.origin)
       }
       if (prev.phase === 'pending' && next.phase === 'idle') {
         clear()
@@ -83,7 +95,7 @@ export function useHoldGesture({ holdMs = 300, moveTolerance = 6, onOpen, onCanc
 
   useEffect(() => {
     sendRef.current = send
-    cbs.current = { onOpen, onCancel }
+    cbs.current = { onStart, onOpen, onCancel }
   })
 
   useEffect(() => clear, [clear])

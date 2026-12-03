@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { backendEnv, startBackend, stopBackend, tailLog } from './backend.ts'
+import { ensureSandboxImage, startRunner, stopRunner, tailRunnerLog } from './runner.ts'
 import { BACKEND_PORT, DB_NAME, EXTERNAL_DB, PG_HOST, PG_PORT } from './env.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
@@ -66,11 +67,23 @@ export default async function globalSetup(): Promise<void> {
     stdio: 'pipe',
   })
 
+  // The sandbox runner (T24): image first (built from runner/Dockerfile if missing).
+  await stopRunner() // a leftover child of an aborted run
+  ensureSandboxImage()
+  try {
+    await startRunner()
+  } catch (err) {
+    console.error(`--- last 50 lines of the runner log ---\n${tailRunnerLog(50)}`)
+    await stopRunner()
+    throw new Error('ahoy-runner failed to start', { cause: err })
+  }
+
   try {
     await startBackend()
   } catch (err) {
     console.error(`--- last 50 lines of the backend log ---\n${tailLog(50)}`)
     await stopBackend()
+    await stopRunner()
     throw new Error(`backend on port ${BACKEND_PORT} failed to start`, { cause: err })
   }
 }
