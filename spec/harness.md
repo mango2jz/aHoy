@@ -179,6 +179,7 @@ Defaults, all configurable by the operator:
 - Global: at most `MAX_CONCURRENT_STEPS` (default 8) steps running at once; further steps wait as `queued` rows in FIFO order and the UI shows "Queued".
 - The daily count is the number of the user's `steps` rows created since 00:00 UTC.
 - A steer over quota is rejected **before** the step is created with 429 and a message; it never creates a step or a node.
+- The 429 body is `{reason, message}` with reason `quota_exceeded` (daily), `running_limit` or `session_limit`. A captain steer counts the owner's running steps plus their queued captain steps against the running limit (P1, 2026-12-03); each session still waiting for its Overview reserves 1 step of the daily quota.
 - Documents: 20 MB, 300 pages, 1.5 M characters, ≥500 characters of extracted text (D8).
 
 **Steps without a steer.** The Intake and Overview steps count toward the daily quota like any step.

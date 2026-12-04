@@ -62,6 +62,9 @@ _REQUEST = TypeAdapter[StartStep | Run | EndStep](Request)
 _READ_TIMEOUT_S = 10
 # Exit status of a process killed by SIGKILL (OOM killer, `timeout --signal=KILL`).
 _KILLED = 137
+# From this exit status up, the failure may be docker's or the runtime's rather than the
+# command's (126/127: cannot run; 128: under gVisor, the sandbox died during the exec).
+_MAYBE_RUNTIME = 126
 # Ended step ids remembered (FIFO) so a late start_step/run is refused.
 _TOMBSTONES = 4096
 
@@ -172,7 +175,9 @@ class Runner:
             killed = not timed_out and done.exit_code in (_KILLED, -9)
             if not (timed_out or killed) and done.exit_code != 0:
                 # A docker-level failure looks like a command failure; tell them apart.
-                killed = not await self.docker.is_running(req.step_id)
+                killed = not await self.docker.is_running(req.step_id) or (
+                    done.exit_code >= _MAYBE_RUNTIME and not await self.docker.responds(req.step_id)
+                )
             if timed_out or killed:
                 await self._kill(req.step_id, step, "timed out" if timed_out else "killed")
             return RunResult(

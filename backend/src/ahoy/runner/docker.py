@@ -40,6 +40,7 @@ EXEC_SLACK_S = 7
 RUN_DEADLINE_S = 120  # docker run
 AUTO_COPY_DEADLINE_S = 90  # Auto mode: copy /repo into /work
 REMOVE_DEADLINE_S = 60  # docker rm --force (also on a failed start)
+PROBE_DEADLINE_S = 15  # docker exec `true`: is the sandbox still answering?
 START_WORST_CASE_S = RUN_DEADLINE_S + AUTO_COPY_DEADLINE_S + REMOVE_DEADLINE_S
 # The only environment a command sees (spec: PATH, HOME=/tmp, LANG=C.UTF-8).
 SANDBOX_ENV: tuple[tuple[str, str], ...] = (
@@ -439,6 +440,23 @@ class Docker:
             "inspect", "--format", "{{.State.Running}}", container_name(step_id), deadline_s=30
         )
         return done.exit_code == 0 and done.output.strip() == b"true"
+
+    async def responds(self, step_id: UUID) -> bool:
+        """Run `true` in the step's container: does its sandbox still answer?
+
+        Under gVisor an OOM or pids-limit kill takes down the whole sandbox, and
+        `docker inspect` can report it running for a moment after; an exec cannot
+        succeed in a dead sandbox, so this tells the two apart without the race.
+        """
+        done = await self._call(
+            "exec",
+            "--user",
+            SANDBOX_USER,
+            container_name(step_id),
+            "true",
+            deadline_s=PROBE_DEADLINE_S,
+        )
+        return done.exit_code == 0
 
     async def remove(self, step_id: UUID) -> None:
         """Kill and remove the step's container; a missing container is fine."""

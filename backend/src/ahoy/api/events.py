@@ -157,9 +157,22 @@ async def _stream(
             return False
         return True
 
+    async def still_visible() -> bool:
+        # Asked after subscribing: an unshare commits before it closes the streams, so a
+        # subscriber it missed reads `shared = false` here.
+        async with maker() as db:
+            session = await repo.get_session(db, session_id)
+        return session is not None and (session.shared or session.owner_id == user.id)
+
     cursor = last_seq
     events = bus.replay_then_live(
-        step_id, last_seq, session_id=session_id, load_status=load_status, load_nodes=load_nodes
+        step_id,
+        last_seq,
+        session_id=session_id,
+        load_status=load_status,
+        load_nodes=load_nodes,
+        user_id=user.id,
+        still_visible=still_visible,
     )
     async with (
         contextlib.aclosing(events),

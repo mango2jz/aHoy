@@ -209,6 +209,25 @@ describe('steering from the session page', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
+  it('shows a 429 message, or a fallback sentence per reason', async () => {
+    steer = () =>
+      Promise.resolve(
+        json({ detail: { reason: 'quota_exceeded', message: 'Daily limit reached (200).' } }, 429),
+      )
+    const btn = await overviewButton()
+    openWheel(btn)
+    chooseActive()
+    expect((await screen.findByRole('alert')).textContent).toBe('Daily limit reached (200).')
+    steer = () => Promise.resolve(json({ detail: { reason: 'running_limit' } }, 429))
+    openWheel(btn)
+    chooseActive()
+    await vi.waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Too many steps are running. Wait for one to finish.',
+      ),
+    )
+  })
+
   it('follows every open step once, even when the poll and the steer response race', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     current = detail([

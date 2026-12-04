@@ -32,6 +32,28 @@ export interface paths {
         get: operations["get_me_api_me_get"];
         put?: never;
         post?: never;
+        /** Delete Account */
+        delete: operations["delete_account_api_me_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/inaccessible-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inaccessible Sessions
+         * @description The user's own sessions hidden by lost repo access, newest first (for deletion
+         *     only). GitHub being unavailable is 503, never read as "no access".
+         */
+        get: operations["inaccessible_sessions_api_me_inaccessible_sessions_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -133,7 +155,8 @@ export interface paths {
         get: operations["get_session_api_sessions__id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Session */
+        delete: operations["delete_session_api_sessions__id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -149,6 +172,23 @@ export interface paths {
         /** Get File */
         get: operations["get_file_api_sessions__id__files_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{id}/sharing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Sharing */
+        put: operations["put_sharing_api_sessions__id__sharing_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -305,6 +345,11 @@ export interface components {
             /** Repo Id */
             repo_id: number;
         };
+        /** DeleteAccount */
+        DeleteAccount: {
+            /** Confirm Login */
+            confirm_login: string;
+        };
         /** ErrorEvent */
         ErrorEvent: {
             node: components["schemas"]["GraphNode"];
@@ -377,6 +422,21 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** InaccessibleSession */
+        InaccessibleSession: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Repo Full Name */
+            repo_full_name: string;
+        };
         /** Me */
         Me: {
             /** Avatar Url */
@@ -390,6 +450,7 @@ export interface components {
             login: string;
             /** Private Repo Notice Ack */
             private_repo_notice_ack: boolean;
+            quota: components["schemas"]["Quota"];
         };
         /** NextMove */
         NextMove: {
@@ -407,6 +468,22 @@ export interface components {
              * @enum {string}
              */
             type: "queued";
+        };
+        /**
+         * Quota
+         * @description The user's quota as `/api/me` reports it.
+         */
+        Quota: {
+            /** Max Running Steps */
+            max_running_steps: number;
+            /** Max Sessions */
+            max_sessions: number;
+            /** Running Steps */
+            running_steps: number;
+            /** Sessions */
+            sessions: number;
+            /** Steps Left Today */
+            steps_left_today: number;
         };
         /** RepoOut */
         RepoOut: {
@@ -521,6 +598,11 @@ export interface components {
             mode: "read_only" | "safe" | "auto";
             /** Model */
             model: string;
+        };
+        /** SharingRequest */
+        SharingRequest: {
+            /** Shared */
+            shared: boolean;
         };
         /** StatusEvent */
         StatusEvent: {
@@ -758,6 +840,57 @@ export interface operations {
             };
         };
     };
+    delete_account_api_me_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccount"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inaccessible_sessions_api_me_inaccessible_sessions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InaccessibleSession"][];
+                };
+            };
+        };
+    };
     ack_private_repo_notice_api_me_private_repo_notice_post: {
         parameters: {
             query?: never;
@@ -940,6 +1073,35 @@ export interface operations {
             };
         };
     };
+    delete_session_api_sessions__id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_file_api_sessions__id__files_get: {
         parameters: {
             query: {
@@ -962,6 +1124,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_sharing_api_sessions__id__sharing_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
                 };
             };
             /** @description Validation Error */

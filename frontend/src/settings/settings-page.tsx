@@ -3,6 +3,7 @@ import { api } from '../api/client'
 import { AvatarMenu, type Me } from '../app/avatar-menu'
 import { AutoGlyph } from '../app/mode-switch'
 import { RemoteBadge, TopBar } from '../app/top-bar'
+import { DeleteAccount, LostSessions } from './danger-zone'
 import { useSettings, type CommandMode } from './use-settings'
 
 const MODES: { id: CommandMode; name: string; when: string; desc: ReactElement | string }[] = [
@@ -63,6 +64,8 @@ const SECTIONS = [
   ['model', 'Provider and model'],
   ['mode', 'Command mode'],
   ['allowlist', 'Safe-mode allowlist'],
+  ['lost', 'Sessions I can no longer open'],
+  ['account', 'Delete my account'],
 ] as const
 
 function same(a: readonly string[], b: readonly string[]): boolean {
@@ -353,6 +356,8 @@ export function SettingsPage(): ReactElement {
                   </table>
                 </details>
               </section>
+              <LostSessions />
+              {me ? <DeleteAccount login={me.login} /> : null}
             </>
           )}
         </main>

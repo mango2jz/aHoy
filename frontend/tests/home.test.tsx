@@ -142,6 +142,22 @@ describe('repo picker', () => {
     expect(JSON.parse(calls('POST', '/api/sessions')[0]!.body as string)).toEqual({ repo_id: 7 })
   })
 
+  it('shows a 429 message inline, or a fallback sentence per reason', async () => {
+    route('POST', '/api/sessions', [
+      () => json(429, { detail: { reason: 'session_limit', message: 'You have 50 sessions.' } }),
+      () => json(429, { detail: { reason: 'quota_exceeded' } }),
+    ])
+    await openPicker()
+    await pickRepo()
+    expect((await screen.findByRole('alert')).textContent).toBe('You have 50 sessions.')
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Open repo' }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe(
+        "You've used today's step allowance. Try again tomorrow.",
+      ),
+    )
+  })
+
   it('409 -> notice -> ack -> retry -> navigate; Esc closes the dialog', async () => {
     route('POST', '/api/sessions', [
       () => apiError(409, 'private_repo_notice_required'),

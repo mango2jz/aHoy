@@ -49,7 +49,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 ## Phase 6: Multi-user
 
-- [ ] **T27: Sharing + viewer mode**
+- [x] **T27: Sharing + viewer mode**
   - **Acceptance:**
     - `PUT /api/sessions/{id}/sharing {shared}` (owner only). Turning sharing off calls `close_session_streams` so viewers' SSE closes immediately, and their next request gets 404.
     - Owner UI: share toggle and the session URL with a Copy button.
@@ -59,7 +59,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/api/sharing.py`, `F/app/share-control.tsx`, `F/app/viewer-mode.tsx`, `BT/test_sharing.py`, `FE/sharing.spec.ts`
   - **Deps:** T7, T22, T26 · **Size:** M
 
-- [ ] **T29: Session and account deletion**
+- [x] **T29: Session and account deletion**
   - **Acceptance:**
     - `DELETE /api/sessions/{id}` (owner, no repo check) purges via `purge_sessions()` and closes its SSE streams.
     - `GET /api/me/inaccessible-sessions` lists own sessions hidden by lost access; Settings shows them with Delete.

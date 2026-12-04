@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import PrivateAttr, SecretStr, model_validator
+from pydantic import Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ProviderName = Literal["gemini", "mock"]
@@ -62,10 +62,11 @@ class Settings(BaseSettings):
     repo_cache_dir: str = ".repo-cache"
     repo_cache_max_gb: float = 20.0
     git_history_depth: int = 20
-    max_concurrent_steps: int = 8
-    user_max_running_steps: int = 2
-    user_max_daily_steps: int = 200
-    user_max_sessions: int = 50
+    # Limits (SPEC -> Limits); 0 would refuse or stall every step.
+    max_concurrent_steps: int = Field(default=8, ge=1)
+    user_max_running_steps: int = Field(default=2, ge=1)
+    user_max_daily_steps: int = Field(default=200, ge=1)
+    user_max_sessions: int = Field(default=50, ge=1)
     ahoy_sandbox_runtime: str | None = None
     # Tag of the image built from runner/Dockerfile (default ahoy-sandbox:local).
     ahoy_sandbox_image: str | None = None

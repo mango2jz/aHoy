@@ -107,5 +107,5 @@ test('the settings page, reached from the avatar menu, saves and survives a relo
   await page.reload()
   await expect(modes.getByRole('radio', { name: /Read-only/ })).toBeChecked()
   await expect(page.getByRole('button', { name: 'Remove git blame' })).toHaveCount(0)
-  await expect(page.getByText('Delete my account')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Delete my account' })).toHaveCount(1)
 })

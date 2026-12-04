@@ -194,6 +194,212 @@ async def test_close_session_streams() -> None:
     assert bus.channel_count() == 0
 
 
+async def test_close_session_streams_keeps_one_user() -> None:
+    """Sharing off (P4): the viewers' streams end, the owner's stay open."""
+    bus = EventBus()
+    sess, step = uuid4(), uuid4()
+    owner, viewer = uuid4(), uuid4()
+    mine = bus.replay_then_live(step, 0, session_id=sess, user_id=owner, **fixed("running", []))
+    theirs = [
+        bus.replay_then_live(step, 0, session_id=sess, user_id=u, **fixed("running", []))
+        for u in (viewer, None)
+    ]
+    for it in [mine, *theirs]:
+        await nxt(it)
+    mine_wait = asyncio.ensure_future(anext(mine))
+    waits = [asyncio.ensure_future(anext(it)) for it in theirs]
+    await asyncio.sleep(0)
+    assert bus.close_session_streams(sess, keep_user=owner) == 2
+    for w in waits:
+        with pytest.raises(StopAsyncIteration):
+            await within(w)
+    assert bus.channel_count() == 1 and bus.subscriber_count(step) == 1
+    bus.publish(step, started(1))
+    assert (await within(mine_wait)).type == "tool_started"
+    assert bus.close_session_streams(sess, keep_user=owner) == 0
+    assert bus.close_session_streams(sess) == 1
+    with pytest.raises(StopAsyncIteration):
+        await within(anext(mine))
+    assert bus.channel_count() == 0
+
+
+def visible_while(flag: dict[str, bool]) -> Callable[[], Awaitable[bool]]:
+    async def still_visible() -> bool:
+        return flag["visible"]
+
+    return still_visible
+
+
+async def test_revoked_live_viewer_gets_none_of_its_queued_events() -> None:
+    """Events already queued when the viewer is revoked are not sent (review A)."""
+    bus = EventBus()
+    step, sess, owner, viewer = uuid4(), uuid4(), uuid4(), uuid4()
+    theirs = bus.replay_then_live(step, 0, session_id=sess, user_id=viewer, **fixed("running", []))
+    mine = bus.replay_then_live(step, 0, session_id=sess, user_id=owner, **fixed("running", []))
+    for it in (theirs, mine):
+        await nxt(it)  # status
+    bus.publish(step, started(1))
+    assert (await nxt(theirs)).seq == 1  # suspended in the live loop (a slow SSE client)
+    bus.publish(step, started(2))
+    bus.publish(step, started(3))
+    bus.close_session_streams(sess, keep_user=owner)
+    assert await collect(theirs) == []
+    assert [(await nxt(mine)).seq for _ in range(3)] == [1, 3, 5]  # the owner keeps them
+    await mine.aclose()
+    assert bus.channel_count() == 0 and bus.revocation_count() == 0
+
+
+async def test_unshare_after_a_backlog_drop_stops_the_replay() -> None:
+    """A subscriber dropped for its backlog has left its channel; an unshare still stops
+    its replay before the next node (review B)."""
+    bus = EventBus(backlog=1)
+    step, sess, owner, viewer = uuid4(), uuid4(), uuid4(), uuid4()
+    nodes = [tool_node(step, sess) for _ in range(3)]
+    flag = {"visible": True}
+    it = bus.replay_then_live(
+        step,
+        0,
+        session_id=sess,
+        user_id=viewer,
+        still_visible=visible_while(flag),
+        **fixed("running", nodes),
+    )
+    assert (await nxt(it)).type == "status"
+    assert (await nxt(it)).seq == node_seq(1)
+    bus.publish(step, started(10))
+    bus.publish(step, started(11))  # dropped for its backlog: no longer in the channel
+    assert bus.subscriber_count(step) == 0
+    flag["visible"] = False
+    bus.close_session_streams(sess, keep_user=owner)  # unshare
+    assert await collect(it) == []
+    assert bus.revocation_count() == 0
+
+
+async def test_delete_then_unshare_keeps_a_dropped_owner_stream_revoked() -> None:
+    """A delete revokes everyone; a later unshare that keeps the owner must not lift it,
+    also for an owner stream that has left its channel (dropped for its backlog)."""
+    bus = EventBus(backlog=1)
+    step, sess, owner = uuid4(), uuid4(), uuid4()
+    nodes = [tool_node(step, sess) for _ in range(3)]
+    it = bus.replay_then_live(step, 0, session_id=sess, user_id=owner, **fixed("running", nodes))
+    assert (await nxt(it)).type == "status"
+    assert (await nxt(it)).seq == node_seq(1)
+    bus.publish(step, started(10))
+    bus.publish(step, started(11))  # dropped for its backlog: no longer in the channel
+    assert bus.subscriber_count(step) == 0
+    bus.close_session_streams(sess)  # delete: revokes everyone
+    bus.close_session_streams(sess, keep_user=owner)  # an unshare racing it
+    assert await collect(it) == []
+    assert bus.revocation_count() == 0
+
+
+async def test_viewer_subscribing_after_unshare_and_reshare_is_not_revoked() -> None:
+    """Sharing off then on while the owner streams: a viewer who subscribes afterwards is
+    not hit by the earlier revocation."""
+    bus = EventBus()
+    step, sess, owner, viewer = uuid4(), uuid4(), uuid4(), uuid4()
+    mine = bus.replay_then_live(step, 0, session_id=sess, user_id=owner, **fixed("running", []))
+    await nxt(mine)
+    bus.close_session_streams(sess, keep_user=owner)  # sharing off; then on again
+    theirs = bus.replay_then_live(step, 0, session_id=sess, user_id=viewer, **fixed("running", []))
+    assert (await nxt(theirs)).type == "status"
+    bus.publish(step, started(1))
+    assert (await nxt(theirs)).seq == 1
+    assert (await nxt(mine)).seq == 1
+    await theirs.aclose()
+    await mine.aclose()
+    assert bus.channel_count() == 0 and bus.revocation_count() == 0
+
+
+async def test_unshare_during_the_backlog_reread_sends_nothing_more() -> None:
+    """The unshare lands while a dropped subscriber re-reads the nodes (review C)."""
+    bus = EventBus(backlog=1)
+    step, sess, owner, viewer = uuid4(), uuid4(), uuid4(), uuid4()
+    nodes = [tool_node(step, sess)]
+    calls = 0
+
+    async def load_status() -> StepStatus:
+        return "running"
+
+    async def load_nodes() -> list[GraphNode]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            bus.publish(step, started(10))
+            bus.publish(step, started(11))  # dropped for its backlog
+        else:
+            bus.close_session_streams(sess, keep_user=owner)  # unshare mid re-read
+        return nodes
+
+    async def still_visible() -> bool:
+        return calls < 2
+
+    it = bus.replay_then_live(
+        step,
+        0,
+        session_id=sess,
+        user_id=viewer,
+        load_status=load_status,
+        load_nodes=load_nodes,
+        still_visible=still_visible,
+    )
+    assert [e.type for e in await collect(it)] == ["status"]
+    assert calls == 2 and bus.revocation_count() == 0
+
+
+async def test_backlog_dropped_subscriber_rechecks_visibility_before_rereading() -> None:
+    """Without any bus close, a dropped subscriber that may no longer see the session
+    gets nothing from the re-read."""
+    bus = EventBus(backlog=1)
+    step, sess, viewer = uuid4(), uuid4(), uuid4()
+    reads = 0
+    nodes = [tool_node(step, sess), tool_node(step, sess)]
+
+    async def load_nodes() -> list[GraphNode]:
+        nonlocal reads
+        reads += 1
+        return nodes if reads > 1 else []
+
+    async def load_status() -> StepStatus:
+        return "running"
+
+    flag = {"visible": True}
+    it = bus.replay_then_live(
+        step,
+        0,
+        session_id=sess,
+        user_id=viewer,
+        load_status=load_status,
+        load_nodes=load_nodes,
+        still_visible=visible_while(flag),
+    )
+    assert (await nxt(it)).type == "status"
+    bus.publish(step, started(1))
+    bus.publish(step, started(2))  # dropped for its backlog while the status was out
+    flag["visible"] = False
+    assert await collect(it) == []
+    assert reads == 1  # never re-read
+
+
+async def test_revocation_record_stays_small_and_goes_with_the_streams() -> None:
+    bus = EventBus()
+    step, sess, owner = uuid4(), uuid4(), uuid4()
+    mine = bus.replay_then_live(step, 0, session_id=sess, user_id=owner, **fixed("running", []))
+    await nxt(mine)
+    bus.close_session_streams(uuid4())  # another session, nobody listening: nothing kept
+    assert bus.revocation_count() == 1
+    for _ in range(100):  # sharing toggled off again and again while the owner watches
+        bus.close_session_streams(sess, keep_user=owner)
+    assert len(bus._revocations[sess].latest) == 1
+    bus.publish(step, started(1))
+    assert (await nxt(mine)).seq == 1  # never revoked
+    bus.close_session_streams(sess)  # delete: revokes everyone
+    assert await collect(mine) == []
+    assert bus.revocation_count() == 0
+    later = bus.replay_then_live(step, 0, session_id=sess, user_id=owner, **fixed("done", []))
+    assert [e.type for e in await collect(later)] == ["status"]  # an old revocation never applies
+
+
 async def test_slow_subscriber_is_dropped_and_never_blocks() -> None:
     bus = EventBus(backlog=3)
     step, sess = uuid4(), uuid4()

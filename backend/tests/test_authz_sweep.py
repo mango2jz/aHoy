@@ -71,8 +71,8 @@ class Expect:
     stranger: int
     not_shared_viewer: int
     query: Mapping[str, str] | None = None  # query parameters the route needs
-    # JSON body the route needs; a "{name}" value is filled like a path parameter.
-    json: Mapping[str, str] | None = None
+    # JSON body the route needs; a "{name}" string value is filled like a path parameter.
+    json: Mapping[str, Any] | None = None
 
 
 # (path, METHOD) -> expected status per caller. Every id route of the app must be here.
@@ -97,6 +97,16 @@ SWEEP_TABLE: dict[tuple[str, str], Expect] = {
     ),
     ("/api/steps/{step_id}/events", "GET"): Expect(
         owner=200, shared_viewer=200, stranger=404, not_shared_viewer=404
+    ),
+    ("/api/sessions/{id}/sharing", "PUT"): Expect(
+        owner=200,
+        shared_viewer=403,
+        stranger=404,
+        not_shared_viewer=404,
+        json={"shared": False},
+    ),
+    ("/api/sessions/{id}", "DELETE"): Expect(
+        owner=204, shared_viewer=403, stranger=404, not_shared_viewer=404
     ),
 }
 
@@ -265,9 +275,11 @@ async def seed_snapshot(app: FastAPI, session: Session) -> None:
 
 
 async def _fill_json(
-    db: AsyncSession, body: Mapping[str, str], session: Session, made: dict[UUID, dict[str, str]]
-) -> dict[str, str]:
-    return {k: await _fill(db, v, session, made) for k, v in body.items()}
+    db: AsyncSession, body: Mapping[str, Any], session: Session, made: dict[UUID, dict[str, str]]
+) -> dict[str, Any]:
+    return {
+        k: await _fill(db, v, session, made) if isinstance(v, str) else v for k, v in body.items()
+    }
 
 
 async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> httpx.Response:

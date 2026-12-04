@@ -280,6 +280,18 @@ async def delete_user_auth_rows(db: AsyncSession, user_id: UUID) -> None:
     await db.execute(delete(GitHubTokensRow).where(GitHubTokensRow.user_id == user_id))
 
 
+async def delete_user(db: AsyncSession, user_id: UUID) -> None:
+    """Delete the user's login sessions, tokens and the users row (with its settings) in one
+    transaction. Their sessions must be purged first (`repo.purge`): no key into sessions
+    or steps cascades, so a user who still owns a session cannot be deleted."""
+
+    async def work() -> None:
+        await delete_user_auth_rows(db, user_id)
+        await db.execute(delete(UserRow).where(UserRow.id == user_id))
+
+    await _write(db, work)
+
+
 async def set_user_settings(db: AsyncSession, user_id: UUID, new: UserSettings) -> None:
     """Replace the user's settings (column-level UPDATE grant on `users.settings`)."""
     stmt = update(UserRow).where(UserRow.id == user_id).values(settings=new.model_dump(mode="json"))

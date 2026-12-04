@@ -17,7 +17,8 @@ beforeEach(() => {
     vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/me') return Promise.resolve(json({ id: 'u', login: 'alice', avatar_url: '' }))
-      if (u === '/api/sessions') return Promise.resolve(json([]))
+      if (u === '/api/sessions' || u === '/api/me/inaccessible-sessions')
+        return Promise.resolve(json([]))
       if (init?.method === 'PUT') {
         stored = JSON.parse(String(init.body))
         puts.push(stored)
@@ -34,15 +35,13 @@ afterEach(() => {
 })
 
 describe('settings page', () => {
-  it('saves a mode change, and leaves out the T29 sections', async () => {
+  it('saves a mode change', async () => {
     render(<App pathname="/settings" />)
     const group = await screen.findByRole('radiogroup', { name: 'Command mode' })
     expect(within(group).getByRole('radio', { name: /Safe/ })).toHaveProperty('checked', true)
     fireEvent.click(within(group).getByRole('radio', { name: /Auto/ }))
     await vi.waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toMatchObject({ mode: 'auto' })
-    expect(screen.queryByText('Delete my account')).toBeNull()
-    expect(screen.queryByText('Sessions I can no longer open')).toBeNull()
   })
 
   it('removes an allowlist entry, adds a default back, resets, and picks a model', async () => {

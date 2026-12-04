@@ -53,7 +53,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 ## Phase 6: Multi-user
 
-- [ ] **T28: Limits and step queue**
+- [x] **T28: Limits and step queue**
   - **Acceptance:**
     - Per user: ≤`USER_MAX_RUNNING_STEPS` (2), ≤`USER_MAX_DAILY_STEPS` (200, counted from `steps` rows since 00:00 UTC), ≤`USER_MAX_SESSIONS` (50, checked as SPEC → Creating a session, step 3). Over quota → 429 with a message before any session, step or node is created.
     - Global `MAX_CONCURRENT_STEPS` (8): extra steps stay `queued`, start in FIFO order, emit `queued` (the "Queued" UI already exists from T34).

@@ -8,9 +8,12 @@ only ever inserted (ahoy_app has no UPDATE or DELETE on graph_nodes); whole sess
 through purge().
 
 Lock order. Node writers (append_node, close_step, mark_interrupted) lock the session row
-FOR KEY SHARE first, then the step row. purge_sessions() locks the session rows FOR UPDATE
+FOR NO KEY UPDATE first, then the step row. purge_sessions() locks the session rows FOR UPDATE
 before deleting, so it simply waits for in-flight writers (and they find the session gone
-afterwards) instead of deadlocking against them.
+afterwards) instead of deadlocking against them. A quota-checked insert (create_step or
+create_session with `quota_check`) takes the user's advisory xact lock after that session
+row lock and before its count and insert; nothing waits on a row lock while holding it,
+except the insert's own FK checks.
 
 Branch integrity. A step's nodes hang off the step's parent node (the session root for the
 Overview step, whose parent_node_id is NULL) or off an earlier node of the same step. Nothing
@@ -37,6 +40,9 @@ from ahoy.harness.schemas import (
     StepStatus,
 )
 from ahoy.store.models import GraphNodeRow, SessionRow, StepRow
+
+# A quota check run inside an insert's transaction (harness/limits.py); raises to refuse.
+QuotaCheck = Callable[[AsyncSession], Awaitable[None]]
 
 OPEN_STEP_STATUSES: tuple[StepStatus, ...] = ("queued", "running")
 CLOSED_STEP_STATUSES: tuple[StepStatus, ...] = ("done", "error", "interrupted")
@@ -143,10 +149,13 @@ async def create_session(
     private: bool,
     model: str,
     status: SessionStatus = "preparing",
+    quota_check: QuotaCheck | None = None,
 ) -> tuple[Session, GraphNode]:
     """Insert the session and its root node (kind "root", no step) in one transaction.
 
-    `model` is recorded on the root node.
+    `model` is recorded on the root node. With `quota_check`, the owner's advisory lock is
+    taken and the check runs first, in the same transaction (it may raise; nothing is
+    written then).
     """
     stmt = (
         insert(SessionRow)
@@ -165,6 +174,9 @@ async def create_session(
     )
 
     async def work() -> tuple[Session, GraphNode]:
+        if quota_check is not None:
+            await _lock_user(db, owner_id)
+            await quota_check(db)
         session = _session((await db.execute(stmt)).one())
         root = GraphNode(
             id=uuid4(),
@@ -198,6 +210,26 @@ async def set_session_status(
         update(SessionRow)
         .where(SessionRow.id == session_id)
         .values(status=status, status_reason=reason)
+        .returning(*SessionRow.__table__.c)
+    )
+
+    async def work() -> Session:
+        row = (await db.execute(stmt)).one_or_none()
+        if row is None:
+            raise NotFoundError(f"session {session_id} not found")
+        return _session(row)
+
+    return await _write(db, work)
+
+
+async def set_session_shared(db: AsyncSession, session_id: UUID, shared: bool) -> Session:
+    """The owner's sharing toggle (column UPDATE grant on `sessions.shared`).
+
+    Raises NotFoundError when the session is gone (purged meanwhile)."""
+    stmt = (
+        update(SessionRow)
+        .where(SessionRow.id == session_id)
+        .values(shared=shared)
         .returning(*SessionRow.__table__.c)
     )
 
@@ -270,7 +302,11 @@ async def create_step(
     model: str,
     allow_command: str | None = None,
     status: StepStatus = "queued",
+    quota_check: QuotaCheck | None = None,
 ) -> Step:
+    """Insert an open step. With `quota_check`, the session row is locked FOR NO KEY UPDATE
+    (the store's first lock), then `steered_by`'s advisory lock is taken and the check runs,
+    all in the insert's transaction (it may raise; nothing is written then)."""
     if status not in OPEN_STEP_STATUSES:
         raise StoreError(f"a new step must be open, not {status!r}")
     stmt = (
@@ -296,6 +332,9 @@ async def create_step(
         # Same first lock as the node writers, so a purged session is NotFoundError and the
         # order does not hang on which FK trigger fires first.
         await _lock_session(db, session_id)
+        if quota_check is not None:
+            await _lock_user(db, steered_by)
+            await quota_check(db)
         try:
             return _step((await db.execute(stmt)).one())
         except IntegrityError as exc:
@@ -331,8 +370,15 @@ async def start_step(db: AsyncSession, step_id: UUID) -> Step:
     return await _write(db, work)
 
 
+async def _lock_user(db: AsyncSession, user_id: UUID) -> None:
+    """The user's transaction-scoped advisory lock: quota check + insert run one at a time
+    per user. Taken after any row lock (a session row FOR NO KEY UPDATE) and before the insert."""
+    key = int.from_bytes(user_id.bytes[:8], "big", signed=True)
+    await db.execute(select(func.pg_advisory_xact_lock(key)))
+
+
 async def _lock_session(db: AsyncSession, session_id: UUID) -> None:
-    """FOR KEY SHARE on the session row: always the first lock a node writer takes."""
+    """FOR NO KEY UPDATE on the session row: always the first lock a node writer takes."""
     stmt = select(literal(1)).where(SessionRow.id == session_id).with_for_update(key_share=True)
     if (await db.execute(stmt)).scalar_one_or_none() is None:
         raise NotFoundError(f"session {session_id} not found")
@@ -707,6 +753,7 @@ __all__ = [
     "ready_sessions_without_overview",
     "root_path",
     "session_steps",
+    "set_session_shared",
     "set_session_status",
     "start_step",
     "step_nodes",

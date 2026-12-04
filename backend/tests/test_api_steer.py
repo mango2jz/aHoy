@@ -652,8 +652,19 @@ async def test_restart_marks_open_steps_interrupted(env: Env) -> None:
         assert events[0].data["status"] == "interrupted"
 
 
-async def test_cancel_session_cancels_running_step_and_closes_streams(env: Env) -> None:
+async def test_cancel_session_cancels_running_step_and_closes_streams(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """What session deletion (T29) does before purging."""
+    replays = 0
+    real_step_nodes = repo.step_nodes
+
+    async def step_nodes(db: AsyncSession, step_id: UUID) -> list[GraphNode]:
+        nonlocal replays
+        nodes = await real_step_nodes(db, step_id)
+        replays += 1
+        return nodes
+
     alice = await env.client("alice")
     owner = await env.user(alice)
     session = await env.session(owner)
@@ -662,8 +673,10 @@ async def test_cancel_session_cancels_running_step_and_closes_streams(env: Env) 
     env.providers.add("long", list_dir(), gate, answer("never"))
     step_id = UUID((await steer(alice, session.id, overview.id, "long")).json()["step_id"])
     await asyncio.wait_for(gate.reached.wait(), WAIT)
+    monkeypatch.setattr(repo, "step_nodes", step_nodes)
     stream = subscribe(env, alice, step_id)
-    await until(lambda: env.app.state.bus.subscriber_count(step_id) == 1)
+    # Cancel only after the replay was read: a close during the read sends nothing.
+    await until(lambda: replays == 1 and env.app.state.bus.subscriber_count(step_id) == 1)
 
     await env.runner.cancel_session(session.id)
     assert env.runner.tasks(session.id) == []

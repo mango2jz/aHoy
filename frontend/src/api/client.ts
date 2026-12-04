@@ -48,6 +48,17 @@ export class ApiError extends Error {
     this.detail = detail
   }
 
+  /** `detail.message` of a 429 limit error, when the server sent one. */
+  get message429(): string | undefined {
+    if (this.status !== 429) return undefined
+    const d = this.detail
+    if (typeof d === 'object' && d !== null && 'message' in d) {
+      const m = (d as { message: unknown }).message
+      return typeof m === 'string' && m !== '' ? m : undefined
+    }
+    return undefined
+  }
+
   /** A string `detail` (e.g. 409 `private_repo_notice_required`), else `detail.reason` when it is a string. */
   get reason(): string | undefined {
     const d = this.detail
@@ -58,6 +69,18 @@ export class ApiError extends Error {
     }
     return undefined
   }
+}
+
+const LIMIT_FALLBACK: Record<string, string> = {
+  quota_exceeded: "You've used today's step allowance. Try again tomorrow.",
+  running_limit: 'Too many steps are running. Wait for one to finish.',
+  session_limit: "You've reached the session limit. Delete one to open another.",
+}
+
+/** A 429's `message`, else a short sentence for its reason; undefined for any other error. */
+export function limitMessage(e: unknown): string | undefined {
+  if (!(e instanceof ApiError) || e.status !== 429) return undefined
+  return e.message429 ?? LIMIT_FALLBACK[e.reason ?? ''] ?? 'Too many requests. Try again shortly.'
 }
 
 export const SIGNIN_PATH = '/signin'

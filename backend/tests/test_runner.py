@@ -318,6 +318,8 @@ class FakeDocker(Docker):
         self.execs: list[list[str]] = []
         self.next: Completed = Completed(0, b"ok\n", False, False, 5)
         self.running = True
+        self.responding = True
+        self.probes = 0
 
     async def start(self, step_id: UUID, snapshot: Path, mode: SandboxMode) -> None:
         self.started.append((step_id, snapshot, mode))
@@ -330,6 +332,10 @@ class FakeDocker(Docker):
 
     async def is_running(self, step_id: UUID) -> bool:
         return self.running
+
+    async def responds(self, step_id: UUID) -> bool:
+        self.probes += 1
+        return self.responding
 
     async def remove(self, step_id: UUID) -> None:
         self.removed.append(step_id)
@@ -436,6 +442,25 @@ async def test_command_failure_vs_container_gone(cache: Path) -> None:
     docker.running = False
     res = await runner.run(_run(sid, argv=["cat", "x"]))
     assert res.killed and docker.removed == [sid]
+
+
+async def test_sandbox_dead_while_docker_still_says_running(cache: Path) -> None:
+    """gVisor: an OOM kills the whole sandbox; `docker exec` exits 128 and inspect lags."""
+    runner, docker, sid = await _started(cache, "auto")
+    docker.next = Completed(1, b"", False, False, 10)
+    res = await runner.run(_run(sid, argv=["grep", "x"]))
+    assert not res.killed and docker.probes == 0  # an ordinary failure is not probed
+    docker.next = Completed(128, b"fatal: not a git repository\n", False, False, 10)
+    res = await runner.run(_run(sid, argv=["git", "log"]))
+    assert not res.killed and docker.probes == 1 and docker.removed == []
+    docker.responding = False
+    docker.next = Completed(
+        128, b'urpc method "containerManager.WaitPID" failed: EOF\n', False, False, 600
+    )
+    res = await runner.run(_run(sid, argv=["python3", "-c", "x"]))
+    assert res.killed and not res.timed_out and docker.removed == [sid]
+    resp = await runner.dispatch(_run(sid, argv=["ls"]).model_dump_json().encode())
+    assert resp.error is not None and resp.error.code == "step_sandbox_ended"
 
 
 async def test_end_step_is_idempotent(cache: Path) -> None:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from ahoy.api import events, files, me, repos, steer
+from ahoy.api import events, files, me, repos, sharing, steer
 from ahoy.api import sessions as api_sessions
 from ahoy.auth import crypto, github_oauth, mock_login, sessions
 from ahoy.auth.sessions import AuthState
@@ -21,6 +21,7 @@ from ahoy.github.repo_cache import RepoCache
 from ahoy.github.user_client import GitHubUser, HttpGitHubUser
 from ahoy.github.webhooks import router as webhooks_router
 from ahoy.harness.events import EventBus
+from ahoy.harness.limits import Limits
 from ahoy.harness.runner import ProviderFor, StepRunner
 from ahoy.harness.schemas import Step
 from ahoy.logging import install_logging
@@ -120,6 +121,7 @@ def create_app(settings: Settings, provider_name: ProviderName, github_name: Git
         provider_for=_provider_for(provider_name, settings),
         provider_name=provider_name,
         shell=RunnerClient(settings.runner_socket) if settings.runner_socket else None,
+        limits=Limits.from_settings(settings),
     )
 
     @app.get("/api/health")
@@ -132,6 +134,7 @@ def create_app(settings: Settings, provider_name: ProviderName, github_name: Git
     app.include_router(api_sessions.router)
     app.include_router(files.router)
     app.include_router(steer.router)
+    app.include_router(sharing.router)
     app.include_router(events.router)
     app.include_router(github_oauth.router)
     app.include_router(webhooks_router)

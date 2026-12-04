@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { ApiError, api } from '../api/client'
+import { ApiError, api, limitMessage } from '../api/client'
 import type { components } from '../api/schema'
 import { Dialog } from '../app/dialog'
 
@@ -15,6 +15,8 @@ const REASON_MESSAGES: Record<string, string> = {
 }
 
 export function createErrorMessage(err: unknown): string {
+  const limit = limitMessage(err)
+  if (limit) return limit
   if (err instanceof ApiError) {
     if (err.status === 422 && typeof err.reason === 'string' && err.reason in REASON_MESSAGES) {
       return REASON_MESSAGES[err.reason]!

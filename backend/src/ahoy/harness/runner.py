@@ -10,17 +10,29 @@ before `run_step` starts, the runner closes the step itself with an error node a
 publishes it. Store errors raised because someone else already closed or removed the step
 (startup recovery, a purge) are logged by type only.
 
-Tasks are tracked per session: `cancel_session` cancels and awaits a session's tasks and
-then ends its SSE streams (session deletion); `shutdown` does the same for every task
-(lifespan shutdown, before the DB engine closes). `recover` marks the steps a previous
+Scheduling (T28, P3; single process): `submit` puts the step in a FIFO queue ordered by
+`created_at`, and a pump starts every queued step it may: fewer than `MAX_CONCURRENT_STEPS`
+tasks in all and fewer than `USER_MAX_RUNNING_STEPS` for the session's owner. A step whose
+owner is at the limit is skipped, so it never holds up another user's later step. A task that
+ends frees its slot and pumps again. Until it starts, a step stays a `queued` row. `admit`
+runs the captain's quota check (harness/limits.py) inside the insert's transaction; the
+Overview skips it (session creation reserved its daily steps; P1 never refuses it).
+
+Tasks are tracked per session: `cancel_session` closes the session's queued steps, cancels
+and awaits its tasks and then ends its SSE streams (session deletion); `begin_delete` (until
+`end_delete`) makes `admit` refuse the session with `SessionDeletedError`, so a steer racing
+a delete starts nothing, and its queued steps are not started; `shutdown` does the same for
+every step (lifespan shutdown, before the DB engine closes). `recover` marks the steps a previous
 process left `queued` or `running` as interrupted (startup).
 """
 
 from __future__ import annotations
 
 import asyncio
+import bisect
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -31,12 +43,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ahoy.github.http import GitHubError
 from ahoy.github.repo_cache import Fetch, RepoCache
 from ahoy.harness.events import EventBus, node_event, node_seq
+from ahoy.harness.limits import Limits, steer_check
 from ahoy.harness.loop import ERR_CANCELLED, ERR_GITHUB, ERR_INTERNAL, StepContext, run_step
 from ahoy.harness.schemas import GraphNode, QueuedEvent, Session, Steer, Step, User
 from ahoy.providers.base import Provider
 from ahoy.store import auth as auth_store
 from ahoy.store import repo as store
-from ahoy.store.repo import StoreError
+from ahoy.store.repo import NotFoundError, StoreError
 from ahoy.tools.shell import ShellClient
 
 log = logging.getLogger("ahoy.runner")
@@ -55,8 +68,23 @@ SnapshotFetch = Callable[[Session], Fetch]
 _GONE: Final = (StoreError,)  # StepClosedError, StepStateError, NotFoundError are StoreErrors
 
 
+class SessionDeletedError(NotFoundError):
+    """The session is being deleted: no new step is admitted (the API answers 404)."""
+
+
+@dataclass(frozen=True)
+class _Queued:
+    step: Step
+    session: Session
+    owner: User
+
+    @property
+    def order(self) -> tuple[datetime, UUID]:
+        return (self.step.created_at, self.step.id)
+
+
 class StepRunner:
-    """Background step tasks: one per step, tracked per session."""
+    """Background step tasks: one per step, tracked per session, started from a FIFO queue."""
 
     def __init__(
         self,
@@ -68,6 +96,7 @@ class StepRunner:
         provider_for: ProviderFor,
         provider_name: str,
         shell: ShellClient | None = None,
+        limits: Limits | None = None,
     ) -> None:
         # A callable, so a sessionmaker installed later (tests) is picked up.
         self._sessionmaker = sessionmaker
@@ -79,6 +108,11 @@ class StepRunner:
         self.shell = shell  # the sandbox runner client; None fails shell calls closed
         self._tasks: dict[UUID, asyncio.Task[None]] = {}  # step id -> task
         self._by_session: dict[UUID, set[UUID]] = {}  # session id -> step ids
+        self._deleting: dict[UUID, int] = {}  # session id -> deletes in progress
+        self._deleting_users: dict[UUID, int] = {}  # user id -> account deletes in progress
+        self.limits = limits or Limits()
+        self._queue: list[_Queued] = []  # not started yet, ordered by (created_at, id)
+        self._running: dict[UUID, int] = {}  # owner id -> started tasks
 
     # --- introspection ----------------------------------------------------------------
 
@@ -87,9 +121,17 @@ class StepRunner:
             return list(self._tasks.values())
         return [self._tasks[s] for s in self._by_session.get(session_id, ()) if s in self._tasks]
 
+    def queued(self, session_id: UUID | None = None) -> list[UUID]:
+        """Ids of the steps waiting to start, in start order."""
+        return [q.step.id for q in self._queue if session_id in (None, q.session.id)]
+
     async def drain(self) -> None:
-        """Wait until no step task is left (tests)."""
-        while self._tasks:
+        """Wait until no step task is left and nothing queued can start (tests)."""
+        while True:
+            if not self._tasks:
+                self._pump()
+                if not self._tasks:
+                    return
             await asyncio.gather(*list(self._tasks.values()), return_exceptions=True)
 
     # --- lifecycle --------------------------------------------------------------------
@@ -104,8 +146,15 @@ class StepRunner:
         wedge: str,
         instruction: str,
         allow_command: str | None = None,
+        quota: bool = True,
     ) -> Step:
-        """Insert the `queued` step (owner's mode and model), announce it, start it."""
+        """Insert the `queued` step (owner's mode and model), announce it, queue it.
+
+        With `quota` (every captain steer), the owner's daily and running limits are checked
+        in the insert's transaction: QuotaError, and nothing is written. Raises
+        SessionDeletedError while the session is being deleted, also when the delete began
+        during the insert (the purge then removes the row; nothing is started)."""
+        self._refuse_deleting(session.id)
         step = await store.create_step(
             db,
             session_id=session.id,
@@ -117,37 +166,121 @@ class StepRunner:
             mode=owner.settings.mode,
             provider=self.provider_name,
             model=owner.settings.model,
+            quota_check=steer_check(self.limits, owner.id) if quota else None,
         )
+        # No await from here to submit: either the task exists before a delete's
+        # cancel_session collects the session's tasks, or the step is never started.
+        self._refuse_deleting(session.id)
         self.bus.publish(step.id, QueuedEvent(seq=0))
         self.submit(step, session, owner)
         return step
 
+    def _refuse_deleting(self, session_id: UUID) -> None:
+        if session_id in self._deleting:
+            raise SessionDeletedError(f"session {session_id} is being deleted")
+
+    def begin_delete(self, session_id: UUID) -> None:
+        """From now until `end_delete`, `admit` refuses this session."""
+        self._deleting[session_id] = self._deleting.get(session_id, 0) + 1
+
+    def begin_user_delete(self, user_id: UUID) -> None:
+        """From now until `end_user_delete`, the user may not create sessions."""
+        self._deleting_users[user_id] = self._deleting_users.get(user_id, 0) + 1
+
+    def end_user_delete(self, user_id: UUID) -> None:
+        left = self._deleting_users.get(user_id, 0) - 1
+        if left > 0:
+            self._deleting_users[user_id] = left
+        else:
+            self._deleting_users.pop(user_id, None)
+        self._pump()
+
+    def user_deleting(self, user_id: UUID) -> bool:
+        return user_id in self._deleting_users
+
+    def end_delete(self, session_id: UUID) -> None:
+        """The delete finished (purged, or failed and the session still exists)."""
+        left = self._deleting.get(session_id, 0) - 1
+        if left > 0:
+            self._deleting[session_id] = left
+        else:
+            self._deleting.pop(session_id, None)
+        self._pump()  # a failed delete leaves the session's queued steps to start
+
     def submit(self, step: Step, session: Session, owner: User) -> None:
-        """Start the step's task, unless one is already running for it. A step submitted
-        again after its task ended is refused by the store (start_step takes only a queued
-        step) and logged, never run twice."""
-        if step.id in self._tasks:
+        """Queue the step and start whatever may start now, unless it is already queued or
+        running. A step submitted again after its task ended is refused by the store
+        (start_step takes only a queued step) and logged, never run twice."""
+        if step.id in self._tasks or any(q.step.id == step.id for q in self._queue):
             return
+        item = _Queued(step, session, owner)
+        bisect.insort(self._queue, item, key=lambda q: q.order)
+        self._pump()
+
+    def _pump(self) -> None:
+        """Start queued steps in FIFO order while slots are free (P3). A step whose owner
+        is at the running limit, or whose session is being deleted, is skipped and stays."""
+        i = 0
+        while i < len(self._queue) and len(self._tasks) < self.limits.max_concurrent_steps:
+            item = self._queue[i]
+            owner_id = item.session.owner_id
+            if (
+                self._running.get(owner_id, 0) >= self.limits.user_max_running_steps
+                or item.session.id in self._deleting
+            ):
+                i += 1
+                continue
+            del self._queue[i]
+            self._start(item)
+
+    def _start(self, item: _Queued) -> None:
+        step, session, owner = item.step, item.session, item.owner
+        owner_id = session.owner_id
         task = asyncio.create_task(self._run(step, session, owner), name=f"step-{step.id}")
         self._tasks[step.id] = task
         self._by_session.setdefault(session.id, set()).add(step.id)
-        task.add_done_callback(lambda _t: self._forget(step.id, session.id))
+        self._running[owner_id] = self._running.get(owner_id, 0) + 1
+        task.add_done_callback(lambda _t: self._finished(step.id, session.id, owner_id))
 
-    def _forget(self, step_id: UUID, session_id: UUID) -> None:
+    def _finished(self, step_id: UUID, session_id: UUID, owner_id: UUID) -> None:
         self._tasks.pop(step_id, None)
         ids = self._by_session.get(session_id)
         if ids is not None:
             ids.discard(step_id)
             if not ids:
                 del self._by_session[session_id]
+        left = self._running.get(owner_id, 0) - 1
+        if left > 0:
+            self._running[owner_id] = left
+        else:
+            self._running.pop(owner_id, None)
+        self._pump()  # the freed slot
+
+    def _take_queued(self, session_id: UUID | None) -> list[_Queued]:
+        """Remove (and return) the queued steps of a session, or all of them."""
+        taken = [q for q in self._queue if session_id in (None, q.session.id)]
+        self._queue = [q for q in self._queue if session_id not in (None, q.session.id)]
+        return taken
+
+    async def _close_queued(self, items: list[_Queued]) -> None:
+        """Close never-started steps as cancelled, like a task cancelled before run_step."""
+        maker = self._sessionmaker()
+        if maker is None:
+            return
+        for item in items:
+            await self._close_shielded(maker, item.step, ERR_CANCELLED)
 
     async def cancel_session(self, session_id: UUID) -> None:
-        """Cancel and await the session's step tasks, then end its event streams."""
+        """Close the session's queued steps, cancel and await its step tasks, then end its
+        event streams."""
+        await self._close_queued(self._take_queued(session_id))
         await _cancel_all(self.tasks(session_id))
         self.bus.close_session_streams(session_id)
 
     async def shutdown(self) -> None:
-        """Cancel and await every step task (each closes its step with an error node)."""
+        """Close every queued step, cancel and await every step task (each closes its step
+        with an error node)."""
+        await self._close_queued(self._take_queued(None))
         await _cancel_all(self.tasks())
 
     async def recover(self) -> int:
@@ -184,6 +317,7 @@ class StepRunner:
                 parent_node_id=None,
                 wedge=OVERVIEW_WEDGE,
                 instruction=OVERVIEW_INSTRUCTION,
+                quota=False,  # reserved at session creation; never refused for P1
             )
         except StoreError as exc:  # an Overview exists already, or the session is gone
             log.info("session %s: Overview not started (%s)", session.id, type(exc).__name__)

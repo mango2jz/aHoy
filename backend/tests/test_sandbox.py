@@ -456,11 +456,13 @@ async def test_timeout_kills_the_step_sandbox(client: RunnerClient, open_snapsho
 
 async def test_fork_bomb_is_contained(client: RunnerClient, open_snapshot: str) -> None:
     async with step(client, open_snapshot, "auto") as sid:
-        # pids-limit: 200 sleepers cannot all start.
+        # pids-limit: 200 sleepers cannot all start. runc fails the fork (EAGAIN); gVisor
+        # reports ENOMEM and may take the whole sandbox down, which ends the step.
         res = await sh(client, sid, "for i in $(seq 1 200); do sleep 30 & done; echo started", 8)
-        assert "Cannot fork" in res.output or "Resource temporarily unavailable" in res.output, (
-            res.output[-500:]
-        )
+        refused = ("Cannot fork", "Resource temporarily unavailable", "Cannot allocate memory")
+        assert res.killed or any(m in res.output for m in refused), res.output[-500:]
+        if res.killed:
+            await _assert_ended(client, sid)
     async with step(client, open_snapshot, "auto") as sid:
         start = time.monotonic()
         res = await sh(client, sid, "f(){ f | f & }; f; sleep 60", 5)

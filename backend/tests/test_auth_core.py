@@ -213,7 +213,7 @@ async def test_sign_in_sets_dev_cookie_and_me_works(
     me = await client.get("/api/me")
     assert me.status_code == 200
     body = me.json()
-    assert set(body) == {"id", "login", "avatar_url", "private_repo_notice_ack"}
+    assert set(body) == {"id", "login", "avatar_url", "private_repo_notice_ack", "quota"}
     assert body["private_repo_notice_ack"] is False
     assert body["login"] == "alice"
     assert body["id"] == str(harness.users[0])

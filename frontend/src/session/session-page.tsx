@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { api, ApiError, getIfChanged, type ResponseBody } from '../api/client'
+import { api, ApiError, getIfChanged, limitMessage, type ResponseBody } from '../api/client'
 import { useStep, type StepState } from '../api/use-step'
 import { GraphView, type GraphHandle } from '../graph/graph-view'
 import { NodeList } from '../graph/node-list'
@@ -7,6 +7,8 @@ import { AvatarMenu } from '../app/avatar-menu'
 import { useMediaQuery } from '../app/use-media-query'
 import { ModeSwitch, nextMode } from '../app/mode-switch'
 import { RemoteBadge, RepoCrumb, TopBar } from '../app/top-bar'
+import { ShareControl } from '../app/share-control'
+import { ViewerBar } from '../app/viewer-mode'
 import { useSettings } from '../settings/use-settings'
 import { SidePanel } from '../panel/side-panel'
 import { nodeTitle, stepNumbers, type ActiveStep, type GraphNode } from '../graph/to-elements'
@@ -71,6 +73,8 @@ function merge(prev: Detail | null, next: Detail): Detail {
 }
 
 function steerErrorText(e: unknown): string {
+  const limit = limitMessage(e)
+  if (limit) return limit
   if (!(e instanceof ApiError)) return "Couldn't steer: the server can't be reached."
   switch (e.reason) {
     case 'bad_parent':
@@ -123,31 +127,40 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     setOrder((o) => [...o, stepId])
   }, [])
 
-  const load = useCallback(
-    (): Promise<void> =>
-      getIfChanged('/api/sessions/{id}', { path: { id } }, etags.current.get(id) ?? null)
-        .then((r) => {
-          setFailed(null)
-          if (r.notModified) return // unchanged: keep the state as is, nothing re-renders
-          const d = r.data
-          if (r.etag) etags.current.set(id, r.etag)
-          else etags.current.delete(id)
-          const merged = merge(detailRef.current, d)
-          detailRef.current = merged
-          setDetail(merged)
-          for (const st of merged.steps) if (OPEN.has(st.status)) follow(st.id)
-          // A step the server lists as finished is no longer followed, even if its stream
-          // never delivered the final event (it closed for good).
-          const ended = new Set(
-            merged.steps.filter((st) => !OPEN.has(st.status)).map((st) => st.id),
-          )
-          setFollowing((f) => (f.some((x) => ended.has(x)) ? f.filter((x) => !ended.has(x)) : f))
-        })
-        .catch((e: unknown) =>
-          setFailed(e instanceof ApiError && e.status === 404 ? 'notfound' : 'unavailable'),
-        ),
-    [id, follow],
-  )
+  // Bumped by every successful sharing PUT: a poll that started before it carries the old
+  // `shared` (and a stale ETag), so its response is dropped.
+  const shareGen = useRef(0)
+
+  const load = useCallback((): Promise<void> => {
+    const gen = shareGen.current
+    return getIfChanged('/api/sessions/{id}', { path: { id } }, etags.current.get(id) ?? null)
+      .then((r) => {
+        if (gen !== shareGen.current) return
+        setFailed(null)
+        if (r.notModified) return // unchanged: keep the state as is, nothing re-renders
+        const d = r.data
+        if (r.etag) etags.current.set(id, r.etag)
+        else etags.current.delete(id)
+        const merged = merge(detailRef.current, d)
+        detailRef.current = merged
+        setDetail(merged)
+        for (const st of merged.steps) if (OPEN.has(st.status)) follow(st.id)
+        // A step the server lists as finished is no longer followed, even if its stream
+        // never delivered the final event (it closed for good).
+        const ended = new Set(merged.steps.filter((st) => !OPEN.has(st.status)).map((st) => st.id))
+        setFollowing((f) => (f.some((x) => ended.has(x)) ? f.filter((x) => !ended.has(x)) : f))
+      })
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) {
+          // Access is gone (unshared, deleted, repo access lost): drop the page, stop the
+          // polls (they need `detail`) and close every step stream (their followers unmount).
+          detailRef.current = null
+          setDetail(null)
+          setFollowing([])
+          setFailed('notfound')
+        } else setFailed('unavailable')
+      })
+  }, [id, follow])
 
   useEffect(() => {
     void load()
@@ -284,6 +297,21 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     return () => document.removeEventListener('keydown', onKey)
   }, [isOwner, mode, wheelOpen, save])
 
+  const setShared = useCallback(
+    async (shared: boolean): Promise<void> => {
+      const r = await api.put('/api/sessions/{id}/sharing', { path: { id }, body: { shared } })
+      shareGen.current += 1
+      // The ETag of the old detail no longer matches the server's; the next poll refetches.
+      etags.current.delete(id)
+      setDetail((d) => {
+        const next = d ? { ...d, shared: r.shared } : d
+        detailRef.current = next
+        return next
+      })
+    },
+    [id],
+  )
+
   const openWheel = useCallback(
     (nodeId: string, center: Point, openedBy: WheelState['openedBy'], opener: HTMLElement) => {
       setSteerError(null)
@@ -401,6 +429,9 @@ export function SessionPage({ id }: { id: string }): ReactElement {
           <RepoCrumb repo={detail.repo_full_name} sha={detail.commit_sha} branch={detail.ref} />
         }
       >
+        {isOwner ? (
+          <ShareControl sessionId={id} shared={detail.shared} onToggle={setShared} />
+        ) : null}
         {isOwner && settings ? (
           // Document sessions (none yet) pass `disabledReason={NO_COMMANDS_TIP}` here.
           <ModeSwitch mode={settings.mode} onChange={(m) => save({ mode: m })} />
@@ -425,6 +456,7 @@ export function SessionPage({ id }: { id: string }): ReactElement {
         ) : null}
         <span className="owner">{me !== null ? <AvatarMenu me={{ login: me }} /> : null}</span>
       </TopBar>
+      {me !== null && !isOwner ? <ViewerBar owner={detail.owner} /> : null}
       {detail.status === 'preparing' ? (
         <p role="status" className="page-note">
           Preparing {detail.repo_full_name} @ {sha}…

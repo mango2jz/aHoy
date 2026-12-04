@@ -101,8 +101,8 @@ All `/api/*` rules from the core apply (cookie, `authorize`, CSRF).
 | `GET` | `/auth/github/callback` | Finish sign-in, set cookie (or bounce an install redirect to login) |
 | `GET` | `/auth/mock/login?user=` | Dev/test only, with `--github mock` |
 | `POST` | `/auth/logout` | End this login session |
-| `GET` | `/api/me` | Current user: id, login, avatar, settings, quota left |
-| `DELETE` | `/api/me` | Delete account (`{confirm_login}`) |
+| `GET` | `/api/me` | Current user: id, login, avatar, private-repo notice ack, quota (`steps_left_today`, `running_steps`, `max_running_steps`, `sessions`, `max_sessions`) |
+| `DELETE` | `/api/me` | Delete account (`{confirm_login}`, case-insensitive; mismatch 400) |
 | `GET` | `/api/me/inaccessible-sessions` | Own sessions hidden by lost repo access (id, repo name, created), for deletion only |
 | `PUT` | `/api/sessions/{id}/sharing` | `{shared: bool}` (owner only). 422 `sharing_not_supported` for document sessions |
 

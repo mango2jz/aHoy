@@ -107,6 +107,20 @@
         "title": "CreateSession",
         "type": "object"
       },
+      "DeleteAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_login": {
+            "title": "Confirm Login",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm_login"
+        ],
+        "title": "DeleteAccount",
+        "type": "object"
+      },
       "ErrorEvent": {
         "properties": {
           "node": {
@@ -337,6 +351,31 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InaccessibleSession": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "repo_full_name": {
+            "title": "Repo Full Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "repo_full_name",
+          "created_at"
+        ],
+        "title": "InaccessibleSession",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "avatar_url": {
@@ -355,13 +394,17 @@
           "private_repo_notice_ack": {
             "title": "Private Repo Notice Ack",
             "type": "boolean"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/Quota"
           }
         },
         "required": [
           "id",
           "login",
           "avatar_url",
-          "private_repo_notice_ack"
+          "private_repo_notice_ack",
+          "quota"
         ],
         "title": "Me",
         "type": "object"
@@ -401,6 +444,40 @@
           "seq"
         ],
         "title": "QueuedEvent",
+        "type": "object"
+      },
+      "Quota": {
+        "description": "The user's quota as `/api/me` reports it.",
+        "properties": {
+          "max_running_steps": {
+            "title": "Max Running Steps",
+            "type": "integer"
+          },
+          "max_sessions": {
+            "title": "Max Sessions",
+            "type": "integer"
+          },
+          "running_steps": {
+            "title": "Running Steps",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "steps_left_today": {
+            "title": "Steps Left Today",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "steps_left_today",
+          "running_steps",
+          "max_running_steps",
+          "sessions",
+          "max_sessions"
+        ],
+        "title": "Quota",
         "type": "object"
       },
       "RepoOut": {
@@ -675,6 +752,20 @@
           "default_allowlist"
         ],
         "title": "SettingsView",
+        "type": "object"
+      },
+      "SharingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "shared": {
+            "title": "Shared",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "shared"
+        ],
+        "title": "SharingRequest",
         "type": "object"
       },
       "StatusEvent": {
@@ -1175,6 +1266,35 @@
       }
     },
     "/api/me": {
+      "delete": {
+        "operationId": "delete_account_api_me_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Account"
+      },
       "get": {
         "operationId": "get_me_api_me_get",
         "responses": {
@@ -1190,6 +1310,29 @@
           }
         },
         "summary": "Get Me"
+      }
+    },
+    "/api/me/inaccessible-sessions": {
+      "get": {
+        "description": "The user's own sessions hidden by lost repo access, newest first (for deletion\nonly). GitHub being unavailable is 503, never read as \"no access\".",
+        "operationId": "inaccessible_sessions_api_me_inaccessible_sessions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InaccessibleSession"
+                  },
+                  "title": "Response Inaccessible Sessions Api Me Inaccessible Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Inaccessible Sessions"
       }
     },
     "/api/me/private-repo-notice": {
@@ -1337,6 +1480,37 @@
       }
     },
     "/api/sessions/{id}": {
+      "delete": {
+        "operationId": "delete_session_api_sessions__id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Session"
+      },
       "get": {
         "description": "The session, all its nodes (oldest first) and its steps, with a strong ETag.\n\n`load_session` (authorize) runs first, so a 304 never reaches anyone who would get 404.",
         "operationId": "get_session_api_sessions__id__get",
@@ -1453,6 +1627,56 @@
           }
         },
         "summary": "Get File"
+      }
+    },
+    "/api/sessions/{id}/sharing": {
+      "put": {
+        "operationId": "put_sharing_api_sessions__id__sharing_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Sharing"
       }
     },
     "/api/sessions/{id}/steer": {

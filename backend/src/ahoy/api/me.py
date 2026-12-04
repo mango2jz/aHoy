@@ -1,14 +1,37 @@
-"""`/api/me`: the signed-in user's profile, the private-repo notice and settings (T14)."""
+"""`/api/me`: the signed-in user's profile and quota (T28), the private-repo notice and
+settings (T14), the sessions they can no longer open and account deletion (T29).
 
+Account deletion (`DELETE /api/me {confirm_login}`, compared case-insensitively, P5):
+every owned session is deleted as `DELETE /api/sessions/{id}` does (no new steps, running
+ones cancelled, streams ended, purged), then the GitHub grant is revoked best-effort (the
+token is refreshed first if it expired; a failure is logged by type only, never with the
+token), then the user's tokens, login sessions and users row (settings included) are
+deleted, their cached repo access and repo listing dropped, and the cookie cleared.
+"""
+
+import logging
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ahoy.auth.deps import CurrentUser
-from ahoy.auth.sessions import DB, AuthState
-from ahoy.harness.schemas import DEFAULT_SAFE_ALLOWLIST, CommandMode, UserSettings
+from ahoy.api.repos import repo_list
+from ahoy.api.sessions import purge_owned
+from ahoy.auth.deps import CurrentUser, user_token
+from ahoy.auth.sessions import DB, Auth, AuthState, clear_session_cookie
+from ahoy.authz import has_repo_access
+from ahoy.harness.limits import Quota, quota
+from ahoy.harness.runner import StepRunner
+from ahoy.harness.schemas import DEFAULT_SAFE_ALLOWLIST, CommandMode, User, UserSettings
 from ahoy.store import auth as auth_store
+from ahoy.store import repo
+
+log = logging.getLogger("ahoy.me")
+
+# Sessions created while the account is being deleted are purged in another pass.
+PURGE_PASSES = 3
 
 router = APIRouter(prefix="/api")
 
@@ -18,15 +41,18 @@ class Me(BaseModel):
     login: str
     avatar_url: str
     private_repo_notice_ack: bool
+    quota: Quota
 
 
 @router.get("/me")
-async def get_me(user: CurrentUser) -> Me:
+async def get_me(request: Request, user: CurrentUser, db: DB) -> Me:
+    runner: StepRunner = request.app.state.runner
     return Me(
         id=user.id,
         login=user.github_login,
         avatar_url=user.avatar_url,
         private_repo_notice_ack=user.private_repo_notice_ack_at is not None,
+        quota=await quota(db, user.id, runner.limits),
     )
 
 
@@ -84,3 +110,64 @@ async def put_settings(
         raise HTTPException(status_code=422, detail={"reason": "bad_allowlist"})
     await auth_store.set_user_settings(db, user.id, body)
     return _view(auth, body)
+
+
+# --- deletion (T29) ---------------------------------------------------------------------
+
+
+class InaccessibleSession(BaseModel):
+    id: UUID
+    repo_full_name: str
+    created_at: datetime
+
+
+@router.get("/me/inaccessible-sessions")
+async def inaccessible_sessions(user: CurrentUser, auth: Auth, db: DB) -> list[InaccessibleSession]:
+    """The user's own sessions hidden by lost repo access, newest first (for deletion
+    only). GitHub being unavailable is 503, never read as "no access"."""
+    return [
+        InaccessibleSession(id=s.id, repo_full_name=s.repo_full_name, created_at=s.created_at)
+        for s in await repo.list_owned_sessions(db, user.id)
+        if not await has_repo_access(auth, db, user, s)
+    ]
+
+
+class DeleteAccount(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_login: str
+
+
+async def _revoke_grant(auth: AuthState, db: AsyncSession, user: User) -> None:
+    """Best effort: revoke the user's authorization of the App. Logs failures by type."""
+    try:
+        token = await user_token(auth, db, user)  # refreshed first if it expired
+        await auth.github.revoke_grant(token)
+    except Exception as exc:
+        log.warning("user %s: revoking the GitHub grant failed (%s)", user.id, type(exc).__name__)
+
+
+@router.delete("/me", status_code=204)
+async def delete_account(
+    body: DeleteAccount, request: Request, user: CurrentUser, auth: Auth, db: DB
+) -> Response:
+    if body.confirm_login.lower() != user.github_login.lower():
+        raise HTTPException(400, {"reason": "confirm_login_mismatch"})
+    runner: StepRunner = request.app.state.runner
+    runner.begin_user_delete(user.id)  # POST /api/sessions answers 409 account_deleting
+    try:
+        for _ in range(PURGE_PASSES):
+            owned = [s.id for s in await repo.list_owned_sessions(db, user.id)]
+            if not owned:
+                break
+            await purge_owned(runner, db, user.id, owned)
+        await _revoke_grant(auth, db, user)
+        await auth_store.delete_user(db, user.id)
+    finally:
+        runner.end_user_delete(user.id)
+    if auth.access is not None:
+        auth.access.invalidate_user(user.id)
+    repo_list(request).invalidate_user(user.id)
+    response = Response(status_code=204)
+    clear_session_cookie(response, auth.settings)
+    return response

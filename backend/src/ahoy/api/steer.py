@@ -4,7 +4,8 @@ Owner only (`authorize(..., STEER)`: a viewer gets 403, anyone who cannot see th
 404). The session must be `ready` (409 `session_not_ready`). The parent must be a waypoint
 or error node of this session; anything else, including a node of another session or no
 node at all, is the same 422 `bad_parent`. The step is inserted `queued`, a `queued` event
-is published, and the runner starts it. Quotas come in T28.
+is published, and the runner queues it. Over a quota (T28: daily steps, running limit) the
+answer is 429 `{reason, message}`, checked in the insert's transaction: no step, no node.
 
 "Allow blocked…" (T15, US8): wedge `allow_blocked` must steer from a waypoint, and its
 `allow_command` must equal, exactly (no trim, no case folding), the command of a `blocked`
@@ -22,9 +23,11 @@ from ahoy.auth.deps import CurrentUser
 from ahoy.auth.sessions import DB
 from ahoy.authz import Action, load_session
 from ahoy.harness.context import data_block
+from ahoy.harness.limits import QuotaError
 from ahoy.harness.runner import ALLOW_BLOCKED_WEDGE, StepRunner
 from ahoy.harness.schemas import GraphNode, SteerRequest
 from ahoy.store import repo
+from ahoy.store.repo import NotFoundError
 
 STEERABLE_KINDS = frozenset({"waypoint", "error"})
 ALLOW_INSTRUCTION = (
@@ -59,15 +62,21 @@ async def steer(
     if body.wedge == ALLOW_BLOCKED_WEDGE or body.allow_command is not None:
         command = await _allowed_command(db, body, parent)
         instruction = allow_instruction(command)
-    step = await runner(request).admit(
-        db,
-        session,
-        user,
-        parent_node_id=parent.id,
-        wedge=body.wedge,
-        instruction=instruction,
-        allow_command=body.allow_command,
-    )
+    try:
+        step = await runner(request).admit(
+            db,
+            session,
+            user,
+            parent_node_id=parent.id,
+            wedge=body.wedge,
+            instruction=instruction,
+            allow_command=body.allow_command,
+        )
+    except QuotaError as exc:
+        raise HTTPException(429, exc.detail()) from None
+    except NotFoundError:
+        # Being deleted (SessionDeletedError) or already purged: the session is gone.
+        raise HTTPException(404, "not found") from None
     return SteerOut(step_id=step.id)
 
 
