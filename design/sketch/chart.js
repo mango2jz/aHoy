@@ -1,6 +1,6 @@
 /* aHoy design sketch: the session chart and the steering wheel.
    Synthetic data (fake repo "pocketwiki"). Not shipped; the app draws this with Cytoscape + a custom SVG wheel.
-   Usage: AHOY.chart(svgElement, { current, wheel:{node, hover}, pan:{x,y}, interactive }) */
+   Usage: AHOY.chart(svgElement, { current, failedAnchor, wheel:{node, hover}, pan:{x,y}, interactive }) */
 (function () {
   const W = 960, H = 690, R_OUT = 172, R_IN = 48, HUB = 46;
   const SLOTS = ["NW", "N", "NE", "E", "SE", "S", "SW", "W"];
@@ -13,28 +13,28 @@
     W: { kind: "verb", verb: "Zoom out", lines: ["Zoom out"] },
   };
 
-  // id, parent, position, radius, title, label anchor, tool calls on the incoming branch
+  // id, parent, position, radius, title and label anchor
   const NODES = [
-    { id: 0, p: null, x: 250, y: 330, r: 15, t: "Overview", lx: 250, ly: 362, a: "middle", root: true,
+    { id: -2, p: null, x: 88, y: 330, r: 12, t: "Root", lx: 88, ly: 358, a: "middle", root: true },
+    { id: -1, p: -2, x: 164, y: 330, r: 9, t: "Intake", lx: 164, ly: 354, a: "middle", intake: true },
+    { id: 0, p: -1, x: 250, y: 330, r: 15, t: "Overview", lx: 250, ly: 362, a: "middle",
       moves: [["Start at", "`app.py`"], ["Map the", "folders"], ["How pages", "are stored"]] },
-    { id: 1, p: 0, x: 415, y: 262, r: 10, t: "How a request reaches a page", lx: 415, ly: 243, a: "middle", dots: 4 },
-    { id: 4, p: 1, x: 500, y: 352, r: 9, t: "The router table in app.py", lx: 484, ly: 356, a: "end", dots: 3 },
-    { id: 10, p: 4, x: 722, y: 432, r: 9, t: "Following render_page", lx: 722, ly: 458, a: "middle", dots: 6,
+    { id: 1, p: 0, x: 415, y: 262, r: 10, t: "How a request reaches a page", lx: 415, ly: 243, a: "middle" },
+    { id: 4, p: 1, x: 500, y: 352, r: 9, t: "The router table in app.py", lx: 484, ly: 356, a: "end" },
+    { id: 10, p: 4, x: 722, y: 432, r: 9, t: "Following render_page", lx: 722, ly: 458, a: "middle",
       moves: [["Follow `url_for`", "back into", "the router"], ["Trace where", "backlinks", "come from"], ["Compare", "with the 404", "page"]] },
-    { id: 9, p: 4, x: 470, y: 470, r: 7, t: "What a decorator does", lx: 470, ly: 494, a: "middle", dots: 2 },
-    { id: 5, p: 1, x: 520, y: 150, r: 8, t: "Middleware: auth and sessions", lx: 535, ly: 154, a: "start", dots: 3 },
-    { id: 11, p: 5, x: 676, y: 76, r: 9, t: "Step failed", lx: 691, ly: 80, a: "start", dots: 5, err: true,
-      sub: "Answer invalid twice · still steerable", moves: [] },
-    { id: 2, p: 0, x: 175, y: 480, r: 10, t: "Where pages are stored", lx: 158, ly: 484, a: "end", dots: 3 },
-    { id: 6, p: 2, x: 300, y: 575, r: 9, t: "The Page model and SQLite", lx: 300, ly: 601, a: "middle", dots: 4, blockedAt: 2,
+    { id: 9, p: 4, x: 470, y: 470, r: 7, t: "What a decorator does", lx: 470, ly: 494, a: "middle" },
+    { id: 5, p: 1, x: 520, y: 150, r: 8, t: "Middleware: auth and sessions", lx: 535, ly: 154, a: "start" },
+    { id: 2, p: 0, x: 175, y: 480, r: 10, t: "Where pages are stored", lx: 158, ly: 484, a: "end" },
+    { id: 6, p: 2, x: 300, y: 575, r: 9, t: "The Page model and SQLite", lx: 300, ly: 601, a: "middle",
       blocked: "sqlite3 tests/fixtures/wiki.db .schema",
       moves: [["Show the", "migration", "history"], ["Compare with", "`Revision`"]] },
-    { id: 12, p: 6, x: 432, y: 548, r: 6, t: "What is an ORM?", lx: 445, ly: 552, a: "start", dots: 1 },
-    { id: 7, p: 2, x: 92, y: 598, r: 7, t: "Revision history", lx: 92, ly: 622, a: "middle", dots: 3 },
-    { id: 3, p: 0, x: 150, y: 205, r: 10, t: "How markdown becomes HTML", lx: 150, ly: 186, a: "middle", dots: 2 },
-    { id: 8, p: 3, x: 290, y: 118, r: 8, t: "The sanitiser, and why", lx: 305, ly: 122, a: "start", dots: 3 },
-    { id: 13, p: 8, x: 372, y: 70, r: 6, t: "What is XSS?", lx: 385, ly: 74, a: "start", dots: 1 },
-    { id: 14, p: 3, x: 62, y: 112, r: 6, t: "Wiki links", lx: 75, ly: 116, a: "start", dots: 2, unread: true, sub: "New, not opened" },
+    { id: 12, p: 6, x: 432, y: 548, r: 6, t: "What is an ORM?", lx: 445, ly: 552, a: "start" },
+    { id: 7, p: 2, x: 92, y: 598, r: 7, t: "Revision history", lx: 92, ly: 622, a: "middle" },
+    { id: 3, p: 0, x: 150, y: 205, r: 10, t: "How markdown becomes HTML", lx: 150, ly: 186, a: "middle" },
+    { id: 8, p: 3, x: 290, y: 118, r: 8, t: "The sanitiser, and why", lx: 305, ly: 122, a: "start" },
+    { id: 13, p: 8, x: 372, y: 70, r: 6, t: "What is XSS?", lx: 385, ly: 74, a: "start" },
+    { id: 14, p: 3, x: 62, y: 112, r: 6, t: "Wiki links", lx: 75, ly: 116, a: "start", unread: true, sub: "New, not opened" },
   ];
   const DEFAULT_MOVES = [["Trace who", "calls this"], ["Find the", "tests for it"]];
 
@@ -97,16 +97,14 @@
         `<path id="crewarc-${n.id}" d="M${p(187, a0)} A187,187 0 0 1 ${p(187, a1)}" fill="none"/>` +
         `<text class="crew-cap"><textPath href="#crewarc-${n.id}" startOffset="50%" text-anchor="middle">${mk.length > 1 ? "Proposed by the crew for this waypoint" : "Crew proposal"}</textPath></text>`;
     }
-    const mini = n.err
-      ? `<g class="node-err"><circle cx="${cx}" cy="${cy - 15}" r="6.5"/><line x1="${cx}" y1="${cy - 18}" x2="${cx}" y2="${cy - 14.5}"/><circle class="pip" cx="${cx}" cy="${cy - 12}" r=".9"/></g>`
-      : `<circle class="node cur" cx="${cx}" cy="${cy - 15}" r="6"/>`;
+    const mini = `<circle class="node cur" cx="${cx}" cy="${cy - 15}" r="6"/>`;
     const hub = `<circle class="hub" cx="${cx}" cy="${cy}" r="${HUB}"/>${mini}<text class="hub-t" text-anchor="middle"><tspan x="${cx}" y="${cy + 6}">Release here</tspan><tspan x="${cx}" y="${cy + 19}">to cancel</tspan></text>`;
     let cursor = "";
     if (opts.drawCursor && hover && slots[hover]) {
       const [kx, ky] = pol(cx, cy, 150, ANG[hover] + 12);
       cursor = `<g transform="translate(${f(kx)},${f(ky)})"><path class="cursor" d="M0,0 L0,15.5 L3.8,11.9 L6.6,18.2 L9.1,17.1 L6.4,10.9 L11.6,10.9 Z"/></g>`;
     }
-    const hint = `<text class="hint-a" x="${cx}" y="${cy + 198}" text-anchor="middle">Steering ${n.id ? `<tspan class="num">${n.id}</tspan> · ` : ""}${esc(n.t)}</text>` +
+    const hint = `<text class="hint-a" x="${cx}" y="${cy + 198}" text-anchor="middle">Steering <tspan class="num">${n.id}</tspan> · ${esc(n.t)}</text>` +
       `<text class="hint-b" x="${cx}" y="${cy + 215}" text-anchor="middle">Drag to a direction and release. Esc, or releasing in the centre, cancels.</text>`;
     return `${face}<g class="wheel wheel-live">${wedges}${seps}${band}${labels}${hub}${cursor}${hint}</g>`;
   }
@@ -116,7 +114,7 @@
     const nodes = NODES.map((n) => Object.assign({}, n));
     const byId = (id) => nodes.find((n) => n.id === id);
     let current = o.current, pan = Object.assign({}, o.pan), wheel = o.wheel ? Object.assign({}, o.wheel) : null;
-    let nextId = 15, hold = null, live = null;
+    let nextId = 15, hold = null;
 
     const pathSet = () => { const s = new Set(); let n = byId(current); while (n) { s.add(n.id); n = n.p == null ? null : byId(n.p); } return s; };
 
@@ -129,32 +127,25 @@
       for (let x = gx - 120; x <= W + 120; x += 120) g.push(`<line x1="${x}" y1="0" x2="${x}" y2="${H}"/>`);
       for (let y = gy - 120; y <= H + 120; y += 120) g.push(`<line x1="0" y1="${y}" x2="${W}" y2="${y}"/>`);
       g.push(`</g><g class="pan" style="transform:translate(${pan.x}px,${pan.y}px)">`);
-      // branches and tool-call dots
+      // branches
       const rest = [], onroute = [];
       nodes.forEach((n) => {
         if (n.p == null) return;
         const p = byId(n.p), dx = n.x - p.x, dy = n.y - p.y, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
         const x1 = p.x + ux * (p.r + 3), y1 = p.y + uy * (p.r + 3), x2 = n.x - ux * (n.r + 3), y2 = n.y - uy * (n.r + 3);
         const on = route.has(n.id);
-        let s = `<line class="edge${on ? " route" : n.err ? " err" : ""}" x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}"/>`;
-        const count = n.dots || 0, shown = n.shown == null ? count : n.shown;
-        for (let i = 1; i <= shown; i++) {
-          const t = i / (count + 1), cx = x1 + (x2 - x1) * t, cy = y1 + (y2 - y1) * t;
-          if (n.blockedAt === i - 1) s += `<g class="dot-blocked"><circle cx="${f(cx)}" cy="${f(cy)}" r="4.6"/><line x1="${f(cx - 3.2)}" y1="${f(cy + 3.2)}" x2="${f(cx + 3.2)}" y2="${f(cy - 3.2)}"/></g>`;
-          else s += `<circle class="dot${on ? " route" : ""}${n.fresh && i === shown ? " dot-new" : ""}" cx="${f(cx)}" cy="${f(cy)}" r="${on ? 3 : 2.4}"/>`;
-        }
-        (on ? onroute : rest).push(s);
+        (on ? onroute : rest).push(`<line class="edge${on ? " route" : ""}" x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}"/>`);
       });
       g.push(rest.join(""), onroute.join(""));
-      // discs
+      // knowledge marks
       nodes.forEach((n) => {
         const on = route.has(n.id), cur = n.id === current;
         if (n.running) g.push(`<circle class="running" cx="${n.x}" cy="${n.y}" r="9" fill="none" stroke="var(--route)" stroke-width="1.4"/>`);
-        if (n.err) {
-          g.push(`<g class="node-err"><circle cx="${n.x}" cy="${n.y}" r="${n.r}"/><line x1="${n.x}" y1="${n.y - 4}" x2="${n.x}" y2="${n.y + 1}"/><circle class="pip" cx="${n.x}" cy="${n.y + 4}" r="1.1"/></g>`);
-          if (cur) g.push(`<circle class="root-ring" cx="${n.x}" cy="${n.y}" r="${n.r + 5}"/>`);
+        const cls = `node${cur ? " cur" : on ? " on" : ""}`;
+        if (n.intake) {
+          g.push(`<path class="${cls} intake" d="M${n.x},${n.y - n.r} l${n.r},${n.r} -${n.r},${n.r} -${n.r},-${n.r} Z"/>`);
         } else {
-          g.push(`<circle class="node${cur ? " cur" : on ? " on" : ""}" cx="${n.x}" cy="${n.y}" r="${n.r}"/>`);
+          g.push(`<circle class="${cls}" cx="${n.x}" cy="${n.y}" r="${n.r}"/>`);
         }
         if (n.root) g.push(`<circle class="root-ring" cx="${n.x}" cy="${n.y}" r="${n.r + 5}"/>`);
         if (n.unread && !cur) g.push(`<circle class="unread" cx="${n.x}" cy="${n.y}" r="${n.r + 4.5}"/>`);
@@ -162,19 +153,17 @@
       // labels
       nodes.forEach((n) => {
         const on = route.has(n.id), cur = n.id === current;
-        const cls = n.err ? `lbl errl${cur ? " cur" : ""}` : cur ? "lbl cur" : on ? "lbl on" : "lbl";
-        const num = n.root ? "" : `<tspan class="num">${n.id}</tspan><tspan dx="5">`;
-        g.push(`<text class="${cls}" x="${n.lx}" y="${n.ly}" text-anchor="${n.a}">${num}${esc(n.t)}${n.root ? "" : "</tspan>"}</text>`);
+        const cls = cur ? "lbl cur" : on ? "lbl on" : "lbl";
+        const num = n.id < 0 ? "" : `<tspan class="num">${n.id}</tspan> `;
+        g.push(`<text class="${cls}" x="${n.lx}" y="${n.ly}" text-anchor="${n.a}">${num}${esc(n.t)}</text>`);
         if (n.sub && !(n.unread && cur)) g.push(`<text class="lbl sub" x="${n.lx}" y="${n.ly + 15}" text-anchor="${n.a}">${esc(n.sub)}</text>`);
-        if (n.blocked) {
-          const bx = n.lx - 66, by = n.ly + 7;
-          g.push(`<g class="badge-blocked"><rect x="${bx}" y="${by}" width="132" height="20" rx="10"/><circle cx="${bx + 13}" cy="${by + 10}" r="4.2"/><line x1="${bx + 10.2}" y1="${by + 12.8}" x2="${bx + 15.8}" y2="${by + 7.2}"/><text x="${bx + 24}" y="${by + 14}">1 command blocked</text></g>`);
-        }
+        if (n.blocked) g.push(`<text class="lbl sub" x="${n.lx}" y="${n.ly + 16}" text-anchor="${n.a}"><tspan class="num">1</tspan> blocked</text>`);
+        if (n.id === o.failedAnchor) g.push(`<text class="lbl sub failed" x="${n.lx}" y="${n.ly + (n.blocked ? 32 : 16)}" text-anchor="${n.a}"><tspan class="num">1</tspan> failed</text>`);
       });
       // hit targets (keyboard + pointer)
       if (o.interactive) nodes.forEach((n) => {
-        if (n.running) return;
-        g.push(`<g class="wp" tabindex="0" role="button" data-id="${n.id}" aria-label="${n.root ? "Overview" : `Waypoint ${n.id}, ${esc(n.t)}`}. Hold for 300 ms, or press Space, to steer."><circle class="focus-ring" cx="${n.x}" cy="${n.y}" r="${n.r + 6}"/><circle class="hit" cx="${n.x}" cy="${n.y}" r="${Math.max(n.r + 8, 16)}"/></g>`);
+        if (n.root || n.intake || n.running) return;
+        g.push(`<g class="wp" tabindex="0" role="button" data-id="${n.id}" aria-label="Waypoint ${n.id}, ${esc(n.t)}. Hold for 300 ms, or press Space, to steer."><circle class="focus-ring" cx="${n.x}" cy="${n.y}" r="${n.r + 6}"/><circle class="hit" cx="${n.x}" cy="${n.y}" r="${Math.max(n.r + 8, 16)}"/></g>`);
       });
       g.push(`<g id="hold-layer"></g>`);
       if (wheel) g.push(wheelSVG(byId(wheel.node), wheel.hover, { drawCursor: !o.interactive }));
@@ -182,7 +171,7 @@
       svg.innerHTML = g.join("");
       if (wheel) svg.classList.add("steering"); else svg.classList.remove("steering");
       const w = byId(current);
-      svg.setAttribute("aria-label", `Session chart: ${nodes.length} waypoints. Current waypoint ${w.root ? "Overview" : w.id + ", " + w.t}.${wheel ? " Steering wheel open on " + (byId(wheel.node).root ? "Overview" : "step " + wheel.node) + "." : ""}`);
+      svg.setAttribute("aria-label", `Session chart: root, intake and ${nodes.length - 2} waypoints. Current waypoint ${w.id}, ${w.t}.${w.id === o.failedAnchor ? " 1 failed." : ""}${wheel ? " Steering wheel open on step " + wheel.node + "." : ""}`);
     }
 
     render();
@@ -192,7 +181,7 @@
     const foot = document.querySelector(".foot");
     const footDefault = foot ? foot.innerHTML : "";
     const say = (html) => { if (foot) { foot.innerHTML = html; foot.classList.add("live"); } };
-    const keyWp = document.getElementById("k-wp"), keyTc = document.getElementById("k-tc");
+    const keyWp = document.getElementById("k-wp");
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const capture = (e) => { try { capture(e); } catch (_) { /* synthetic pointer */ } };
@@ -226,7 +215,7 @@
       const s = slotsFor(n);
       wheel = { node: id, hover: viaKey ? (s.N ? "N" : "E") : null };
       render();
-      say(`Steering <b>${n.root ? "Overview" : "step " + n.id}</b>. ${viaKey ? "Arrow keys pick a direction, Enter steers, Esc cancels." : "Drag toward a direction and release."}`);
+      say(`Steering <b>step ${n.id}</b>. ${viaKey ? "Arrow keys pick a direction, Enter steers, Esc cancels." : "Drag toward a direction and release."}`);
     }
     function setHover(k) {
       if (!wheel || wheel.hover === k) return;
@@ -253,7 +242,7 @@
       runStep(n, s);
     }
     function askCustom(n) {
-      say(`<form id="custom"><label class="num" for="custom-in" style="color:var(--ink-3)">${n.root ? "0" : n.id}</label><input class="input" id="custom-in" placeholder="Your own order for this waypoint" autocomplete="off"><button class="btn">Steer</button><button class="btn quiet" type="button" id="custom-x">Cancel</button></form>`);
+      say(`<form id="custom"><label class="num" for="custom-in" style="color:var(--ink-3)">${n.id}</label><input class="input" id="custom-in" placeholder="Your own order for this waypoint" autocomplete="off"><button class="btn">Steer</button><button class="btn quiet" type="button" id="custom-x">Cancel</button></form>`);
       const form = document.getElementById("custom"), inp = document.getElementById("custom-in");
       inp.focus();
       document.getElementById("custom-x").onclick = () => closeWheel();
@@ -263,32 +252,26 @@
     function runStep(parent, s) {
       const id = nextId++;
       const sibs = nodes.filter((m) => m.p === parent.id).length;
-      const gp = parent.p == null ? { x: parent.x - 1, y: parent.y } : byId(parent.p);
+      const gp = byId(parent.p);
       const base = Math.atan2(parent.y - gp.y, parent.x - gp.x);
       const off = [0, 0.7, -0.7, 1.4, -1.4, 2.1][sibs % 6];
       const x = Math.min(Math.max(parent.x + Math.cos(base + off) * 118, 40), 920);
       const y = Math.min(Math.max(parent.y + Math.sin(base + off) * 118, 50), 640);
-      const calls = s.kind === "allow" ? 1 : 3 + (id % 3);
       const title = s.kind === "allow" ? "Ran sqlite3 once" : s.kind === "move" || s.kind === "custom" ? s.title
         : { Deeper: "Deeper: ", "Show code": "Code walk: ", Simpler: "Simpler: ", "Zoom out": "Bigger picture: " }[s.verb] + parent.t;
-      const m = { id, p: parent.id, x, y, r: 7, t: `${s.verb === "Crew proposal" ? "Crew move" : s.verb} on ${parent.root ? "Overview" : parent.id}…`,
-        lx: x, ly: y + 24, a: "middle", dots: calls, shown: 0, running: true, fresh: true, sub: "Running · no questions mid-step" };
-      nodes.push(m); current = id; render();
-      const tools = s.kind === "allow" ? ["shell (approved once)"] : ["search", "read_file", "list_dir", "read_file", "shell"];
-      let i = 0;
-      const tick = () => {
-        i++; m.shown = i; m.sub = `Running · call ${i}: ${tools[(i - 1) % tools.length]}`; render();
-        say(`<span>${esc(m.t.replace("…", ""))} · call <span class="num">${i}</span> <code style="font-size:12px;color:var(--ink)">${tools[(i - 1) % tools.length]}</code></span>`);
-        if (keyTc) keyTc.textContent = String(+keyTc.textContent + 1);
-        if (i < calls) return setTimeout(tick, reduce ? 60 : 340);
-        setTimeout(() => {
-          m.running = false; m.fresh = false; m.t = title.length > 34 ? title.slice(0, 33) + "…" : title;
-          m.sub = s.kind === "allow" ? "Ran the blocked command once · approved by you" : null; render();
-          if (keyWp) keyWp.textContent = String(nodes.length);
-          say(`Step <b class="num">${id}</b> landed. In the app the panel would open it now. Hold any waypoint to steer again.`);
-        }, reduce ? 60 : 420);
-      };
-      setTimeout(tick, reduce ? 60 : 300);
+      parent.running = true;
+      current = parent.id;
+      render();
+      say(`Running from step <b class="num">${parent.id}</b>.`);
+      setTimeout(() => {
+        parent.running = false;
+        const t = title.length > 34 ? title.slice(0, 33) + "…" : title;
+        nodes.push({ id, p: parent.id, x, y, r: 7, t, lx: x, ly: y + 24, a: "middle" });
+        current = id;
+        render();
+        if (keyWp) keyWp.textContent = String(nodes.length - 2);
+        say(`Step <b class="num">${id}</b> landed. In the app the panel would open it now. Hold any waypoint to steer again.`);
+      }, reduce ? 60 : 1500);
     }
 
     svg.addEventListener("pointerdown", (e) => {
@@ -315,7 +298,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { if (hold) cancelHold(); if (wheel) closeWheel("Cancelled. Nothing was steered."); return; }
       if (!wheel) {
-        if (e.key === " " && document.activeElement === document.body) { e.preventDefault(); openWheel(current, true); }
+        if (e.key === " " && document.activeElement === document.body && !byId(current).running) { e.preventDefault(); openWheel(current, true); }
         return;
       }
       const avail = SLOTS.filter((k) => slotsFor(byId(wheel.node))[k]);
@@ -326,7 +309,7 @@
     });
     const fit = document.querySelector('[aria-label="Fit chart to view"]');
     if (fit) fit.addEventListener("click", () => { pan = { x: 0, y: 0 }; render(); });
-    if (o.wheelOpen != null) openWheel(o.wheelOpen, true);
+    if (o.wheelOpen != null && o.wheelOpen >= 0 && byId(o.wheelOpen)) openWheel(o.wheelOpen, true);
   }
 
   window.AHOY = { chart, slotsFor };

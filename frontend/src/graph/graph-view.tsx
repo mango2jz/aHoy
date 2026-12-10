@@ -13,13 +13,13 @@ import {
 import { HOLD_MS, useHoldGesture, type Point } from '../wheel/use-hold-gesture'
 import { fixedNodeConstraint, pulseAllowed } from './pin'
 import { FigureKey } from './figure-key'
-import { buildStyle } from './graph-style'
+import { buildStyle, LABEL_FONT_SIZE, LABEL_HALO, LABEL_LINE_HEIGHT } from './graph-style'
 import {
-  activeByNode,
   figureCounts,
   toElements,
   type ActiveStep,
   type GraphNode,
+  type GraphStep,
 } from './to-elements'
 
 let registered = false
@@ -49,8 +49,8 @@ const LAYOUT = {
   idealEdgeLength: 90,
 } as const
 
-/** Kinds a user may drag; tool-call dots only move with the layout. */
-const DRAGGABLE = new Set<GraphNode['kind']>(['root', 'waypoint', 'error', 'blocked'])
+/** Kinds a user may drag. */
+const DRAGGABLE = new Set<GraphNode['kind']>(['root', 'waypoint'])
 
 /** Gap between a held disc and its hold ring, in model px (DESIGN.md "Hold ring"). */
 const HOLD_RING_GAP = 7
@@ -89,7 +89,29 @@ function HoldRing({ x, y, r }: Ring): ReactElement {
 }
 
 /** Kinds a hold opens the wheel on (the steer API's parent rule). */
-const STEERABLE = new Set<GraphNode['kind']>(['waypoint', 'error'])
+const STEERABLE = new Set<GraphNode['kind']>(['waypoint'])
+
+/** Align SVG numbers and captions with their reserved space in the Cytoscape label. */
+function positionCaptions(core: Core, captions: SVGSVGElement | null): void {
+  if (!captions) return
+  const zoom = core.zoom()
+  for (const group of captions.children) {
+    const node = core.getElementById(group.getAttribute('data-node-id') ?? '')
+    if (node.empty()) continue
+    const { x } = node.renderedPosition()
+    const { x1, y1, y2 } = node.renderedBoundingBox({ includeNodes: false, includeOverlays: false })
+    // The label bounds include its halo plus Cytoscape's 3 px measurement and antialiasing pad.
+    const pad = (LABEL_HALO + 3) * zoom
+    const y = y2 - pad
+    group.setAttribute('transform', `translate(${x},${y}) scale(${zoom})`)
+    const number = group.querySelector('.graph-step-number')
+    if (number) {
+      number.setAttribute('x', String((x1 + pad - x) / zoom))
+      number.setAttribute('y', String((y1 + pad - y) / zoom + LABEL_FONT_SIZE))
+    }
+    group.removeAttribute('visibility')
+  }
+}
 
 declare global {
   interface Window {
@@ -107,8 +129,10 @@ interface Props {
   nodes: GraphNode[]
   selectedId: string | null
   activeSteps: readonly ActiveStep[]
+  /** Steps from the session detail, in API order. */
+  steps?: readonly GraphStep[] | undefined
   onSelect: (nodeId: string) => void
-  /** A hold (>=300 ms, <6 px) on a waypoint or error node; omitted for viewers. */
+  /** A hold (>=300 ms, <6 px) on a waypoint; omitted for viewers. */
   onHold?: ((nodeId: string, point: Point, opener: HTMLElement) => void) | undefined
   /** True while the steering wheel is open: nodes cannot be dragged under it. */
   wheelOpen?: boolean
@@ -120,13 +144,19 @@ export function GraphView({
   nodes,
   selectedId,
   activeSteps,
+  steps,
   onSelect,
   onHold,
   wheelOpen = false,
   ref,
 }: Props): ReactElement {
   const host = useRef<HTMLDivElement>(null)
+  const captions = useRef<SVGSVGElement>(null)
   const cy = useRef<Core | null>(null)
+  const elements = useMemo(
+    () => toElements(nodes, { selectedId, activeSteps, steps }),
+    [nodes, selectedId, activeSteps, steps],
+  )
   const onSelectRef = useRef(onSelect)
   const onHoldRef = useRef(onHold)
   const laidOut = useRef(false)
@@ -257,6 +287,7 @@ export function GraphView({
     })
     core.on('grab', 'node', () => setDragging(true))
     core.on('free', 'node', () => setDragging(false))
+    core.on('render', () => positionCaptions(core, captions.current))
     // A drag ends without selecting: swallow a tap that follows a moved node.
     core.on('dragfree', 'node', () => {
       swallowTap.current = true
@@ -284,20 +315,27 @@ export function GraphView({
   useEffect(() => {
     const core = cy.current
     if (!core) return
-    const els = toElements(nodes, { selectedId, activeSteps })
     let added = 0
-    const pinned = fixedNodeConstraint(core.nodes().map((n) => ({ id: n.id(), ...n.position() })))
+    const pinned = fixedNodeConstraint(
+      core.nodes().map((n) => ({
+        id: n.id(),
+        kind: n.data('kind') as GraphNode['kind'],
+        ...n.position(),
+      })),
+    )
     core.batch(() => {
-      for (const el of els) {
+      for (const el of elements) {
         const id = el.data.id as string
         const existing = core.getElementById(id)
         if (existing.empty()) {
           if (el.group === 'nodes' && laidOut.current) {
             // Start a new node next to its parent so the update layout barely moves anything.
-            const parent = nodes.find((n) => n.id === id)?.parent_id
-            const pp = parent ? core.getElementById(parent).position() : undefined
-            if (pp)
+            const parentId = el.data.parentId as string | null
+            const parent = parentId ? core.getElementById(parentId) : undefined
+            if (parent && !parent.empty()) {
+              const pp = parent.position()
               el.position = { x: pp.x + 30 + Math.random() * 20, y: pp.y + 30 + Math.random() * 20 }
+            }
           }
           const made = core.add(el)
           if (el.group === 'nodes') {
@@ -322,17 +360,17 @@ export function GraphView({
       if (!laidOut.current) fitCapped(core)
       laidOut.current = true
     }
-  }, [nodes, selectedId, activeSteps])
+    positionCaptions(core, captions.current)
+  }, [elements])
 
   // Only a change in which present nodes pulse restarts the pulse; new node arrays don't.
   const pulseKey = useMemo(() => {
-    const present = new Set(nodes.map((n) => n.id))
-    return [...activeByNode(activeSteps)]
-      .filter(([id, st]) => st === 'running' && present.has(id))
-      .map(([id]) => id)
+    return elements
+      .filter((el) => el.group === 'nodes' && String(el.classes).split(' ').includes('pulse'))
+      .map((el) => el.data.id)
       .sort()
       .join(' ')
-  }, [activeSteps, nodes])
+  }, [elements])
   useEffect(() => {
     const core = cy.current
     if (!pulseKey || !core || !pulseAllowed()) return
@@ -389,7 +427,7 @@ export function GraphView({
         onPointerDown={(ev) => {
           swallowTap.current = false
           if (!onHoldRef.current || ev.button !== 0) return
-          // Only a hold on a waypoint or error node is ours; the background still pans.
+          // Only a hold on a waypoint is ours; the background still pans.
           const id = steerableAt(ev.clientX, ev.clientY)
           if (!id) return
           // A second pointer during a hold is refused and must not retarget it.
@@ -408,6 +446,44 @@ export function GraphView({
           hold.onPointerCancel(ev)
         }}
       />
+      <svg
+        ref={captions}
+        className="hold-ring-layer"
+        style={{ overflow: 'hidden', fontSize: 'var(--fs-caption)', paintOrder: 'stroke' }}
+        textAnchor="middle"
+        stroke="var(--chart)"
+        strokeWidth={LABEL_HALO}
+        strokeLinejoin="round"
+      >
+        {elements.map(({ data, group }) => {
+          const { id, step, onRoute, blockedCount, failedCount } = data
+          if (group !== 'nodes' || (step === null && !blockedCount && !failedCount)) return null
+          return (
+            <g key={id} data-node-id={id} visibility="hidden">
+              {step !== null ? (
+                <text
+                  className="num graph-step-number"
+                  dominantBaseline="text-after-edge"
+                  textAnchor="start"
+                  fill={onRoute ? 'var(--route)' : 'var(--ink-3)'}
+                >
+                  {step}
+                </text>
+              ) : null}
+              {blockedCount ? (
+                <text y={failedCount ? -LABEL_LINE_HEIGHT : 0} fill="var(--ink-3)">
+                  <tspan className="num">{blockedCount}</tspan> blocked
+                </text>
+              ) : null}
+              {failedCount ? (
+                <text fill="var(--red)">
+                  <tspan className="num">{failedCount}</tspan> failed
+                </text>
+              ) : null}
+            </g>
+          )
+        })}
+      </svg>
       {ring ? <HoldRing key={ring.key} x={ring.x} y={ring.y} r={ring.r} /> : null}
       <FigureKey counts={counts} />
       <div className="graph-tools">

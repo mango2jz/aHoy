@@ -7,8 +7,8 @@ Decisions: D11, D16 · Plan: [tasks/sandbox.md](../tasks/sandbox.md) · Often re
 
 - **US7 Command modes:** A mode switch in the top bar (shortcut: Shift+Tab, only while focus is on the page body or the chart, so it never takes over backward focus movement inside a control) sets how commands are handled for my next steps. The mode used is recorded on each step.
 - **US8 Blocked commands:**
-  - When a mode refuses a command, it shows as a grey "blocked" dot, the model is told it was blocked, and the step continues.
-  - The waypoint shows a "1 command blocked" badge, and its wheel offers "Allow blocked…". Choosing it starts a child step that runs that exact command once.
+  - When a mode refuses a command, the model is told it was blocked and the step continues. The waypoint panel's route list shows each blocked call in slate with a slash.
+  - The waypoint's "N blocked" label counts these calls. The canvas draws no separate mark for a blocked call. The waypoint's wheel offers "Allow blocked…". Choosing it starts a child step that runs that exact command once.
 
 ## Command modes (per user, separate from the wheel)
 

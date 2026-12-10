@@ -70,7 +70,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 ## Phase 8: v6: sources and known knowns
 
-- [ ] **T46: Authorization for document sessions** ⚠
+- [x] **T46: Authorization for document sessions** ⚠
   - **Acceptance:**
     - `authorize()` for document sessions: every action owner-only, any other signed-in user gets 404 on every route, no repo check (the owner never loses access through GitHub). Repo sessions are unchanged.
     - `PUT /sharing` on a document session returns 422 `sharing_not_supported` for the owner.

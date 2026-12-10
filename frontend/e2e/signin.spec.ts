@@ -1,4 +1,4 @@
-import { expect, signIn, test } from './fixtures.ts'
+import { expect, openOverview, signIn, test } from './fixtures.ts'
 
 test('sign in, create a private-repo session, see Overview, sign out', async ({ page }) => {
   // 1. Signed out: / ends on /signin.
@@ -22,11 +22,14 @@ test('sign in, create a private-repo session, see Overview, sign out', async ({ 
   await notice.getByRole('button', { name: 'I understand' }).click()
   await expect(page).toHaveURL(/\/s\/[^/]+$/)
 
-  // 4. Overview arrives.
+  // 4. Intake completes, then the E2E seed supplies the Overview waypoint.
+  const sessionId = page.url().split('/s/')[1]!
+  await openOverview(page, sessionId)
   await page.getByText(/^Nodes \(/).click()
   const nodes = page.getByRole('list', { name: 'Graph nodes' })
   await expect(nodes.getByText('Mock answer')).toBeAttached({ timeout: 30_000 })
-  await expect(nodes.locator('li[data-kind="tool"]').first()).toBeAttached()
+  await expect(nodes.locator('li[data-kind="tool"]')).toHaveCount(0)
+  await expect(nodes.locator('li[data-kind="intake"]')).toHaveCount(1)
 
   // 5. Sign out.
   await page.goto('/')

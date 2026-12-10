@@ -1,5 +1,6 @@
 """`/api/me`: the signed-in user's profile and quota (T28), the private-repo notice and
-settings (T14), the sessions they can no longer open and account deletion (T29).
+settings (T14), the document notice (T45), the sessions they can no longer open and
+account deletion (T29).
 
 Account deletion (`DELETE /api/me {confirm_login}`, compared case-insensitively, P5):
 every owned session is deleted as `DELETE /api/sessions/{id}` does (no new steps, running
@@ -18,7 +19,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahoy.api.repos import repo_list
-from ahoy.api.sessions import purge_owned
+from ahoy.api.sessions import preparer, purge_owned
 from ahoy.auth.deps import CurrentUser, user_token
 from ahoy.auth.sessions import DB, Auth, AuthState, clear_session_cookie
 from ahoy.authz import has_repo_access
@@ -60,6 +61,14 @@ async def get_me(request: Request, user: CurrentUser, db: DB) -> Me:
 async def ack_private_repo_notice(user: CurrentUser, db: DB) -> Response:
     """The user has read the private-repo notice (SPEC -> Creating a session, step 2)."""
     await auth_store.ack_private_repo_notice(db, user.id)
+    return Response(status_code=204)
+
+
+@router.post("/me/document-notice", status_code=204)
+async def ack_document_notice(user: CurrentUser, db: DB) -> Response:
+    """The user has read the one-time document notice (US20): a Link or Upload session
+    sends the document's text to Google. Until then those routes answer 409."""
+    await repo.ack_document_notice(db, user.id)
     return Response(status_code=204)
 
 
@@ -160,7 +169,7 @@ async def delete_account(
             owned = [s.id for s in await repo.list_owned_sessions(db, user.id)]
             if not owned:
                 break
-            await purge_owned(runner, db, user.id, owned)
+            await purge_owned(runner, db, user.id, owned, preparer(request).doc_store)
         await _revoke_grant(auth, db, user)
         await auth_store.delete_user(db, user.id)
     finally:

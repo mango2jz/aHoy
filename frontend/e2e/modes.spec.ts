@@ -2,7 +2,7 @@
 // T14: the command-mode switch (top bar, Shift+Tab) and the settings page persist per user.
 import type { Page } from '@playwright/test'
 import { APP_ORIGIN } from './env.ts'
-import { expect, signIn, test } from './fixtures.ts'
+import { expect, openOverview, signIn, test } from './fixtures.ts'
 
 const HEADERS = { Origin: APP_ORIGIN, 'X-Ahoy-CSRF': '1' }
 
@@ -63,6 +63,7 @@ test('a step records the mode in force when it was steered', async ({ page }) =>
     },
   })
   const id = await newSession(page)
+  await openOverview(page, id)
   await expect
     .poll(async () => {
       const d = (await (await page.request.get(`/api/sessions/${id}`)).json()) as {

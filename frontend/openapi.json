@@ -1,6 +1,31 @@
 {
   "components": {
     "schemas": {
+      "AddedClaimIn": {
+        "additionalProperties": false,
+        "properties": {
+          "mark": {
+            "enum": [
+              "known",
+              "unsure",
+              "unknown"
+            ],
+            "title": "Mark",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 300,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "mark"
+        ],
+        "title": "AddedClaimIn",
+        "type": "object"
+      },
       "Blocked": {
         "properties": {
           "command": {
@@ -47,11 +72,261 @@
         "title": "BlockedEvent",
         "type": "object"
       },
+      "CandidateClaim": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "prerequisite",
+              "core"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "load_bearing": {
+            "title": "Load Bearing",
+            "type": "boolean"
+          },
+          "refs": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "code": "#/components/schemas/CodeRef",
+                  "doc": "#/components/schemas/DocRef"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CodeRef"
+                },
+                {
+                  "$ref": "#/components/schemas/DocRef"
+                }
+              ]
+            },
+            "title": "Refs",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "kind",
+          "load_bearing",
+          "refs"
+        ],
+        "title": "CandidateClaim",
+        "type": "object"
+      },
+      "CheckTarget": {
+        "additionalProperties": false,
+        "description": "Exactly one of `key_point` / `claim_alias` is set.",
+        "properties": {
+          "claim_alias": {
+            "anyOf": [
+              {
+                "pattern": "^c[1-9][0-9]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Alias"
+          },
+          "key_point": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Point"
+          }
+        },
+        "title": "CheckTarget",
+        "type": "object"
+      },
+      "ClaimOut": {
+        "properties": {
+          "alias_no": {
+            "minimum": 1.0,
+            "title": "Alias No",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "event_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Event Ids",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "key_point_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Point Index"
+          },
+          "kind": {
+            "enum": [
+              "prerequisite",
+              "core",
+              "key_point",
+              "captain"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "load_bearing": {
+            "title": "Load Bearing",
+            "type": "boolean"
+          },
+          "origin": {
+            "enum": [
+              "intake_candidate",
+              "captain_added",
+              "key_point"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_node_id": {
+            "format": "uuid",
+            "title": "Origin Node Id",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "unassessed",
+              "challenged",
+              "validated",
+              "passed_once",
+              "declared_known",
+              "declared_unsure",
+              "declared_unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "session_id",
+          "origin",
+          "origin_node_id",
+          "key_point_index",
+          "alias_no",
+          "text",
+          "kind",
+          "load_bearing",
+          "created_at",
+          "status",
+          "event_ids"
+        ],
+        "title": "ClaimOut",
+        "type": "object"
+      },
+      "ClaimVerdict": {
+        "additionalProperties": false,
+        "properties": {
+          "claim_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Id"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
+          "result": {
+            "enum": [
+              "passed",
+              "partial",
+              "failed"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "explanation"
+        ],
+        "title": "ClaimVerdict",
+        "type": "object"
+      },
       "CodeRef": {
+        "additionalProperties": false,
         "properties": {
           "end_line": {
             "title": "End Line",
             "type": "integer"
+          },
+          "kind": {
+            "const": "code",
+            "default": "code",
+            "title": "Kind",
+            "type": "string"
           },
           "note": {
             "title": "Note",
@@ -80,8 +355,69 @@
         "title": "CodeRef",
         "type": "object"
       },
+      "CoverageItem": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "node_id"
+        ],
+        "title": "CoverageItem",
+        "type": "object"
+      },
+      "CoverageOut": {
+        "properties": {
+          "read": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageItem"
+            },
+            "title": "Read",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "unread": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageItem"
+            },
+            "title": "Unread",
+            "type": "array"
+          }
+        },
+        "required": [
+          "read",
+          "unread",
+          "truncated"
+        ],
+        "title": "CoverageOut",
+        "type": "object"
+      },
       "CreateSession": {
         "additionalProperties": false,
+        "description": "`{source}` (spec/sources.md -> Session creation). The flat repo shape\n`{repo_id, ref?}` is still accepted, as `{source: {kind: \"github_repo\", ...}}`.",
         "properties": {
           "ref": {
             "anyOf": [
@@ -96,14 +432,43 @@
             "title": "Ref"
           },
           "repo_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Repo Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Id"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "github_repo": "#/components/schemas/RepoSource",
+                    "web_url": "#/components/schemas/LinkSource"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RepoSource"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LinkSource"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
           }
         },
-        "required": [
-          "repo_id"
-        ],
         "title": "CreateSession",
         "type": "object"
       },
@@ -119,6 +484,108 @@
           "confirm_login"
         ],
         "title": "DeleteAccount",
+        "type": "object"
+      },
+      "DocRef": {
+        "additionalProperties": false,
+        "properties": {
+          "end_par": {
+            "title": "End Par",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "doc",
+            "default": "doc",
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          },
+          "section_id": {
+            "title": "Section Id",
+            "type": "string"
+          },
+          "start_par": {
+            "title": "Start Par",
+            "type": "integer"
+          },
+          "valid": {
+            "default": true,
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "section_id",
+          "start_par",
+          "end_par",
+          "quote",
+          "note"
+        ],
+        "title": "DocRef",
+        "type": "object"
+      },
+      "DocumentOut": {
+        "properties": {
+          "end_par": {
+            "title": "End Par",
+            "type": "integer"
+          },
+          "final_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Url"
+          },
+          "paragraphs": {
+            "items": {
+              "$ref": "#/components/schemas/Paragraph"
+            },
+            "title": "Paragraphs",
+            "type": "array"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "start_par": {
+            "title": "Start Par",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "total_paragraphs": {
+            "title": "Total Paragraphs",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "section",
+          "title",
+          "start_par",
+          "end_par",
+          "total_paragraphs",
+          "paragraphs",
+          "truncated"
+        ],
+        "title": "DocumentOut",
         "type": "object"
       },
       "ErrorEvent": {
@@ -202,6 +669,98 @@
         "title": "FileOut",
         "type": "object"
       },
+      "GradingWaypoint": {
+        "additionalProperties": false,
+        "description": "The answer of `explain_back` and `quiz_answer` steps.",
+        "properties": {
+          "assumptions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "key_points": {
+            "items": {
+              "$ref": "#/components/schemas/KeyPoint"
+            },
+            "title": "Key Points",
+            "type": "array"
+          },
+          "next_moves": {
+            "items": {
+              "$ref": "#/components/schemas/NextMove"
+            },
+            "title": "Next Moves",
+            "type": "array"
+          },
+          "open_questions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Questions",
+            "type": "array"
+          },
+          "refs": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "code": "#/components/schemas/CodeRef",
+                  "doc": "#/components/schemas/DocRef"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CodeRef"
+                },
+                {
+                  "$ref": "#/components/schemas/DocRef"
+                }
+              ]
+            },
+            "title": "Refs",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "verdicts": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimVerdict"
+            },
+            "title": "Verdicts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "key_points",
+          "refs",
+          "next_moves",
+          "confidence",
+          "verdicts"
+        ],
+        "title": "GradingWaypoint",
+        "type": "object"
+      },
       "GraphNode": {
         "properties": {
           "blocked": {
@@ -235,11 +794,22 @@
             "title": "Id",
             "type": "string"
           },
+          "intake": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Intake"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "enum": [
               "root",
               "tool",
               "blocked",
+              "intake",
               "waypoint",
               "error"
             ],
@@ -318,12 +888,19 @@
           "waypoint": {
             "anyOf": [
               {
+                "$ref": "#/components/schemas/QuizWaypoint"
+              },
+              {
+                "$ref": "#/components/schemas/GradingWaypoint"
+              },
+              {
                 "$ref": "#/components/schemas/Waypoint"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Waypoint"
           }
         },
         "required": [
@@ -376,6 +953,185 @@
         "title": "InaccessibleSession",
         "type": "object"
       },
+      "Intake": {
+        "additionalProperties": false,
+        "properties": {
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateClaim"
+            },
+            "title": "Claims",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "claims"
+        ],
+        "title": "Intake",
+        "type": "object"
+      },
+      "IntakeEvent": {
+        "description": "An Intake step's final intake node (it ends the stream like `waypoint`).",
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/GraphNode"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "intake",
+            "default": "intake",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "node"
+        ],
+        "title": "IntakeEvent",
+        "type": "object"
+      },
+      "IntakeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/AddedClaimIn"
+            },
+            "maxItems": 10,
+            "title": "Added",
+            "type": "array"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "marks": {
+            "items": {
+              "$ref": "#/components/schemas/IntakeMarkIn"
+            },
+            "title": "Marks",
+            "type": "array"
+          }
+        },
+        "title": "IntakeIn",
+        "type": "object"
+      },
+      "IntakeMarkIn": {
+        "additionalProperties": false,
+        "properties": {
+          "claim_id": {
+            "format": "uuid",
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "mark": {
+            "enum": [
+              "known",
+              "unsure",
+              "unknown"
+            ],
+            "title": "Mark",
+            "type": "string"
+          }
+        },
+        "required": [
+          "claim_id",
+          "mark"
+        ],
+        "title": "IntakeMarkIn",
+        "type": "object"
+      },
+      "IntakeStepOut": {
+        "properties": {
+          "step_id": {
+            "format": "uuid",
+            "title": "Step Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_id"
+        ],
+        "title": "IntakeStepOut",
+        "type": "object"
+      },
+      "KeyPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "default": "inference",
+            "enum": [
+              "source_verified",
+              "source_unverified",
+              "inference"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "ref_ids": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ref Ids",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "KeyPoint",
+        "type": "object"
+      },
+      "LinkSource": {
+        "additionalProperties": false,
+        "description": "A Link source. The URL is held in memory until the document row is written: never\nlogged, never on the session row, never in model context.",
+        "properties": {
+          "kind": {
+            "const": "web_url",
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "url"
+        ],
+        "title": "LinkSource",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "avatar_url": {
@@ -410,6 +1166,8 @@
         "type": "object"
       },
       "NextMove": {
+        "additionalProperties": false,
+        "description": "An Explore... direction (D24).",
         "properties": {
           "instruction": {
             "title": "Instruction",
@@ -418,13 +1176,45 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "target": {
+            "enum": [
+              "unknown_prerequisite",
+              "goal",
+              "assumption",
+              "tangent"
+            ],
+            "title": "Target",
+            "type": "string"
           }
         },
         "required": [
           "label",
-          "instruction"
+          "instruction",
+          "target"
         ],
         "title": "NextMove",
+        "type": "object"
+      },
+      "Paragraph": {
+        "additionalProperties": false,
+        "properties": {
+          "n": {
+            "minimum": 1.0,
+            "title": "N",
+            "type": "integer"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "text"
+        ],
+        "title": "Paragraph",
         "type": "object"
       },
       "QueuedEvent": {
@@ -444,6 +1234,154 @@
           "seq"
         ],
         "title": "QueuedEvent",
+        "type": "object"
+      },
+      "QuizAnswer": {
+        "additionalProperties": false,
+        "description": "The captain's answer to one quiz question (quiz_answer steps).",
+        "properties": {
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 2000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "text"
+        ],
+        "title": "QuizAnswer",
+        "type": "object"
+      },
+      "QuizQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "claim_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CheckTarget"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "question"
+        ],
+        "title": "QuizQuestion",
+        "type": "object"
+      },
+      "QuizWaypoint": {
+        "additionalProperties": false,
+        "description": "The answer of `quiz` steps.",
+        "properties": {
+          "assumptions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "key_points": {
+            "items": {
+              "$ref": "#/components/schemas/KeyPoint"
+            },
+            "title": "Key Points",
+            "type": "array"
+          },
+          "next_moves": {
+            "items": {
+              "$ref": "#/components/schemas/NextMove"
+            },
+            "title": "Next Moves",
+            "type": "array"
+          },
+          "open_questions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Questions",
+            "type": "array"
+          },
+          "quiz": {
+            "items": {
+              "$ref": "#/components/schemas/QuizQuestion"
+            },
+            "title": "Quiz",
+            "type": "array"
+          },
+          "refs": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "code": "#/components/schemas/CodeRef",
+                  "doc": "#/components/schemas/DocRef"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CodeRef"
+                },
+                {
+                  "$ref": "#/components/schemas/DocRef"
+                }
+              ]
+            },
+            "title": "Refs",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "key_points",
+          "refs",
+          "next_moves",
+          "confidence",
+          "quiz"
+        ],
+        "title": "QuizWaypoint",
         "type": "object"
       },
       "Quota": {
@@ -513,6 +1451,39 @@
         "title": "RepoOut",
         "type": "object"
       },
+      "RepoSource": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "github_repo",
+            "title": "Kind",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "repo_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Repo Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id"
+        ],
+        "title": "RepoSource",
+        "type": "object"
+      },
       "ReposOut": {
         "properties": {
           "install_url": {
@@ -538,13 +1509,53 @@
         "description": "GET /api/sessions/{id}: the session plus its whole graph.",
         "properties": {
           "commit_sha": {
-            "title": "Commit Sha",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha"
           },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "doc_file_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc File Name"
+          },
+          "doc_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Host"
+          },
+          "doc_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Title"
           },
           "id": {
             "format": "uuid",
@@ -567,20 +1578,50 @@
             "type": "boolean"
           },
           "ref": {
-            "title": "Ref",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
           },
           "repo_full_name": {
-            "title": "Repo Full Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Full Name"
           },
           "repo_id": {
-            "title": "Repo Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Id"
           },
           "shared": {
             "title": "Shared",
             "type": "boolean"
+          },
+          "source_kind": {
+            "enum": [
+              "github_repo",
+              "web_url",
+              "upload_pdf"
+            ],
+            "title": "Source Kind",
+            "type": "string"
           },
           "status": {
             "enum": [
@@ -612,6 +1653,7 @@
         },
         "required": [
           "id",
+          "source_kind",
           "repo_id",
           "repo_full_name",
           "ref",
@@ -622,6 +1664,9 @@
           "shared",
           "created_at",
           "owner",
+          "doc_title",
+          "doc_host",
+          "doc_file_name",
           "nodes",
           "steps"
         ],
@@ -631,13 +1676,53 @@
       "SessionOut": {
         "properties": {
           "commit_sha": {
-            "title": "Commit Sha",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha"
           },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "doc_file_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc File Name"
+          },
+          "doc_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Host"
+          },
+          "doc_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Title"
           },
           "id": {
             "format": "uuid",
@@ -653,20 +1738,50 @@
             "type": "boolean"
           },
           "ref": {
-            "title": "Ref",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
           },
           "repo_full_name": {
-            "title": "Repo Full Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Full Name"
           },
           "repo_id": {
-            "title": "Repo Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Id"
           },
           "shared": {
             "title": "Shared",
             "type": "boolean"
+          },
+          "source_kind": {
+            "enum": [
+              "github_repo",
+              "web_url",
+              "upload_pdf"
+            ],
+            "title": "Source Kind",
+            "type": "string"
           },
           "status": {
             "enum": [
@@ -691,6 +1806,7 @@
         },
         "required": [
           "id",
+          "source_kind",
           "repo_id",
           "repo_full_name",
           "ref",
@@ -700,7 +1816,10 @@
           "status_reason",
           "shared",
           "created_at",
-          "owner"
+          "owner",
+          "doc_title",
+          "doc_host",
+          "doc_file_name"
         ],
         "title": "SessionOut",
         "type": "object"
@@ -801,7 +1920,7 @@
       },
       "Steer": {
         "additionalProperties": false,
-        "description": "The steer recorded on a node: wedge, instruction, allow_command, steered_by.",
+        "description": "The steer recorded on a node: wedge, instruction, allow_command, answers, steered_by.",
         "properties": {
           "allow_command": {
             "anyOf": [
@@ -813,6 +1932,20 @@
               }
             ],
             "title": "Allow Command"
+          },
+          "answers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuizAnswer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answers"
           },
           "instruction": {
             "title": "Instruction",
@@ -866,6 +1999,20 @@
             ],
             "title": "Allow Command"
           },
+          "answers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuizAnswer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answers"
+          },
           "instruction": {
             "maxLength": 2000,
             "minLength": 1,
@@ -899,6 +2046,7 @@
           "mapping": {
             "blocked": "#/components/schemas/BlockedEvent",
             "error": "#/components/schemas/ErrorEvent",
+            "intake": "#/components/schemas/IntakeEvent",
             "queued": "#/components/schemas/QueuedEvent",
             "status": "#/components/schemas/StatusEvent",
             "tool_done": "#/components/schemas/ToolDoneEvent",
@@ -927,6 +2075,9 @@
             "$ref": "#/components/schemas/WaypointEvent"
           },
           {
+            "$ref": "#/components/schemas/IntakeEvent"
+          },
+          {
             "$ref": "#/components/schemas/ErrorEvent"
           }
         ],
@@ -934,6 +2085,21 @@
       },
       "StepOut": {
         "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -961,12 +2127,19 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "wedge": {
+            "title": "Wedge",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "status",
-          "parent_node_id"
+          "parent_node_id",
+          "wedge",
+          "error",
+          "dismissed"
         ],
         "title": "StepOut",
         "type": "object"
@@ -1006,7 +2179,9 @@
               "list_dir",
               "read_file",
               "search",
-              "shell"
+              "shell",
+              "outline",
+              "read_section"
             ],
             "title": "Name",
             "type": "string"
@@ -1059,7 +2234,9 @@
               "list_dir",
               "read_file",
               "search",
-              "shell"
+              "shell",
+              "outline",
+              "read_section"
             ],
             "title": "Name",
             "type": "string"
@@ -1161,12 +2338,14 @@
         "type": "object"
       },
       "Waypoint": {
+        "additionalProperties": false,
         "properties": {
-          "code_refs": {
+          "assumptions": {
+            "default": [],
             "items": {
-              "$ref": "#/components/schemas/CodeRef"
+              "type": "string"
             },
-            "title": "Code Refs",
+            "title": "Assumptions",
             "type": "array"
           },
           "confidence": {
@@ -1180,7 +2359,7 @@
           },
           "key_points": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/KeyPoint"
             },
             "title": "Key Points",
             "type": "array"
@@ -1190,6 +2369,35 @@
               "$ref": "#/components/schemas/NextMove"
             },
             "title": "Next Moves",
+            "type": "array"
+          },
+          "open_questions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Questions",
+            "type": "array"
+          },
+          "refs": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "code": "#/components/schemas/CodeRef",
+                  "doc": "#/components/schemas/DocRef"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CodeRef"
+                },
+                {
+                  "$ref": "#/components/schemas/DocRef"
+                }
+              ]
+            },
+            "title": "Refs",
             "type": "array"
           },
           "summary": {
@@ -1205,7 +2413,7 @@
           "title",
           "summary",
           "key_points",
-          "code_refs",
+          "refs",
           "next_moves",
           "confidence"
         ],
@@ -1310,6 +2518,18 @@
           }
         },
         "summary": "Get Me"
+      }
+    },
+    "/api/me/document-notice": {
+      "post": {
+        "description": "The user has read the one-time document notice (US20): a Link or Upload session\nsends the document's text to Google. Until then those routes answer 409.",
+        "operationId": "ack_document_notice_api_me_document_notice_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ack Document Notice"
       }
     },
     "/api/me/inaccessible-sessions": {
@@ -1479,6 +2699,25 @@
         "summary": "Create Session"
       }
     },
+    "/api/sessions/upload": {
+      "post": {
+        "description": "One multipart PDF `file`. The notice and the limits are checked before the body is\nread; the file streams into `.incoming/<random>/` within the 20 MB cap and becomes\n`<session_id>/` after the session row commits. On any failure it is deleted.",
+        "operationId": "create_upload_session_api_sessions_upload_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create Upload Session"
+      }
+    },
     "/api/sessions/{id}": {
       "delete": {
         "operationId": "delete_session_api_sessions__id__delete",
@@ -1554,6 +2793,186 @@
         "summary": "Get Session"
       }
     },
+    "/api/sessions/{id}/claims": {
+      "get": {
+        "operationId": "get_claims_api_sessions__id__claims_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ClaimOut"
+                  },
+                  "title": "Response Get Claims Api Sessions  Id  Claims Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Claims"
+      }
+    },
+    "/api/sessions/{id}/coverage": {
+      "get": {
+        "description": "Count only successful `read_file` and `read_section` calls, including partial reads.",
+        "operationId": "get_coverage_api_sessions__id__coverage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Coverage"
+      }
+    },
+    "/api/sessions/{id}/document": {
+      "get": {
+        "operationId": "get_document_text_api_sessions__id__document_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "title": "Section",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Start",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Document Text"
+      }
+    },
     "/api/sessions/{id}/files": {
       "get": {
         "operationId": "get_file_api_sessions__id__files_get",
@@ -1627,6 +3046,139 @@
           }
         },
         "summary": "Get File"
+      }
+    },
+    "/api/sessions/{id}/intake": {
+      "post": {
+        "operationId": "submit_api_sessions__id__intake_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeIn",
+                "default": {
+                  "added": [],
+                  "marks": []
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeStepOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit"
+      }
+    },
+    "/api/sessions/{id}/intake/retry": {
+      "post": {
+        "operationId": "retry_intake_api_sessions__id__intake_retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeStepOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Intake"
+      }
+    },
+    "/api/sessions/{id}/overview/retry": {
+      "post": {
+        "operationId": "retry_overview_api_sessions__id__overview_retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeStepOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Overview"
       }
     },
     "/api/sessions/{id}/sharing": {
@@ -1727,6 +3279,101 @@
           }
         },
         "summary": "Steer"
+      }
+    },
+    "/api/sessions/{id}/steps/{step_id}/dismiss": {
+      "post": {
+        "description": "Dismiss a failed step: 204, also when it is already dismissed.",
+        "operationId": "dismiss_api_sessions__id__steps__step_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "step_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Step Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss"
+      }
+    },
+    "/api/sessions/{id}/steps/{step_id}/retry": {
+      "post": {
+        "description": "Admit a new step from a failed step's stored steer and dismiss the failed step, in one\ntransaction. The owner's current command mode applies.",
+        "operationId": "retry_api_sessions__id__steps__step_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "step_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Step Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SteerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry"
       }
     },
     "/api/steps/{step_id}/events": {

@@ -4,6 +4,9 @@ Owner only (`authorize(..., TOGGLE_SHARE)`): a viewer of a shared session with r
 gets 403, anyone who cannot see the session 404. Turning sharing off ends the viewers' open
 SSE streams at once (in-process); the owner's streams stay open (P4). The viewers' next
 request is 404, because an unshared session is invisible to them.
+
+A document session is never shared (T46): its owner gets 422 `sharing_not_supported` for
+any body and nothing is written; anyone else gets 404 from `load_session`.
 """
 
 from uuid import UUID
@@ -33,6 +36,8 @@ async def put_sharing(
     id: UUID, body: SharingRequest, request: Request, user: CurrentUser, db: DB
 ) -> SessionOut:
     session = await load_session(request, db, user, id, Action.TOGGLE_SHARE)
+    if session.source_kind != "github_repo":
+        raise HTTPException(422, {"reason": "sharing_not_supported"})
     try:
         updated = await repo.set_session_shared(db, session.id, body.shared)
     except NotFoundError:

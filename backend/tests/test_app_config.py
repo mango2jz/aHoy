@@ -99,30 +99,25 @@ def test_health_fields_and_no_secrets() -> None:
         assert secret not in str(s)
 
 
-def test_env_file_order_backend_overrides_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_env_file_values_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root_env = tmp_path / "root.env"
-    backend_env = tmp_path / "backend.env"
     root_env.write_text("GEMINI_MODEL=from-root\nREPO_CACHE_DIR=root-cache\n")
-    backend_env.write_text("GEMINI_MODEL=from-backend\n")
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     monkeypatch.delenv("REPO_CACHE_DIR", raising=False)
     monkeypatch.setenv("AHOY_ENV", "dev")  # the real default is prod (https origin)
-    s = Settings(_env_file=(root_env, backend_env))  # type: ignore[call-arg]
-    assert s.gemini_model == "from-backend"
+    s = Settings(_env_file=(root_env,))  # type: ignore[call-arg]
+    assert s.gemini_model == "from-root"
     assert s.repo_cache_dir == "root-cache"
     missing = tmp_path / "nope.env"
-    assert Settings(_env_file=(missing, root_env)).gemini_model == "from-root"  # type: ignore[call-arg]
+    assert Settings(_env_file=(missing,)).gemini_model != "from-root"  # type: ignore[call-arg]
 
 
-def test_settings_env_files_are_root_then_backend() -> None:
+def test_settings_env_file_is_repo_root_only() -> None:
     files = Settings.model_config["env_file"]
     assert isinstance(files, tuple)
-    root, backend = (Path(str(f)) for f in files)
-    assert root.name == backend.name == ".env"
-    assert backend.parent.name == "backend"
-    assert root.parent == backend.parent.parent
+    (root,) = (Path(str(f)) for f in files)
+    assert root.name == ".env"
+    assert (root.parent / "backend" / "src" / "ahoy" / "config.py").exists()
 
 
 def test_empty_values_in_env_file_count_as_unset(tmp_path: Path) -> None:

@@ -1,0 +1,25 @@
+.text-viewer {
+  background: var(--paper);
+}
+.text-viewer p {
+  margin: var(--sp-md) 0 0;
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.text-viewer .paragraph-anchor {
+  color: var(--ink-3);
+}
+.text-viewer .paragraph-anchor[data-cited='true'] {
+  color: var(--ink);
+  font-weight: 650;
+}
+.text-viewer mark {
+  background: var(--highlight);
+  color: inherit;
+}
+.text-viewer .original {
+  color: var(--ink-2);
+}

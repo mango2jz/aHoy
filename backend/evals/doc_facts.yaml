@@ -1,0 +1,41 @@
+# Ten retrieval facts from the fictional Brin Valley lumen-garden study.
+- id: light-amber
+  question: How long was the morning amber band?
+  keywords: [amber, "3 hours"]
+  expected_file: s4
+- id: light-white
+  question: How long was the dim white interval?
+  keywords: ["dim white", "2 hours"]
+  expected_file: s4
+- id: light-blue
+  question: How long was the afternoon blue band?
+  keywords: [blue, "4 hours"]
+  expected_file: s4
+- id: dark-interval
+  question: How long did the dark interval last?
+  keywords: ["15-hour dark interval"]
+  expected_file: s4
+- id: lamp-distance
+  question: How far were lamps above the tiles?
+  keywords: ["60 centimeters"]
+  expected_file: s5
+- id: heat-threshold
+  question: What bed-air temperature triggered a stop?
+  keywords: ["22 degrees Celsius"]
+  expected_file: s5
+- id: daily-water
+  question: How much water was added each morning?
+  keywords: ["40 milliliters"]
+  expected_file: s6
+- id: dry-adjustment
+  question: How large were moisture adjustment increments?
+  keywords: ["10 milliliter increments"]
+  expected_file: s7
+- id: photo-time
+  question: When were photographs taken?
+  keywords: ["15:10"]
+  expected_file: s8
+- id: coverage-result
+  question: What median coverage was reached by week twelve?
+  keywords: ["68 percent coverage"]
+  expected_file: s10

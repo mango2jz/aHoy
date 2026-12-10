@@ -51,6 +51,7 @@ const detail = (steps: Step[] = [], owner = 'alice') => ({
   id: 's1',
   repo_id: 7,
   repo_full_name: 'fixture/demo',
+  source_kind: 'github_repo',
   ref: 'main',
   commit_sha: 'abcdef1234567890',
   created_at: '2026-01-01T00:00:00Z',
@@ -473,5 +474,168 @@ describe('Allow blocked… on the session page', () => {
     await open()
     expect(screen.queryByRole('menu')).toBeNull()
     expect(posts()).toHaveLength(0)
+  })
+})
+
+// A full waypoint with a quiz, so the reading panel renders the real WaypointPanel.
+const wq = {
+  id: 'wq',
+  kind: 'waypoint',
+  parent_id: 'r',
+  created_at: '2026-01-01T00:00:01Z',
+  waypoint: {
+    title: 'Quiz',
+    confidence: 'high',
+    summary: 'Answer these.',
+    key_points: [{ text: 'It starts at main.', basis: 'source_verified', ref_ids: [] }],
+    assumptions: [],
+    open_questions: [],
+    refs: [],
+    next_moves: [{ label: 'Read its source', instruction: 'Read it.', target: 'goal' }],
+    quiz: [
+      { id: 'q1', question: 'How does it start?', target: { key_point: 0 } },
+      { id: 'q2', question: 'What happens next?', target: { key_point: 0 } },
+    ],
+  },
+}
+
+async function quizButton(): Promise<HTMLElement> {
+  current = { ...detail(), nodes: [root, wq] } as unknown as typeof current
+  render(<SessionPage id="s1" />)
+  await screen.findByTestId('graph')
+  await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/me')).toBe(true))
+  await act(async () => {})
+  return within(screen.getByRole('list', { name: 'Graph nodes' })).getByRole('button', {
+    name: 'Quiz',
+  })
+}
+
+describe('steering from the reading panel', () => {
+  it('submits quiz answers through the steer endpoint with the waypoint as parent', async () => {
+    fireEvent.click(await quizButton())
+    const panel = screen.getByRole('complementary', { name: 'Selected node' })
+    fireEvent.change(await within(panel).findByLabelText('How does it start?'), {
+      target: { value: '  At main. ' },
+    })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Submit' }))
+    await vi.waitFor(() => expect(posts()).toHaveLength(1))
+    expect(posts()[0]).toMatchObject({
+      url: '/api/sessions/s1/steer',
+      body: {
+        parent_id: 'wq',
+        wedge: 'quiz_answer',
+        instruction: "Grade the captain's answers.",
+        answers: [{ question_id: 'q1', text: 'At main.' }],
+      },
+    })
+    await vi.waitFor(() => expect(FakeES.all.map((e) => e.url)).toEqual(['/api/steps/new1/events']))
+  })
+
+  it('a viewer sees the quiz questions but no answer boxes', async () => {
+    me = 'bob'
+    fireEvent.click(await quizButton())
+    const panel = screen.getByRole('complementary', { name: 'Selected node' })
+    await within(panel).findByText('How does it start?')
+    expect(within(panel).queryByRole('textbox')).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Submit' })).toBeNull()
+  })
+
+  it('Explain it back on the wheel opens the labelled field in the panel and steers from it', async () => {
+    const btn = await quizButton()
+    openWheel(btn)
+    const key = (k: string) => fireEvent.keyDown(document.activeElement ?? window, { key: k })
+    for (let i = 0; i < 8 && document.activeElement?.getAttribute('aria-label') !== 'Learn…'; i++)
+      key('ArrowRight')
+    key('Enter')
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Simpler')
+    key('ArrowRight')
+    key('Enter')
+    expect(screen.queryByRole('menu')).toBeNull()
+    const panel = screen.getByRole('complementary', { name: 'Selected node' })
+    const field = await within(panel).findByRole('textbox', { name: 'Explain it back' })
+    expect(field.tagName).toBe('TEXTAREA')
+    await vi.waitFor(() => expect(document.activeElement).toBe(field))
+    expect(posts()).toHaveLength(0)
+    fireEvent.change(field, { target: { value: ' It starts at main, then reads. ' } })
+    fireEvent.click(within(field.closest('form')!).getByRole('button', { name: 'Submit' }))
+    await vi.waitFor(() => expect(posts()).toHaveLength(1))
+    expect(posts()[0]!.body).toEqual({
+      parent_id: 'wq',
+      wedge: 'explain_back',
+      instruction: 'It starts at main, then reads.',
+    })
+    // The form closes once sent.
+    expect(within(panel).queryByRole('textbox', { name: 'Explain it back' })).toBeNull()
+  })
+})
+
+// The page only reads what the API sends; the document fields differ in type from a repo's.
+const docDetail = (over: Record<string, unknown>) =>
+  ({
+    ...detail(),
+    repo_id: null,
+    repo_full_name: null,
+    ref: null,
+    commit_sha: null,
+    private: true,
+    doc_title: null,
+    doc_host: null,
+    doc_file_name: null,
+    ...over,
+  }) as unknown as ReturnType<typeof detail>
+
+describe('document session top bar', () => {
+  it('Link: crumb is title · host, disabled Read-only, one map toggle with aria-expanded', async () => {
+    current = docDetail({
+      source_kind: 'web_url',
+      doc_title: 'Field notes',
+      doc_host: 'example.com',
+    })
+    render(<SessionPage id="s1" />)
+    await screen.findByTestId('graph')
+    const bar = screen.getByRole('banner')
+    expect(within(bar).getByText('Field notes')).toBeTruthy()
+    expect(within(bar).getByText('· example.com')).toBeTruthy()
+    expect(bar.textContent).not.toContain('Link')
+    expect(
+      within(bar).getByRole<HTMLButtonElement>('button', { name: /^Read-only/ }).disabled,
+    ).toBe(true)
+    expect(within(bar).queryByRole('switch')).toBeNull() // no sharing for documents
+    const toggles = within(bar).getAllByRole('button', { name: 'Knowledge map' })
+    expect(toggles).toHaveLength(1)
+    expect(toggles[0]!.getAttribute('aria-expanded')).toBe('false')
+    expect(toggles[0]!.hasAttribute('aria-pressed')).toBe(false)
+    fireEvent.click(toggles[0]!)
+    expect(toggles[0]!.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('Upload: crumb is the file name', async () => {
+    current = docDetail({
+      source_kind: 'upload_pdf',
+      doc_title: 'A paper',
+      doc_file_name: 'notes.pdf',
+    })
+    render(<SessionPage id="s1" />)
+    await screen.findByTestId('graph')
+    const bar = screen.getByRole('banner')
+    expect(within(bar).getByText('notes.pdf')).toBeTruthy()
+    expect(bar.textContent).not.toContain('A paper')
+  })
+
+  it('preparing says "Preparing document…"; failed shows the plain reason', async () => {
+    current = docDetail({ source_kind: 'web_url', status: 'preparing', nodes: [] })
+    const first = render(<SessionPage id="s1" />)
+    expect((await screen.findByRole('status')).textContent).toBe('Preparing document…')
+    first.unmount()
+    current = docDetail({
+      source_kind: 'web_url',
+      status: 'failed',
+      status_reason: 'url_not_public',
+      nodes: [],
+    })
+    render(<SessionPage id="s1" />)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain("Couldn't prepare document")
+    expect(alert.textContent).toContain('The link must point to a public web address.')
   })
 })

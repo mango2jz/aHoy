@@ -1,11 +1,32 @@
 import type { ReactElement, ReactNode } from 'react'
+import { NO_COMMANDS_TIP } from './mode-switch'
 
-/** The 48px sheet bar: wordmark, optional crumb, then the right-hand group after a spacer. */
+/** A document session's crumb: the Link title and its host, or the Upload file name. */
+export interface DocumentTitle {
+  title: string
+  /** The hostname of the final URL (Link only); never the full URL. */
+  host?: string | null | undefined
+}
+
+/**
+ * The 48px sheet bar: wordmark, optional crumb, then the right-hand group after a spacer.
+ * The commands control comes first and the knowledge-map toggle right after it, so the
+ * toggle sits in the same place for every source kind.
+ */
 export function TopBar({
   crumb,
+  document,
+  commands,
+  knowledgeMapOpen = false,
+  onToggleKnowledgeMap,
   children,
 }: {
   crumb?: ReactNode
+  document?: DocumentTitle | undefined
+  /** The repo command-mode control; document sessions always show the disabled Read-only one. */
+  commands?: ReactNode
+  knowledgeMapOpen?: boolean
+  onToggleKnowledgeMap?: (() => void) | undefined
   children?: ReactNode
 }): ReactElement {
   return (
@@ -13,10 +34,46 @@ export function TopBar({
       <a className="mark" href="/">
         aHoy
       </a>
-      {crumb}
+      {document ? <DocumentCrumb {...document} /> : crumb}
       <span className="spacer" />
+      {document ? <DocumentCommands /> : commands}
+      {onToggleKnowledgeMap ? (
+        <button
+          type="button"
+          className="btn small quiet"
+          aria-expanded={knowledgeMapOpen}
+          style={knowledgeMapOpen ? { fontWeight: 650, color: 'var(--ink)' } : undefined}
+          onClick={onToggleKnowledgeMap}
+        >
+          Knowledge map
+        </button>
+      ) : null}
       {children}
     </header>
+  )
+}
+
+function DocumentCrumb({ title, host }: DocumentTitle): ReactElement {
+  return (
+    <span className="repo" title={title} style={{ gap: 'var(--sp-xs)' }}>
+      <b style={{ fontSize: 'var(--fs-title)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        {title}
+      </b>
+      {host ? <span className="quiet">· {host}</span> : null}
+    </span>
+  )
+}
+
+function DocumentCommands(): ReactElement {
+  return (
+    <div className="modes document-commands" title={NO_COMMANDS_TIP}>
+      <span className="lab">Commands</span>
+      <div className="seg">
+        <button type="button" disabled aria-label={`Read-only. ${NO_COMMANDS_TIP}`}>
+          Read-only
+        </button>
+      </div>
+    </div>
   )
 }
 

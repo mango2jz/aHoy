@@ -5,7 +5,7 @@
 // exactly the allowed command. Set AHOY_E2E_SHOTS=<dir> to also save screenshots.
 import type { BrowserContext, Page } from '@playwright/test'
 import { APP_ORIGIN } from './env.ts'
-import { expect, signIn, test } from './fixtures.ts'
+import { expect, openOverview, signIn, test } from './fixtures.ts'
 
 const HEADERS = { Origin: APP_ORIGIN, 'X-Ahoy-CSRF': '1' }
 const SHOTS = process.env.AHOY_E2E_SHOTS
@@ -88,7 +88,7 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
   let page: Page
   let ctx: BrowserContext
   let sessionId = ''
-  let steps = 1 // steps done so far (the Overview)
+  let steps = 2 // Intake and the seeded Overview
   let aliceId = ''
   let blockedWp = -1 // waypoint index of the `echo hi | cat` step (C4)
 
@@ -116,7 +116,7 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
     expect(created.ok(), await created.text()).toBe(true)
     sessionId = ((await created.json()) as { id: string }).id
     await settled(page, sessionId, 1)
-    await page.goto(`/s/${sessionId}`)
+    await openOverview(page, sessionId)
     await expect(page.getByRole('radiogroup', { name: 'Commands' })).toBeVisible()
   })
   test.afterAll(async () => {
@@ -128,13 +128,16 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
     const added = await shellStep('ls; rm -rf x')
     expect(added.map((n) => n.kind)).toEqual(['tool', 'blocked', 'waypoint'])
     const list = await openNodes(page)
-    await expect(list.locator('li[data-kind="blocked"]')).toHaveCount(1)
+    await expect(list.locator('li[data-kind="blocked"]')).toHaveCount(0)
     await list.locator('li[data-kind="waypoint"] button').last().click()
     await expect(page.locator('.badge-blocked')).toContainText('1 blocked')
     await expect(page.locator('.badge-blocked svg line')).toBeVisible() // the slash
     await shot(page, 'c-blocked-waypoint')
-    // The blocked dot's own panel says it did not run.
-    await list.locator('li[data-kind="blocked"] button').click()
+    // The blocked call is listed on its waypoint, while the graph contains only knowledge nodes.
+    await page
+      .getByRole('complementary', { name: 'Selected node' })
+      .locator('.route-list li.blk button')
+      .click()
     await expect(page.getByText('This command was blocked and did not run.')).toBeVisible()
   })
 
@@ -146,7 +149,14 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
     expect(shell.tool?.output).not.toMatch(/sandbox unavailable|unavailable|error/i)
     expect(shell.tool?.output.trim().length).toBeGreaterThan(0)
     const list = await openNodes(page)
-    await list.locator(`li[data-node-id="${shell.id}"] button`).click()
+    const waypoint = added.find((node) => node.kind === 'waypoint')!
+    await list.locator(`li[data-node-id="${waypoint.id}"] button`).click()
+    await page
+      .getByRole('complementary', { name: 'Selected node' })
+      .locator('.route-list li')
+      .filter({ hasText: 'git log --oneline -3' })
+      .getByRole('button')
+      .click()
     await expect(page.getByTestId('tool-output')).not.toBeEmpty()
     await expect(page.getByTestId('tool-output')).not.toContainText(/unavailable/i)
   })
@@ -178,6 +188,7 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
     const added = await shellStep('echo hi | cat')
     expect(added.map((n) => n.kind)).toEqual(['tool', 'blocked', 'waypoint'])
     const list = await openNodes(page)
+    await expect(list.locator(`li[data-node-id="${added.at(-1)!.id}"]`)).toBeVisible()
     blockedWp = await list
       .locator('li[data-kind="waypoint"]')
       .count()
@@ -210,6 +221,15 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
     expect(run.tool?.approved_by).toBe(aliceId)
     // Nothing else in the step ran with an approval.
     expect(fresh[0]!.tool?.approved_by ?? null).toBeNull()
+    const waypoint = fresh.find((node) => node.kind === 'waypoint')!
+    await list.locator(`li[data-node-id="${waypoint.id}"] button`).click()
+    await page
+      .getByRole('complementary', { name: 'Selected node' })
+      .locator('.route-list li')
+      .filter({ hasText: 'echo hi | cat' })
+      .getByRole('button')
+      .click()
+    await expect(page.getByTestId('tool-output')).toContainText('hi')
   })
 
   test('C4b the Allow blocked… wedge is absent in read_only and auto', async () => {

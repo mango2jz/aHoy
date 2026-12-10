@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import logging
 import os
 import re
 import shlex
@@ -21,11 +22,13 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from ahoy.harness.gate import GIT_EXCLUDE_PATHSPECS
-from ahoy.runner import OUTPUT_CAP_BYTES, SandboxMode
+from ahoy.runner import EXTRACT_OUTPUT_CAP_BYTES, OUTPUT_CAP_BYTES, SandboxMode
 from ahoy.sandbox.paths import is_denylisted
+
+log = logging.getLogger("ahoy.runner.docker")
 
 SANDBOX_UID = 65534
 SANDBOX_USER = f"{SANDBOX_UID}:{SANDBOX_UID}"
@@ -33,6 +36,7 @@ LABEL_SANDBOX = "ahoy-sandbox"
 LABEL_STEP = "ahoy-step"
 # Which runner owns a container, so two runners on one host never clean up each other's.
 LABEL_RUNNER = "ahoy-runner"
+LABEL_EXTRACT = "ahoy-extract"  # on extract containers: the session id
 STEP_LIFETIME_S = 600  # the whole step: the container is killed after 10 minutes
 # Slack on top of a command's timeout before the runner's own backstop kills `docker exec`.
 EXEC_SLACK_S = 7
@@ -41,6 +45,8 @@ RUN_DEADLINE_S = 120  # docker run
 AUTO_COPY_DEADLINE_S = 90  # Auto mode: copy /repo into /work
 REMOVE_DEADLINE_S = 60  # docker rm --force (also on a failed start)
 PROBE_DEADLINE_S = 15  # docker exec `true`: is the sandbox still answering?
+# After a kill: how long run_capture drains the pipe before it settles for the exit status.
+KILL_DRAIN_S = 5.0
 START_WORST_CASE_S = RUN_DEADLINE_S + AUTO_COPY_DEADLINE_S + REMOVE_DEADLINE_S
 # The only environment a command sees (spec: PATH, HOME=/tmp, LANG=C.UTF-8).
 SANDBOX_ENV: tuple[tuple[str, str], ...] = (
@@ -50,6 +56,18 @@ SANDBOX_ENV: tuple[tuple[str, str], ...] = (
 )
 RUNTIMES = ("runsc", "runc")
 DEFAULT_IMAGE = "ahoy-sandbox:local"
+DEFAULT_EXTRACT_IMAGE = "ahoy-extract:local"
+DEFAULT_EXTRACT_TIMEOUT_S = 60.0
+# The only environment the extract parser sees (spec: env only PATH and LANG).
+EXTRACT_ENV: tuple[tuple[str, str], ...] = (
+    ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+    ("LANG", "C.UTF-8"),
+)
+# Fixed command of the extract image (runner/extract.Dockerfile); `env -i` drops the
+# image's own ENV (PYTHON_VERSION, GPG_KEY, ...).
+EXTRACT_COMMAND = ("python3", "-I", "/opt/extract/main.py")
+# A document file name in `${DOC_STORE_DIR}/<session_id>/` (e.g. `original.pdf`).
+_DOC_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 # RepoCache layout: `${REPO_CACHE_DIR}/<repo_id>/<sha>/` (github/repo_cache.py).
 _SNAPSHOT_ID = re.compile(r"^([1-9][0-9]{0,19})/([0-9a-f]{40})$")
@@ -73,6 +91,10 @@ class SandboxError(Exception):
 
 class SnapshotRefused(ValueError):
     """`snapshot_id` is malformed or is not a snapshot directory under the cache root."""
+
+
+class DocumentRefused(ValueError):
+    """`original_path` is not a regular file directly in `${DOC_STORE_DIR}/<session_id>/`."""
 
 
 class RuntimeRefused(ValueError):
@@ -103,6 +125,9 @@ class SandboxConfig:
     image: str
     cache_root: Path  # absolute and resolved; the same path on the Docker host
     instance: str = "default"  # value of the ahoy-runner label on this runner's containers
+    extract_image: str = DEFAULT_EXTRACT_IMAGE
+    doc_root: Path | None = None  # DOC_STORE_DIR, absolute and resolved; None: no extract
+    extract_timeout_s: float = DEFAULT_EXTRACT_TIMEOUT_S
 
 
 _INSTANCE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -162,6 +187,37 @@ def resolve_snapshot(cache_root: Path, snapshot_id: str) -> Path:
     if os.path.realpath(snap) != str(snap):
         raise SnapshotRefused("snapshot path is not canonical")
     return snap
+
+
+def resolve_original(doc_root: Path, session_id: UUID, original_path: str) -> Path:
+    """The original document for `extract`, or DocumentRefused.
+
+    It must be a regular file (never a symlink) directly in `<doc_root>/<session_id>/`,
+    whose two directories are real directories, with a canonical path: so the bind
+    mount can only ever be that one file, never a sibling, a directory or anything
+    outside the store. The check and the mount are not atomic (TOCTOU); that is accepted
+    because only the backend writes DOC_STORE_DIR.
+    """
+    sid = str(UUID(str(session_id)))
+    path = Path(original_path)
+    session_dir = doc_root / sid
+    if not path.is_absolute() or path.parent != session_dir:
+        raise DocumentRefused("original_path must be a file in DOC_STORE_DIR/<session_id>/")
+    if not _DOC_NAME.fullmatch(path.name):
+        raise DocumentRefused("original_path has a refused file name")
+    for where, want_dir in ((doc_root, True), (session_dir, True), (path, False)):
+        try:
+            st = os.lstat(where)
+        except OSError:
+            raise DocumentRefused("document not found") from None
+        ok = stat.S_ISDIR(st.st_mode) if want_dir else stat.S_ISREG(st.st_mode)
+        if not ok:
+            raise DocumentRefused("document path is not a regular file in a real directory")
+    if os.path.realpath(path) != str(path):
+        raise DocumentRefused("document path is not canonical")
+    if "," in str(path) or "=" in str(path):
+        raise DocumentRefused("document path holds a mount-option separator")
+    return path
 
 
 def _arg_denylisted(arg: str) -> bool:
@@ -263,6 +319,61 @@ def run_args(config: SandboxConfig, step_id: UUID, snapshot: Path, mode: Sandbox
     return args
 
 
+def extract_args(config: SandboxConfig, name: str, session_id: UUID, original: Path) -> list[str]:
+    """`docker run` argv for one extraction (spec/sources.md -> Sources, T44).
+
+    The shell sandbox's hardening; the only mount is the original, read-only, at `/in`.
+    Runs in the foreground (`docker run` returns with the parser's exit code); stderr is
+    never read.
+    """
+    sid = str(UUID(str(session_id)))
+    if "," in str(original) or "=" in str(original):
+        raise DocumentRefused("document path holds a mount-option separator")
+    args = [
+        config.docker,
+        "run",
+        "--rm",
+        "--name",
+        name,
+        "--label",
+        f"{LABEL_SANDBOX}=1",
+        "--label",
+        f"{LABEL_EXTRACT}={sid}",
+        "--label",
+        f"{LABEL_RUNNER}={config.instance}",
+        "--pull",
+        "never",
+        "--runtime",
+        config.runtime,
+        "--network",
+        "none",
+        "--user",
+        SANDBOX_USER,
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--read-only",
+        "--pids-limit",
+        "128",
+        "--memory",
+        "1g",
+        "--memory-swap",
+        "1g",
+        "--cpus",
+        "1",
+        "--log-driver",
+        "none",
+        "--mount",
+        f"type=bind,source={original},target=/in,readonly",
+    ]
+    for env_name, value in EXTRACT_ENV:
+        args += ["--env", f"{env_name}={value}"]
+    env = [f"{env_name}={value}" for env_name, value in EXTRACT_ENV]
+    args += ["--workdir", "/", "--entrypoint", "env", config.extract_image, "-i", *env]
+    return [*args, *EXTRACT_COMMAND]
+
+
 def exec_args(
     config: SandboxConfig,
     step_id: UUID,
@@ -322,18 +433,24 @@ class Completed:
 
 
 async def run_capture(
-    args: Sequence[str], env: Mapping[str, str], *, deadline_s: float, cap: int = OUTPUT_CAP_BYTES
+    args: Sequence[str],
+    env: Mapping[str, str],
+    *,
+    deadline_s: float,
+    cap: int = OUTPUT_CAP_BYTES,
+    stdout_only: bool = False,
 ) -> Completed:
     """Run `args`; stdout+stderr merged, kept up to `cap` bytes (the rest is drained).
 
-    Past `deadline_s` the process is killed and `wall_timeout` is set.
+    Past `deadline_s` the process is killed and `wall_timeout` is set. `stdout_only`:
+    stderr is dropped, and output past `cap` kills the process at once (`truncated`).
     """
     start = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
         *args,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
+        stderr=asyncio.subprocess.DEVNULL if stdout_only else asyncio.subprocess.STDOUT,
         env=dict(env),
     )
     assert proc.stdout is not None  # noqa: S101 - PIPE above
@@ -354,6 +471,18 @@ async def run_capture(
                 kept += min(room, len(chunk))
             if len(chunk) > max(room, 0):
                 truncated = True
+                if stdout_only:
+                    return  # the finally below kills the process
+            # read() returns buffered data without yielding: a fast writer would starve
+            # the loop (and the deadline) while the rest is drained.
+            await asyncio.sleep(0)
+        await proc.wait()
+
+    async def drain_and_reap() -> None:
+        # asyncio's proc.wait() returns only once the pipe has disconnected, i.e. after
+        # EOF has been read: a killed writer leaves a full pipe nobody else reads.
+        while await stdout.read(65536):
+            await asyncio.sleep(0)
         await proc.wait()
 
     wall_timeout = False
@@ -365,7 +494,18 @@ async def run_capture(
         if proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
-            await proc.wait()
+        try:
+            await asyncio.wait_for(drain_and_reap(), KILL_DRAIN_S)
+        except TimeoutError:
+            # Something else (an orphaned grandchild) still holds the pipe open: the exit
+            # status is all we need, and it is set as soon as the process is reaped.
+            try:
+                async with asyncio.timeout(KILL_DRAIN_S):
+                    while proc.returncode is None:
+                        await asyncio.sleep(0.01)
+            except TimeoutError:
+                # Give up: the result reports exit -9. Never the command or its output.
+                log.warning("run_capture: pid %s not reaped after kill", proc.pid)
     code = proc.returncode if proc.returncode is not None else -9
     return Completed(
         exit_code=code,
@@ -395,6 +535,11 @@ class Docker:
                 f"sandbox image {self.config.image!r} not found; build it with "
                 f"`docker build -t {self.config.image} runner/`"
             )
+
+    async def has_extract_image(self) -> bool:
+        image = self.config.extract_image
+        done = await self._call("image", "inspect", "--format", "{{.Id}}", image)
+        return done.exit_code == 0
 
     async def remove_labelled(self) -> int:
         """Force-remove this runner instance's leftover containers (runner startup)."""
@@ -457,6 +602,27 @@ class Docker:
             deadline_s=PROBE_DEADLINE_S,
         )
         return done.exit_code == 0
+
+    async def extract(self, session_id: UUID, original: Path) -> Completed:
+        """Run one extraction; past `extract_timeout_s` (wall clock, start-up included)
+        the container is killed and removed. It is removed in every case."""
+        name = f"ahoy-extract-{uuid4()}"
+        args = extract_args(self.config, name, session_id, original)
+        try:
+            return await run_capture(
+                args,
+                self._env,
+                deadline_s=self.config.extract_timeout_s,
+                cap=EXTRACT_OUTPUT_CAP_BYTES,
+                stdout_only=True,
+            )
+        finally:
+            # Killing the `docker run` client does not stop the container: rm --force
+            # kills (SIGKILL) and removes it. Shielded so a cancelled caller still cleans up.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(
+                    self._call("rm", "--force", name, deadline_s=REMOVE_DEADLINE_S)
+                )
 
     async def remove(self, step_id: UUID) -> None:
         """Kill and remove the step's container; a missing container is fine."""

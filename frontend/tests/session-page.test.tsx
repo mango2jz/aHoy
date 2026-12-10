@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app/app'
 
@@ -48,6 +48,7 @@ const base = {
   id: 's1',
   repo_id: 7,
   repo_full_name: 'fixture/demo',
+  source_kind: 'github_repo',
   ref: 'main',
   commit_sha: 'abcdef1234567890',
   created_at: '2026-01-01T00:00:00Z',
@@ -223,8 +224,26 @@ describe('session page', () => {
 
   it('merges live step nodes with the refetch by id', async () => {
     const root = { id: 'r', kind: 'root', parent_id: null }
-    const tool = { id: 't1', kind: 'tool', parent_id: 'r', tool: { name: 'read_file' } }
-    const wp = { id: 'w1', kind: 'waypoint', parent_id: 't1', waypoint: { title: 'Live answer' } }
+    const tool = {
+      id: 't1',
+      kind: 'tool',
+      parent_id: 'r',
+      tool: { name: 'read_file', args: { path: 'src/a.ts' }, output: 'file contents' },
+    }
+    const wp = {
+      id: 'w1',
+      kind: 'waypoint',
+      parent_id: 't1',
+      waypoint: {
+        title: 'Live answer',
+        summary: '',
+        key_points: [],
+        refs: [],
+        assumptions: [],
+        open_questions: [],
+        next_moves: [],
+      },
+    }
     fetchMock
       .mockResolvedValueOnce(
         json({
@@ -246,15 +265,22 @@ describe('session page', () => {
     await screen.findByTestId('graph')
     const es = FakeES.all[0]!
     expect(es.url).toBe('/api/steps/st1/events')
+    const nodeList = within(screen.getByRole('list', { name: 'Graph nodes' }))
     act(() => es.emit('tool_done', { seq: 2, node: tool }))
-    expect(await screen.findByText('read_file')).toBeTruthy()
+    await vi.waitFor(() => expect(graphProps.at(-1)?.nodes).toEqual([root, tool]))
+    expect(nodeList.queryByRole('button', { name: 'read_file' })).toBeNull()
     act(() => es.emit('waypoint', { seq: 4, node: wp }))
-    expect(await screen.findByText('Live answer')).toBeTruthy()
+    const answer = await nodeList.findByRole('button', { name: 'Live answer' })
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
     await act(async () => {})
-    const items = screen.getAllByRole('listitem').map((l) => l.textContent)
-    expect(items.filter((t) => t === 'Live answer')).toHaveLength(1)
-    expect(items.filter((t) => t === 'read_file')).toHaveLength(1)
+    expect(graphProps.at(-1)?.nodes).toEqual([root, tool, wp])
+    expect(nodeList.getAllByRole('button', { name: 'Live answer' })).toHaveLength(1)
+    expect(nodeList.queryByRole('button', { name: 'read_file' })).toBeNull()
+    fireEvent.click(answer)
+    const calls = await screen.findAllByRole('button', { name: 'src/a.ts' })
+    expect(calls).toHaveLength(1)
+    fireEvent.click(calls[0]!)
+    expect(screen.getByTestId('tool-output').textContent).toBe('file contents')
     expect(FakeES.all).toHaveLength(1)
   })
 

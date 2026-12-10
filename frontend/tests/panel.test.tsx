@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { ErrorBoundary } from '../src/app/error-boundary'
+import { NodeList } from '../src/graph/node-list'
+import { toElements, type GraphNode } from '../src/graph/to-elements'
 import { SidePanel } from '../src/panel/side-panel'
-import type { GraphNode } from '../src/graph/to-elements'
 
 const fetchMock = vi.fn<typeof fetch>()
 beforeEach(() => {
@@ -29,13 +30,25 @@ const waypoint: GraphNode = {
   waypoint: {
     title: 'How auth works',
     summary: 'The **summary** text',
-    key_points: ['point *one*', 'point two'],
-    confidence: 'medium',
-    code_refs: [
-      { path: 'src/a.ts', start_line: 10, end_line: 12, note: 'entry', valid: true },
-      { path: 'src/gone.ts', start_line: 1, end_line: 2, note: 'missing', valid: false },
+    key_points: [
+      { text: 'point *one*', ref_ids: [0], basis: 'source_verified' },
+      { text: 'point two', ref_ids: [], basis: 'inference' },
     ],
-    next_moves: [{ label: 'Deeper', instruction: 'Go deeper.' }],
+    confidence: 'medium',
+    refs: [
+      { kind: 'code', path: 'src/a.ts', start_line: 10, end_line: 12, note: 'entry', valid: true },
+      {
+        kind: 'code',
+        path: 'src/gone.ts',
+        start_line: 1,
+        end_line: 2,
+        note: 'missing',
+        valid: false,
+      },
+    ],
+    assumptions: [],
+    open_questions: [],
+    next_moves: [{ label: 'Deeper', instruction: 'Go deeper.', target: 'goal' }],
   },
 }
 const panelW = async (node: GraphNode) => {
@@ -82,6 +95,38 @@ describe('waypoint panel', () => {
     expect(screen.getByText(/src\/gone\.ts:1-2/)).toBeTruthy()
   })
 
+  it('shows doc refs as section and paragraph text with the quote, not as buttons', async () => {
+    const wp = structuredClone(waypoint)
+    wp.waypoint!.refs = [
+      {
+        kind: 'doc',
+        section_id: 's3',
+        start_par: 2,
+        end_par: 4,
+        quote: 'Entries never expire',
+        note: 'expiry',
+        valid: true,
+      },
+      {
+        kind: 'doc',
+        section_id: 'p9',
+        start_par: 1,
+        end_par: 1,
+        quote: 'made up',
+        note: 'n',
+        valid: false,
+      },
+    ]
+    await panelW(wp)
+    const list = screen.getByRole('list', { name: 'Document references' })
+    expect(list.textContent).toContain('§s3 ¶2–4')
+    expect(list.textContent).toContain('“Entries never expire” expiry')
+    expect(list.textContent).toContain('§p9 ¶1–1')
+    expect(screen.getByTitle('This passage could not be found in the source')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /§/ })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Code references' })).toBeNull()
+  })
+
   it('fetches the range with context and highlights cited lines', async () => {
     fetchMock.mockResolvedValue(res(200, fileBody))
     const { container } = await panelW(waypoint)
@@ -123,6 +168,108 @@ describe('waypoint panel', () => {
 })
 
 describe('tool and other panels', () => {
+  it.each([
+    ['src/a.ts', 'read_file', 'file contents'],
+    ['sqlite3 wiki.db .schema', 'Blocked command', 'Outside the Safe allowlist'],
+  ])('opens %s and keeps its step waypoint current', async (target, heading, detail) => {
+    const nodes: GraphNode[] = [
+      { ...base, id: 'root', kind: 'root' },
+      { ...base, id: 'intake', parent_id: 'root', kind: 'intake' },
+      { ...base, id: 'error', parent_id: 'intake', kind: 'error', error: 'Prior failure' },
+      { ...waypoint, parent_id: 'error' },
+      {
+        ...base,
+        id: 'tool',
+        parent_id: waypoint.id,
+        kind: 'tool',
+        step_id: 'follow-up',
+        tool: { name: 'read_file', args: { path: 'src/a.ts' }, output: 'file contents' },
+      },
+      {
+        ...base,
+        id: 'blocked',
+        parent_id: 'tool',
+        kind: 'blocked',
+        step_id: 'follow-up',
+        blocked: {
+          command: 'sqlite3 wiki.db .schema',
+          reason: 'Outside the Safe allowlist',
+          why: 'Read the schema',
+        },
+      },
+      {
+        ...base,
+        id: 'recovery-tool',
+        parent_id: 'blocked',
+        kind: 'tool',
+        step_id: 'follow-up',
+        tool: { name: 'read_file', args: { path: 'migrations/001.sql' }, output: 'schema' },
+      },
+      {
+        ...waypoint,
+        id: 'follow-up',
+        parent_id: 'recovery-tool',
+        step_id: 'follow-up',
+        created_at: '2026-01-01T00:01:00Z',
+        waypoint: { ...waypoint.waypoint!, title: 'Follow-up' },
+      },
+    ]
+    function Selection() {
+      const [selectedId, select] = useState('follow-up')
+      const current = toElements(nodes, { selectedId }).find(
+        (element) =>
+          typeof element.classes === 'string' && element.classes.split(' ').includes('current'),
+      )
+      return (
+        <>
+          <div data-testid="canvas-current">{current?.data.id}</div>
+          <NodeList nodes={nodes} selectedId={selectedId} status={null} toolStarted={null} />
+          <SidePanel
+            sessionId="s1"
+            node={nodes.find((n) => n.id === selectedId) ?? null}
+            nodes={nodes}
+            repo="o/r"
+            sha="abc1234"
+            onSelect={select}
+          />
+        </>
+      )
+    }
+    const { container } = render(<Selection />)
+    const panel = within(screen.getByRole('complementary', { name: 'Selected node' }))
+    const call = await panel.findByRole('button', { name: target })
+    const blockedRow = panel.getByRole('button', { name: 'sqlite3 wiki.db .schema' }).closest('li')
+    expect(blockedRow?.classList.contains('blk')).toBe(true)
+    expect(blockedRow?.querySelector('.b[aria-label="blocked"]')).toBeTruthy()
+    expect(blockedRow?.textContent).toContain('blocked')
+
+    fireEvent.click(call)
+    expect(panel.getByRole('heading', { name: heading })).toBeTruthy()
+    expect(panel.getByText(detail)).toBeTruthy()
+    expect(screen.getByTestId('canvas-current').textContent).toBe('follow-up')
+
+    const nodeList = screen.getByRole('list', { name: 'Graph nodes' })
+    expect([...nodeList.querySelectorAll('li')].map((row) => row.dataset.kind)).toEqual([
+      'root',
+      'intake',
+      'waypoint',
+      'waypoint',
+    ])
+    expect(
+      within(nodeList).getByRole('button', { name: 'Follow-up' }).getAttribute('aria-current'),
+    ).toBe('true')
+    const trail = panel.getByRole('list', { name: 'Path from the start' })
+    expect(
+      within(trail)
+        .getAllByRole('listitem')
+        .map((row) => row.querySelector('.t')?.textContent),
+    ).toEqual(['Start', 'Intake', 'How auth works', 'Follow-up'])
+    const currentTrailRow = trail.querySelector('[aria-current="step"]')
+    expect(currentTrailRow?.querySelector('.t')?.textContent).toBe('Follow-up')
+    expect(currentTrailRow?.querySelector('.num')?.textContent).toBe('2')
+    expect(container.querySelector('.trail-line circle')).toBeNull()
+  })
+
   it('shows tool args, output and exit code as text', () => {
     const { container } = panel({
       ...base,
@@ -148,9 +295,10 @@ describe('tool and other panels', () => {
     expect(screen.getByText(/cleanup/)).toBeTruthy()
   })
 
-  it('shows error text and root info', () => {
+  it('shows no error body (failures are notices on the anchor) and shows root info', () => {
     panel({ ...base, kind: 'error', error: 'boom' })
-    expect(screen.getByRole('alert').textContent).toBe('boom')
+    expect(screen.queryByText('boom')).toBeNull()
+    expect(screen.queryByText('Step failed')).toBeNull()
     cleanup()
     panel({ ...base, kind: 'root' })
     expect(screen.getByText('o/r @ abc1234')).toBeTruthy()
@@ -160,9 +308,9 @@ describe('tool and other panels', () => {
 describe('code viewer races and links', () => {
   it('ignores a stale response when another ref is opened', async () => {
     const wp = structuredClone(waypoint)
-    wp.waypoint!.code_refs = [
-      { path: 'src/a.ts', start_line: 10, end_line: 12, note: '', valid: true },
-      { path: 'src/b.ts', start_line: 20, end_line: 21, note: '', valid: true },
+    wp.waypoint!.refs = [
+      { kind: 'code', path: 'src/a.ts', start_line: 10, end_line: 12, note: '', valid: true },
+      { kind: 'code', path: 'src/b.ts', start_line: 20, end_line: 21, note: '', valid: true },
     ]
     let resolveA!: (r: Response) => void
     fetchMock.mockImplementation((url) =>
@@ -242,6 +390,8 @@ describe('SidePanel footer', () => {
       'Steering · Arrow keys pick a direction, Enter steers, Esc cancels.',
     )
     rerender(<SidePanel sessionId="s1" node={null} repo="o/r" sha="abc" />)
-    expect(container.querySelector('.foot')!.textContent).toContain('The next step sees only')
+    expect(container.querySelector('.foot')!.textContent).toBe(
+      'The next step sees only this path. To steer, hold a waypoint or press Space.',
+    )
   })
 })

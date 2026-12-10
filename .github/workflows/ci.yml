@@ -77,8 +77,7 @@ jobs:
         run: uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
 
       - name: Test (with coverage)
-        run: uv run pytest --cov=ahoy --cov-branch
-        # TODO(T12, T18): add their per-module coverage thresholds as steps like the one below.
+        run: uv run pytest --cov=ahoy --cov-branch --cov-fail-under=85
 
       - name: Authorization coverage (T22, 100% branch)
         run: >-
@@ -199,6 +198,23 @@ jobs:
           AHOY_SANDBOX_RUNTIME: runc
           AHOY_SANDBOX_IMAGE: ahoy-sandbox:local
         run: npm run test:e2e
+      # T30: scan what the E2E run left in frontend/e2e-artifacts/secret-scan (canaries, DB
+      # dump, logs, API/SSE bodies, sandbox env). AHOY_REQUIRE_SCAN=1: missing artifacts fail.
+      - name: Secret-leak scan
+        if: ${{ !cancelled() }}
+        working-directory: backend
+        env:
+          AHOY_REQUIRE_SCAN: "1"
+        run: uv run pytest tests/test_secret_scan.py -v
+      # Throwaway E2E data (mock sessions, canaries, encrypted mock tokens); no real secrets.
+      - name: Upload secret-scan artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: secret-scan
+          path: frontend/e2e-artifacts/secret-scan
+          retention-days: 3
+          if-no-files-found: ignore
       - name: Upload Playwright report
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
@@ -207,9 +223,10 @@ jobs:
           path: |
             frontend/playwright-report
             frontend/test-results
+          retention-days: 7
           if-no-files-found: ignore
 
-  # Sandbox tests (T24) against a real ahoy-runner under gVisor. The default backend job
+  # Sandbox (T24) and extraction (T44) tests against a real ahoy-runner under gVisor. The default backend job
   # deselects them (`-m 'not sandbox'` in pyproject.toml).
   sandbox:
     runs-on: ubuntu-latest
@@ -220,6 +237,7 @@ jobs:
       AHOY_ENV: test
       AHOY_SANDBOX_RUNTIME: runsc
       AHOY_SANDBOX_IMAGE: ahoy-sandbox:local
+      AHOY_EXTRACT_IMAGE: ahoy-extract:local
     steps:
       - uses: actions/checkout@v4
 
@@ -254,8 +272,16 @@ jobs:
         working-directory: .
         run: docker build -t "$AHOY_SANDBOX_IMAGE" runner/
 
+      # T44: the document extraction image (build context: the repo root).
+      - name: Build the extract image
+        working-directory: .
+        run: docker build -f runner/extract.Dockerfile -t "$AHOY_EXTRACT_IMAGE" .
+
       - name: Install dependencies
         run: uv sync --locked
 
       - name: Sandbox tests (runsc)
         run: uv run pytest tests/test_sandbox.py -m sandbox -v
+
+      - name: Extraction tests (runsc)
+        run: uv run pytest tests/test_extract.py -m sandbox -v

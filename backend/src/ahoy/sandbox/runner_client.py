@@ -15,17 +15,22 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from ahoy.runner import (
+    MAX_EXTRACT_RESPONSE_BYTES,
+    MAX_EXTRACT_TIMEOUT_S,
     MAX_RESPONSE_BYTES,
     EndStep,
+    Extract,
+    ExtractResult,
     Response,
     Run,
     RunResult,
     SandboxMode,
     StartStep,
 )
-from ahoy.runner.docker import START_WORST_CASE_S
+from ahoy.runner.docker import REMOVE_DEADLINE_S, START_WORST_CASE_S
 
 __all__ = [
+    "ExtractResult",
     "RunResult",
     "RunnerClient",
     "RunnerError",
@@ -39,6 +44,8 @@ _RUN_SLACK_S = 30
 # Above the runner's worst case for start_step (docker run + Auto copy + cleanup rm).
 _START_TIMEOUT_S = START_WORST_CASE_S + 30
 _END_TIMEOUT_S = 90
+# Above the runner's worst case for extract: EXTRACT_TIMEOUT_S + the rm.
+_EXTRACT_TIMEOUT_S = MAX_EXTRACT_TIMEOUT_S + REMOVE_DEADLINE_S + 30
 
 
 class RunnerError(Exception):
@@ -107,13 +114,27 @@ class RunnerClient:
         req = EndStep(op="end_step", step_id=step_id)
         await self._call(req.model_dump_json(), _END_TIMEOUT_S)
 
-    async def _call(self, line: str, timeout_s: float) -> Response:
+    async def extract(self, session_id: UUID, original_path: str) -> ExtractResult:
+        """Run the extract container on `original_path` (a file in the session's store
+        directory). A parser crash or timeout is a result, not an error."""
+        try:
+            req = Extract(op="extract", session_id=session_id, original_path=original_path)
+        except ValidationError as exc:
+            raise RunnerError("bad_request", str(exc.errors()[0].get("msg", ""))) from None
+        resp = await self._call(
+            req.model_dump_json(), _EXTRACT_TIMEOUT_S, limit=MAX_EXTRACT_RESPONSE_BYTES
+        )
+        if resp.extract is None:
+            raise RunnerTimeout("extract answered without a result (outcome unknown)")
+        return resp.extract
+
+    async def _call(
+        self, line: str, timeout_s: float, *, limit: int = MAX_RESPONSE_BYTES
+    ) -> Response:
         sent = False
         try:
             async with asyncio.timeout(timeout_s):
-                reader, writer = await asyncio.open_unix_connection(
-                    self.socket_path, limit=MAX_RESPONSE_BYTES
-                )
+                reader, writer = await asyncio.open_unix_connection(self.socket_path, limit=limit)
                 try:
                     writer.write(line.encode() + b"\n")
                     sent = True  # from here on the runner may act on it

@@ -28,7 +28,11 @@ def async_url(url: str | SecretStr) -> str:
 
 
 def make_engine(url: str | SecretStr, **kwargs: Any) -> AsyncEngine:
-    """An async engine for DATABASE_URL. Extra keyword arguments go to create_async_engine."""
+    """An async engine for DATABASE_URL. Extra keyword arguments go to create_async_engine.
+
+    `hide_parameters` defaults to True: a database error's text then never carries bound
+    values (a Link URL, a token), whoever logs or re-raises it."""
+    kwargs.setdefault("hide_parameters", True)
     return create_async_engine(async_url(url), **kwargs)
 
 

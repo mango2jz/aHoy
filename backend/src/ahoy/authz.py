@@ -12,6 +12,11 @@ Every route that touches a session, its nodes, files or events gets it from
 5. Not the owner (shared, with repo access) and an owner-only action (steer, allow
    blocked, toggle sharing, delete) -> 403.
 
+Document sessions (`source_kind != "github_repo"`, T46) skip rules 2-5: they are owner-only
+for every action, so anyone else gets 404 (even if `shared` were somehow set), and there is
+no repo check, so nobody's access ever depends on GitHub. They have no shell, so the owner's
+"allow blocked" is 422 `not_supported_for_documents`.
+
 Repo access has two parts, asked together and cached together for 5 minutes:
 the user's own token can read the repo (`can_read_repo`, by numeric id) and the session's
 installation can still mint a token for it (`can_mint_for`). The cache key is
@@ -210,10 +215,12 @@ async def has_repo_access(
     """Whether `user` currently has both parts of repo access for `session` (cached 5 min).
 
     Raises 503 when GitHub cannot answer, and 401 when the user's token is unusable.
+    A document session has no repo: only its owner has access, and GitHub is not asked.
     """
-    return await check_repo_access(
-        auth, db, user, session.repo_id, session.installation_id, fresh=fresh
-    )
+    if session.source_kind != "github_repo":
+        return session.owner_id == user.id
+    pin = session.repo_pin()
+    return await check_repo_access(auth, db, user, pin.repo_id, pin.installation_id, fresh=fresh)
 
 
 async def check_repo_access(
@@ -260,6 +267,12 @@ async def authorize(
 ) -> None:
     """Raise 404 or 403 (or 503 when GitHub cannot answer). Never partial access."""
     owner = session.owner_id == user.id
+    if session.source_kind != "github_repo":
+        if not owner:
+            raise _not_found()
+        if action is Action.ALLOW_BLOCKED:
+            raise HTTPException(422, {"reason": "not_supported_for_documents"})
+        return
     if owner and action is Action.DELETE:
         return
     if not owner and not session.shared:

@@ -1,35 +1,43 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
-// Criterion 6 is measured on the Graph-nodes list row (a proxy for the canvas dot, which is drawn
-// on canvas in the same React commit). Criterion 13 compares the UI id/kind set; parentage is
-// compared through the API.
+// Criterion 6 measures the pending class on the steered Cytoscape node. Criterion 13 checks the
+// complete API tree and the knowledge-only Cytoscape projection independently.
 // T11: steering end to end. One session on fixture/public: Overview, then first (pointer hold),
 // second-a (keyboard Deeper) and second-b (keyboard Custom...). Also success criteria 6 and 13.
 import type { BrowserContext, Page } from '@playwright/test'
-import { expect, signIn, test } from './fixtures.ts'
+import { expect, openOverview, signIn, test } from './fixtures.ts'
 
 interface Node {
   id: string
   step_id: string | null
   parent_id: string | null
   kind: string
-  created_at: string
 }
 interface Detail {
   nodes: Node[]
   steps: { id: string; status: string; parent_node_id: string | null }[]
 }
-interface Seen {
-  id: string
-  kind: string
-  t: number
+interface CanvasElement {
+  id(): string
+  data(name: string): string | null
+  source(): CanvasElement
+  target(): CanvasElement
+  hasClass(name: string): boolean
+  empty(): boolean
+  on(event: 'class', listener: () => void): void
+  off(event: 'class', listener: () => void): void
 }
-declare global {
-  interface Window {
-    __seen?: Seen[]
-  }
+interface CanvasCollection {
+  map<T>(fn: (element: CanvasElement) => T): T[]
 }
-
+interface CytoscapeCore {
+  nodes(): CanvasCollection
+  edges(): CanvasCollection
+  getElementById(id: string): CanvasElement
+}
+interface CanvasHost extends HTMLElement {
+  _cyreg?: { cy?: CytoscapeCore }
+}
 const consoleErrors: string[] = []
 const consoleAll: string[] = []
 
@@ -43,35 +51,31 @@ const waypoints = (d: Detail): Node[] => d.nodes.filter((n) => n.kind === 'waypo
 const triple = (d: Detail): string[] =>
   d.nodes.map((n) => `${n.id}|${n.parent_id ?? ''}|${n.kind}`).sort()
 
+function projectedTree(nodes: Node[]): { nodes: string[]; edges: string[] } {
+  const drawn = new Set(
+    nodes.filter((n) => ['root', 'intake', 'waypoint'].includes(n.kind)).map((n) => n.id),
+  )
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const projected = nodes
+    .filter((n) => drawn.has(n.id))
+    .map((n) => {
+      let parent = n.parent_id
+      while (parent && !drawn.has(parent)) parent = byId.get(parent)?.parent_id ?? null
+      return { id: n.id, kind: n.kind, parent }
+    })
+  return {
+    nodes: projected.map((n) => `${n.id}|${n.parent ?? ''}|${n.kind}`).sort(),
+    edges: projected
+      .filter((n) => n.parent)
+      .map((n) => `${n.parent}|${n.id}`)
+      .sort(),
+  }
+}
+
 async function openNodes(page: Page) {
   const list = page.getByRole('list', { name: 'Graph nodes' })
   if (!(await list.isVisible())) await page.getByText(/^Nodes \(/).click()
   return list
-}
-
-/** Records the time each node row first enters the "Graph nodes" list (by data-node-id). */
-async function installRecorder(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const seen = new WeakSet<Element>()
-    window.__seen = []
-    const scan = (root: Element): void => {
-      const rows = root.matches('li[data-kind]')
-        ? [root]
-        : [...root.querySelectorAll('li[data-kind]')]
-      for (const li of rows) {
-        if (seen.has(li) || !li.closest('ul[aria-label="Graph nodes"]')) continue
-        seen.add(li)
-        window.__seen!.push({
-          id: li.getAttribute('data-node-id') ?? '',
-          kind: li.getAttribute('data-kind') ?? '',
-          t: Date.now(),
-        })
-      }
-    }
-    new MutationObserver((muts) => {
-      for (const m of muts) for (const n of m.addedNodes) if (n instanceof Element) scan(n)
-    }).observe(document, { childList: true, subtree: true })
-  })
 }
 
 async function settled(page: Page, id: string, steps: number): Promise<Detail> {
@@ -87,10 +91,15 @@ async function settled(page: Page, id: string, steps: number): Promise<Detail> {
   return detail(page, id)
 }
 
-/** Open the wheel on the k-th waypoint row with Space, move to `label` with arrows, press Enter. */
-async function steerByKeyboard(page: Page, k: number, label: string, text?: string): Promise<void> {
+/** Open the waypoint's wheel with Space, move to `label` with arrows, press Enter. */
+async function steerByKeyboard(
+  page: Page,
+  parentId: string,
+  label: string,
+  text?: string,
+): Promise<number> {
   const list = await openNodes(page)
-  await list.locator('li[data-kind="waypoint"] button').nth(k).focus()
+  await list.locator(`li[data-kind="waypoint"][data-node-id="${parentId}"] button`).focus()
   await page.keyboard.press('Space')
   await expect(page.getByRole('menu', { name: /^Steering wheel for/ })).toBeVisible()
   for (let i = 0; i < 9; i++) {
@@ -99,12 +108,95 @@ async function steerByKeyboard(page: Page, k: number, label: string, text?: stri
     await page.keyboard.press('ArrowRight')
   }
   await expect(page.getByRole('menuitem', { name: label })).toBeFocused()
-  await page.keyboard.press('Enter')
-  if (text !== undefined) {
-    await page.getByLabel('Your instruction').fill(text)
+  const submit = async (): Promise<number> => {
+    const response = page.waitForResponse(
+      (res) => res.url().endsWith('/steer') && res.request().method() === 'POST',
+    )
     await page.keyboard.press('Enter')
+    const res = await response
+    expect(res.status()).toBe(201)
+    const { startTime, responseStart } = res.request().timing()
+    expect(responseStart).toBeGreaterThanOrEqual(0)
+    return startTime + responseStart
+  }
+  let admittedAt: number
+  if (text !== undefined) {
+    await page.keyboard.press('Enter')
+    await page.getByLabel('Your instruction').fill(text)
+    admittedAt = await submit()
+  } else {
+    admittedAt = await submit()
   }
   await expect(page.getByRole('menu')).toHaveCount(0)
+  return admittedAt
+}
+
+async function canvasTree(page: Page): Promise<{ nodes: string[]; edges: string[] }> {
+  return page.locator('.graph-canvas').evaluate((host) => {
+    const cy = (host as CanvasHost)._cyreg?.cy
+    if (!cy) throw new Error('Cytoscape instance is unavailable')
+    return {
+      nodes: cy
+        .nodes()
+        .map((node) => `${node.id()}|${node.data('parentId') ?? ''}|${node.data('kind')}`)
+        .sort(),
+      edges: cy
+        .edges()
+        .map((edge) => `${edge.source().id()}|${edge.target().id()}`)
+        .sort(),
+    }
+  })
+}
+
+async function steerAndMeasurePending(
+  page: Page,
+  parentId: string,
+  label: string,
+  text?: string,
+): Promise<number> {
+  const capture = await page.locator('.graph-canvas').evaluateHandle((host, id) => {
+    const node = (host as CanvasHost)._cyreg?.cy?.getElementById(id)
+    if (!node || node.empty()) throw new Error(`No Cytoscape parent ${id}`)
+    if (node.hasClass('queued') || node.hasClass('pulse'))
+      throw new Error(`Parent ${id} is pending`)
+
+    // Canvas nodes have no DOM element. Mirror the first pending class to a test-only element.
+    const marker = document.createElement('span')
+    let at = 0
+    const onClass = () => {
+      const pending = node.hasClass('queued') ? 'queued' : node.hasClass('pulse') ? 'pulse' : ''
+      if (!pending || at) return
+      at = performance.timeOrigin + performance.now()
+      marker.className = pending
+    }
+    const state = { firstSeenAt: 0, stop }
+    const observer = new MutationObserver(() => {
+      state.firstSeenAt = at
+      stop()
+    })
+    function stop() {
+      observer.disconnect()
+      node!.off('class', onClass)
+    }
+    observer.observe(marker, { attributes: true, attributeFilter: ['class'] })
+    node.on('class', onClass)
+    return state
+  }, parentId)
+
+  try {
+    const admittedAt = await steerByKeyboard(page, parentId, label, text)
+    const observed = await page.waitForFunction((state) => state.firstSeenAt, capture, {
+      timeout: 1000,
+    })
+    const elapsed = (await observed.jsonValue()) - admittedAt
+    await observed.dispose()
+    expect(elapsed, `pending mark on ${parentId} after admission`).toBeGreaterThanOrEqual(0)
+    expect(elapsed, `pending mark on ${parentId} within 1 s`).toBeLessThanOrEqual(1000)
+    return elapsed
+  } finally {
+    await capture.evaluate((state) => state.stop())
+    await capture.dispose()
+  }
 }
 
 /** Hold >= 350 ms on the (only) steerable node, drag to the wedge's drawn box, release. */
@@ -155,6 +247,7 @@ test.describe.serial('Phase 4: branching by steering', () => {
   let page: Page
   let ctx: BrowserContext
   let before: Detail
+  let pendingMark: { parentId: string; elapsed: number } | undefined
   const stepParents: Record<string, string> = {}
 
   test.beforeAll(async ({ browser }) => {
@@ -165,7 +258,6 @@ test.describe.serial('Phase 4: branching by steering', () => {
       if (m.type() === 'error') consoleErrors.push(`console: ${m.text()}`)
     })
     page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`))
-    await installRecorder(page)
   })
   test.afterAll(async () => {
     await ctx.close()
@@ -199,9 +291,12 @@ test.describe.serial('Phase 4: branching by steering', () => {
     expect(wp.step_id).toBe(fresh[0]!.id)
     stepParents[label] = parent.id
     before = d1
+    const drawnCount = d1.nodes.filter((n) =>
+      ['root', 'intake', 'waypoint'].includes(n.kind),
+    ).length
     const list = await openNodes(page)
-    await expect(list.locator('li')).toHaveCount(d1.nodes.length)
-    await expect(page.getByText(new RegExp(`^Nodes \\(${d1.nodes.length}\\)`))).toBeVisible()
+    await expect(list.locator('li')).toHaveCount(drawnCount)
+    await expect(page.getByText(new RegExp(`^Nodes \\(${drawnCount}\\)`))).toBeVisible()
     return d1
   }
 
@@ -215,26 +310,27 @@ test.describe.serial('Phase 4: branching by steering', () => {
     await picker.getByRole('button', { name: 'Open repo' }).click()
     await expect(page).toHaveURL(/\/s\/[^/]+$/)
     sessionId = page.url().split('/s/')[1]!
-    const nodes = await openNodes(page)
-    await expect(nodes.getByText('Mock answer')).toBeAttached({ timeout: 30_000 })
-    before = await settled(page, sessionId, 1)
-    expect(before.nodes.map((n) => n.kind)).toEqual(['root', 'tool', 'waypoint'])
+    await openOverview(page)
+    before = await settled(page, sessionId, 2)
+    expect(before.nodes.map((n) => n.kind)).toEqual(['root', 'tool', 'intake', 'tool', 'waypoint'])
     await expect(page.locator('.graph-canvas canvas').first()).toBeAttached()
   })
 
   test('2 first: pointer hold on Overview, Deeper', async () => {
     await steerByPointer(page, waypoints(before)[0]!.id, 'Deeper')
-    await expectOneChild(0, 1, 'first')
+    await expectOneChild(0, 2, 'first')
   })
 
   test('3 second-a: keyboard Deeper from first', async () => {
-    await steerByKeyboard(page, 1, 'Deeper')
-    await expectOneChild(1, 2, 'second-a')
+    const parentId = waypoints(before)[1]!.id
+    const elapsed = await steerAndMeasurePending(page, parentId, 'Deeper')
+    pendingMark = { parentId, elapsed }
+    await expectOneChild(1, 3, 'second-a')
   })
 
   test('4 second-b: keyboard Custom from first', async () => {
-    await steerByKeyboard(page, 1, 'Custom…', 'second-b')
-    const d = await expectOneChild(1, 3, 'second-b')
+    await steerAndMeasurePending(page, waypoints(before)[1]!.id, 'Custom…', 'second-b')
+    const d = await expectOneChild(1, 4, 'second-b')
     expect(stepParents['second-a']).toBe(stepParents['second-b'])
     const wps = waypoints(d)
     expect(wps).toHaveLength(4)
@@ -242,23 +338,14 @@ test.describe.serial('Phase 4: branching by steering', () => {
     expect(d.steps.filter((s) => s.parent_node_id === wps[1]!.id)).toHaveLength(2)
   })
 
-  test('5 Success criterion 6: route dot within 1 s of tool_done', async () => {
-    const d = await detail(page, sessionId)
-    const seen = new Map<string, number>()
-    for (const r of await page.evaluate(() => window.__seen ?? []))
-      if (!seen.has(r.id)) seen.set(r.id, r.t)
-    const tools = d.nodes.filter((n) => n.kind === 'tool')
-    expect(tools).toHaveLength(4)
-    const missing = tools.filter((n) => !seen.has(n.id)).map((n) => n.id)
-    expect(missing, 'tool nodes never seen in the list').toEqual([])
-    const deltas = tools.map((n) => seen.get(n.id)! - Date.parse(n.created_at))
+  test('5 Success criterion 6: pending mark on parent within 1 s of admission', async () => {
+    expect(pendingMark?.parentId).toBe(waypoints(before)[1]!.id)
+    const elapsed = pendingMark!.elapsed
     console.log(
-      `tool-dot deltas ms (browser first-seen minus created_at): ${deltas.join(', ')}; max ${Math.max(...deltas)}`,
+      `pending mark on ${pendingMark!.parentId} appeared ${elapsed.toFixed(1)} ms after admission`,
     )
-    for (const dt of deltas) {
-      expect(dt).toBeLessThanOrEqual(1000)
-      expect(dt, 'clock sanity').toBeGreaterThan(-1000)
-    }
+    expect(elapsed).toBeGreaterThanOrEqual(0)
+    expect(elapsed).toBeLessThanOrEqual(1000)
   })
 
   test('6 Success criterion 13: identical tree after reload, restart, second context', async ({
@@ -266,34 +353,39 @@ test.describe.serial('Phase 4: branching by steering', () => {
     browser,
   }) => {
     const apiTree = triple(before)
-    expect(apiTree).toHaveLength(9)
-    const parentOf = new Map(before.nodes.map((n) => [n.id, n.parent_id ?? '']))
-    // UI side: ids from data-node-id, kind from data-kind, parent from the API for that id.
-    const uiTree = async (p: Page): Promise<string[]> => {
+    expect(apiTree).toHaveLength(11)
+    expect(before.nodes.map((n) => n.kind).sort()).toEqual(
+      ['root', 'intake', ...Array(4).fill('waypoint'), ...Array(5).fill('tool')].sort(),
+    )
+    const projected = projectedTree(before.nodes)
+    const uiTree = async (p: Page): Promise<{ nodes: string[]; edges: string[] }> => {
       const list = await openNodes(p)
-      await expect(p.getByText(/^Nodes \(9\)/)).toBeVisible({ timeout: 30_000 })
-      const rows = await list.locator('li[data-node-id]').evaluateAll((els) =>
-        els.map((e) => ({
-          id: e.getAttribute('data-node-id')!,
-          kind: e.getAttribute('data-kind')!,
-        })),
+      await expect(p.getByText(/^Nodes \(6\)/)).toBeVisible({ timeout: 30_000 })
+      const rows = await list
+        .locator('li[data-node-id]')
+        .evaluateAll((els) =>
+          els.map((e) => `${e.getAttribute('data-node-id')}|${e.getAttribute('data-kind')}`).sort(),
+        )
+      expect(rows).toEqual(
+        before.nodes
+          .filter((n) => ['root', 'intake', 'waypoint'].includes(n.kind))
+          .map((n) => `${n.id}|${n.kind}`)
+          .sort(),
       )
-      expect(new Set(rows.map((r) => r.id)), 'UI id set equals API id set').toEqual(
-        new Set(before.nodes.map((n) => n.id)),
-      )
-      return rows.map((r) => `${r.id}|${parentOf.get(r.id) ?? 'UNKNOWN'}|${r.kind}`).sort()
+      const canvas = await canvasTree(p)
+      expect(canvas.nodes).toEqual(projected.nodes)
+      expect(canvas.edges).toEqual(projected.edges)
+      return canvas
     }
-    const uiKinds = uiTree
-    const t0 = await uiKinds(page)
-    expect(t0).toEqual(apiTree)
+    const t0 = await uiTree(page)
 
     await page.reload()
-    expect(await uiKinds(page)).toEqual(t0)
+    expect(await uiTree(page)).toEqual(t0)
     expect(triple(await detail(page, sessionId))).toEqual(apiTree)
 
     await backend.restart()
     await page.reload()
-    expect(await uiKinds(page)).toEqual(t0)
+    expect(await uiTree(page)).toEqual(t0)
     expect(triple(await detail(page, sessionId))).toEqual(apiTree)
 
     const ctx2 = await browser.newContext()
@@ -301,7 +393,7 @@ test.describe.serial('Phase 4: branching by steering', () => {
       const p2 = await ctx2.newPage()
       await signIn(p2, 'alice')
       await p2.goto(`/s/${sessionId}`)
-      expect(await uiKinds(p2)).toEqual(t0)
+      expect(await uiTree(p2)).toEqual(t0)
       expect(triple(await detail(p2, sessionId))).toEqual(apiTree)
     } finally {
       await ctx2.close()

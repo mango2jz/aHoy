@@ -1,7 +1,8 @@
 """The runner's Unix-socket server and step bookkeeping (`ahoy-runner`).
 
 Calls: `start_step(step_id, snapshot_id, mode)`, `run(step_id, argv | shell_cmd,
-timeout_s)`, `end_step(step_id)` (idempotent). One request per connection.
+timeout_s)`, `end_step(step_id)` (idempotent), and `extract(session_id, original_path)`
+(T44: one `ahoy-extract` container per document, no step). One request per connection.
 
 After a timeout, a limit kill (OOM, signal) or the 10-minute step lifetime the step's
 container is removed and stays dead: later `run` calls get `step_sandbox_ended`
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import logging
 import os
@@ -31,9 +33,12 @@ from pydantic import TypeAdapter, ValidationError
 from ahoy.config import Settings
 from ahoy.runner import (
     MAX_REQUEST_BYTES,
+    MAX_RUNNER_EXTRACTS,
     EndStep,
     ErrorBody,
     ErrorCode,
+    Extract,
+    ExtractResult,
     Request,
     Response,
     Run,
@@ -42,15 +47,18 @@ from ahoy.runner import (
     StartStep,
 )
 from ahoy.runner.docker import (
+    DEFAULT_EXTRACT_IMAGE,
     DEFAULT_IMAGE,
     STEP_LIFETIME_S,
     Docker,
+    DocumentRefused,
     RuntimeRefused,
     SandboxConfig,
     SandboxError,
     SnapshotRefused,
     command_for,
     denylisted_argument,
+    resolve_original,
     resolve_runtime,
     resolve_snapshot,
     runner_instance,
@@ -58,7 +66,7 @@ from ahoy.runner.docker import (
 
 log = logging.getLogger("ahoy.runner")
 
-_REQUEST = TypeAdapter[StartStep | Run | EndStep](Request)
+_REQUEST = TypeAdapter[StartStep | Run | EndStep | Extract](Request)
 _READ_TIMEOUT_S = 10
 # Exit status of a process killed by SIGKILL (OOM killer, `timeout --signal=KILL`).
 _KILLED = 137
@@ -93,6 +101,7 @@ class Runner:
         # Per-step lock for start/end, with a holder count so the entry is dropped when idle.
         self._locks: dict[UUID, tuple[asyncio.Lock, int]] = {}
         self._ended: OrderedDict[UUID, None] = OrderedDict()
+        self._extracts = 0  # extract containers running now
 
     @contextlib.asynccontextmanager
     async def _step_lock(self, step_id: UUID) -> AsyncIterator[None]:
@@ -202,6 +211,32 @@ class Runner:
             with contextlib.suppress(SandboxError):
                 await self.docker.remove(req.step_id)
 
+    async def extract(self, req: Extract) -> ExtractResult:
+        doc_root = self.docker.config.doc_root
+        if doc_root is None:
+            raise RunnerFault("bad_document", "this runner has no DOC_STORE_DIR")
+        try:
+            original = resolve_original(doc_root, req.session_id, req.original_path)
+        except DocumentRefused as exc:
+            raise RunnerFault("bad_document", str(exc)) from None
+        if self._extracts >= MAX_RUNNER_EXTRACTS:
+            raise RunnerFault("busy", "too many extractions running; try again later")
+        self._extracts += 1
+        try:
+            done = await self.docker.extract(req.session_id, original)
+        finally:
+            self._extracts -= 1
+        if done.truncated:
+            raise RunnerFault("extract_output_too_large", "the extractor wrote too much output")
+        if done.wall_timeout:
+            log.warning("extraction for session %s killed at the time limit", req.session_id)
+        return ExtractResult(
+            exit_code=done.exit_code,
+            stdout_b64=base64.b64encode(done.output).decode("ascii"),
+            timed_out=done.wall_timeout,
+            duration_ms=done.duration_ms,
+        )
+
     async def shutdown(self) -> None:
         for step_id in list(self._steps):
             await self.end_step(EndStep(op="end_step", step_id=step_id))
@@ -238,6 +273,8 @@ class Runner:
                 return Response(ok=True)
             if isinstance(req, Run):
                 return Response(ok=True, result=await self.run(req))
+            if isinstance(req, Extract):
+                return Response(ok=True, extract=await self.extract(req))
             await self.end_step(req)
             return Response(ok=True)
         except RunnerFault as exc:
@@ -325,12 +362,17 @@ def build_config(settings: Settings, environ: dict[str, str], socket_path: Path)
         raise SystemExit("ahoy-runner: the docker CLI is not on PATH")
     cache_root = Path(settings.repo_cache_dir).resolve()
     cache_root.mkdir(parents=True, exist_ok=True)
+    doc_root = Path(settings.doc_store_dir).resolve()
+    doc_root.mkdir(parents=True, exist_ok=True)
     return SandboxConfig(
         docker=docker,
         runtime=runtime,
         image=settings.ahoy_sandbox_image or DEFAULT_IMAGE,
         cache_root=cache_root,
         instance=runner_instance(socket_path, environ.get("AHOY_RUNNER_INSTANCE")),
+        extract_image=settings.ahoy_extract_image or DEFAULT_EXTRACT_IMAGE,
+        doc_root=doc_root,
+        extract_timeout_s=settings.extract_timeout_s,
     )
 
 
@@ -356,6 +398,14 @@ async def _main(settings: Settings) -> int:
         return 2
     if removed:
         log.info("removed %d leftover sandbox container(s)", removed)
+    if not await docker.has_extract_image():
+        # Not fatal: repo sessions work without it; each extract call fails until it exists.
+        log.warning(
+            "extract image %r not found; build it with "
+            "`docker build -f runner/extract.Dockerfile -t %s .`",
+            config.extract_image,
+            config.extract_image,
+        )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -369,7 +419,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="ahoy-runner",
         description="Per-step sandbox runner. Settings come from the environment "
-        "(RUNNER_SOCKET, REPO_CACHE_DIR, AHOY_SANDBOX_RUNTIME, AHOY_SANDBOX_IMAGE, AHOY_ENV).",
+        "(RUNNER_SOCKET, REPO_CACHE_DIR, AHOY_SANDBOX_RUNTIME, AHOY_SANDBOX_IMAGE, AHOY_ENV, "
+        "DOC_STORE_DIR, AHOY_EXTRACT_IMAGE, EXTRACT_TIMEOUT_S).",
     )
     parser.add_argument("--socket", help="Unix socket path (overrides RUNNER_SOCKET)")
     args = parser.parse_args(argv)

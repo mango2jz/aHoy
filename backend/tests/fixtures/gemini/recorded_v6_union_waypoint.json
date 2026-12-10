@@ -1,0 +1,96 @@
+{
+  "sdk_http_response": {
+    "headers": {
+      "x-gemini-service-tier": "standard",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin, X-Origin, Referer",
+      "content-encoding": "gzip",
+      "date": "Tue, 08 Dec 2026 10:30:46 GMT",
+      "server": "scaffolding on HTTPServer2",
+      "x-xss-protection": "0",
+      "x-frame-options": "SAMEORIGIN",
+      "x-content-type-options": "nosniff",
+      "server-timing": "gfet4t7; dur=7622",
+      "alt-svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000",
+      "transfer-encoding": "chunked"
+    }
+  },
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "{\"action\":\"answer\",\"answer\":{\"title\":\"How fetch() Caches Results\",\"summary\":\"Captain, fetch() utilizes Python's standard @lru_cache decorator with a maximum size of 128 entries to retain results in memory using a Least Recently Used eviction policy.\",\"key_points\":[{\"text\":\"The fetch() function is decorated with @lru_cache(maxsize=128), caching up to 128 key-value pairs loaded via _load(key).\",\"ref_ids\":[0]},{\"text\":\"According to the design notes, the cache retains the 128 most recently used entries and evicts the oldest entries when capacity is reached.\",\"ref_ids\":[1]}],\"refs\":[{\"kind\":\"code\",\"path\":\"cache.py\",\"start_line\":3,\"end_line\":5,\"note\":\"The @lru_cache decorator wraps fetch() with a maximum capacity of 128 entries.\"},{\"kind\":\"doc\",\"section_id\":\"s1\",\"start_par\":1,\"end_par\":1,\"quote\":\"The cache keeps the 128 most recently used entries and evicts the oldest first.\",\"note\":\"Explains the LRU retention and eviction policy.\"}],\"assumptions\":[],\"open_questions\":[],\"next_moves\":[{\"label\":\"Explore _load implementation\",\"instruction\":\"Explore the underlying _load function implementation to understand how cache misses are fetched.\",\"target\":\"tangent\"}],\"confidence\":\"high\"}}",
+            "thought_signature": "EvgVCvUVAVjVB3uMv2QsWObJ-gN2CRP7R3Cflr-koEv1uVtIrT2nBjw5hC0TLbQTQhqCAwG3l9qx6GVVUIcdZXgJ4mU8PcAcSZ32D5mTNce3knuMxvQBfZ8tf808LCK02BaKuNXDP2EUfc5lf3lhr8dD8uqBDBgxDM0CkC_1t9ZplJ8qujK7B2HurADNNpFDz5cu-lbfnI_apXKWC0Ffhv_Ul_8kQam3Xrf0PA6CbFylBgcntltiFV_ZieRBElNC6_j1HIn2M2214EYv7Ncs-3v4i9dLsa6JPaK5_RJs243RARCfajMc_ykKfAU8oUzOiDGEoSrciEVum1QJWs7yGqCHbCEOJi_l2qtKbC7eFS9ch0-UpIXxAuVqgN41nMgA06_yF4tB3NjN4KEj2fTQxk4KjbHu40UERrxLute5ZsWGIjpKawW6oE8J2c-2b46fmX32VFKjcWvMop6HCXnFMNaciwrh5iQfrG-Oytx0_PAiwqLLDzBUI9OISvBRwUgqGZENTvfdft7LAB2VzGuHtfkL24YR0kk4VauP4QL4GbEejKYD__yTc2dF51Bqvgu1PIk3Fp1aKg9MVG-QasrwhlD_qXTyevHF29_8niuzyQ_6cO3JlngFliLQhgMyAkWWymk5XhdYYtkGLemYn8mqSKr1oFfI0vfXnvrCAgQz-i2okW9yvKsLmSffXQppSAJG4tnSUUBcphPUtKQQdzDGPvJerh8px5ydf1Q8nEq334WrEASkUjcAGW76UJe5WyqFzqRmfXxku_jxjZi8p2OPsF-lblLBJxd6-XDo2NGwqkhOWGK9vDNwI3kLxEwhkmdZ2RLp7mvGA4FT03d27DwsfpwO8LNU6tuUJTC6AotaCx9Tk2P7nGcmlJMtrbfpPbvvL_BB5P_E02x3HruRwd6J4bl5fqanqoSQsMakr5RR0jWbNVps-9biVYQLohxWE5sz8kZYSmCBM3ZO8x0cKBQODIZRBVVisXDaDRNn8r_abRrvglzwz_wlVbLJWIOdi8FLMdK8aCcFxrtpLkI0mnUWFQmEdnHyPC-WZFAkwOVmSg6GnxXjl2qrQYZKAqk6CBiAHvB41HxWcw8q9sBxXMOV0CfbZn0AL5IzK6Zs0SfNfMoB3tzG9O7DvGqoz-PtCtOEGNTw2uyKUelevfcrA75dADmrCJq7F9hRMb80vfSGuga_odq_RjV8FsWjCqIlREm67rIab9SXQo9czW6N2CMDD6GPj7weRPnYQBFJFcaJ0bTb-EmDtBmHDty9Y1WYRW_C9aw8I8z-mCTNndnj3DwnrBErDanUbPlb9UMrGgrBHTrFoAT6g3dqii7CVaf-YJu-eD82fAmurjEVbKpCQcwJVFFsXmWl0mWClWBnShdGbiv208kjvjBDRV_-1XqWqmLKVsJ5C1HFb-V-Ztu6FoeOiDZi5zAcp3DcYWn-Rwze-YvjxI_R4ygTr_3okiJk6PmlK5iW9KUDFqs6jWkeWlPKZFc-8YY_sNCxdJXl2z6LeGsW7BJHkHKVT5y2Vty1etNwcUAeic-fWS9xXC3Bke5mRk5Hz6qr8lR1hPHg0yLlGTLIl33OwJkXaNpjJu-vimmDnle1AthylavJLAjwBa6U6Nx651-2iYoc51Cm2Z7eAT5VFDZARx2DEOHa8fQczYdXBe3IVsnIBcIWVv2ZJttmaMDrh53z7JhADzEeHAZVOWFt8HT0xQWg6PEm1ViECdSVJ_MUrwTWozAmCuOmHSLMHxYuXWbnGXcztEqD2d0ywUQkanA06BEVIbQSZIMyiQXj_WZ01ZsjBZOSybhjaPjowk3H99PumSU8Z-CIv5rvp_U-T2vuMm9EdiQiELVwUrSsxL8tOH1AZQpvvXjefpTcRKQfaGvAGpMiPC3UVYnutpxofdJkaWm_JSdVwI7qC_fObyX9a1tWZLzKF8itAwBPuhC_ynZAQ8dWacQM6lcbb8oP-X4-2S3l4EQZxL9FshF1LvmkiSAAazD5hAW0UgTA4a2SSS1Wdy7edMiBPkFoE3xaG2WO9uK7y_2mYhhr4UQ4WJ-_z7eQOXZqFy7K27AbVWPMoPD4xNvxNLi9p2OhnWsZAAb0mRPEC6sTpyxk0skSZy7AzPaSWICOp1PNMemaPbz3s2c6D89rx31wtpD_WxoSV-AEREQCFW8VKIvkNWDxCqtoT2tMXN6wcrz5I1WIF14cmOhHiOthhSUFymz02e2UVFEdl2mNA06IDZLjRsM-JwTOrBE67XGeeZQYPF_HS__drFQQq363jA5dATtWeqbJ6_PgUkf4jXeu-JdELybdihEeNdYz09mEZH6RSz5a_0kwbdmJ1BTzuAqc0hNLmexj3asnQxOQtLYE7mO5xTOJKkdgE-iidzkhwE-ciQr9iOyLBYlr4UMe1HSkNR9qscJsV3ygPF0hAfWz8MiQbMscBpABBDTxtyqZaZc6Iv4FqoSpRXTyKlmeId_R5ERzEAmQFP1CmdXi9H45ySGoO9CdoqOsQKtYX6RNXtSn3Lbj3Chtput6qGG8qFh9AOeTWITBYcffCfpyzo0DrWc1Hkb0fIWzip62evxBbgPjT9kNLZil34zOj5Nwa4IEk8vkb4SNOFYtvY4V5Y5q_Epg9x_MEwMyvgghbTR4SdfORpJbH4X_S4jsFNEcoRooPLgRcGdkNIiHmJR2dO8dHgVoraaCnPYmhtR0gseXd_gp0rCTn7EoR57hRLCBKRc8UWRhAtJcD3BPWI9DeV5CC9bSIvbhjH_Jiv_BcxLvDt7uLDl1_jxSXF-Gxq82-ACB9NZ9Qqe-jaZaKPSxeLtkmnWXnW53vavA178SYpWNpejo3A_sU4LKyuj7rGfZGHqJXUsM_iiQsnp69DrxPB6rhO07V5rZjO2QcG6jVbm5keeVblhImwDPiMLMnp5G3ISOJAqw54H-khxcJXOnxb0_uj8PQIggzvV-ImC7ydy_yvS0YAws9LXV7IZnOJLpO7TaBRv75j2IELv_zALgxrUIIFGutlehxT0HNt2x3rhy4uaMsvwV4WPPhMj1RmEGLgNXfmJZHso1U1fWthA97_xyR0HFfjf7ZOW-sSNE_jleaX-PmoDa75j09VnXMRQWuOyr_ChRs3Xa3IDSvhERlHmSPIxZgYBxTxPjonBalU28jyu-_W6tQ0-Q7-brjnl-azk1wvQqUyNYGX_YJcv3oeJ6bDgY6sfvTG12WEqLkK8Jky6qM0G4zDbLvTElPEjZC5YU2Gh-rbLIzUYjfdpd9FxzG4cwTUlevfiAazTviOcp3rUFF5ttg8MxjbAXdzYkGFExXIrZXJfFA69LIjyryP2KUkB0mGtEIrvVHdhCpkbJLfoeotiKMloLvXKEq5qIo1I_vVEbV573EoVUKNW0Up1hIOkN6mLspQ7SKar4kZjOCjCtYTD_UFAyGWtiVkTqRASFLY03rMQkq9d1FQlUs_g2HIckVkON59GK277YDId-27_oPSpuFD_T8ZwrAyYD0ku3P_q2c4NQpBraOYPNfWSmY-8Iok6hn2SxqkEa38wXq7i8xwebVuISDE1grqg7FN4gniOJTftrFxBUpv9Pq8nO6iRbbfJDCoON1YQJjjbia3ic8E6CBCL-hAizd5OcRRoBHGHerYQavWHMG8a_d8GgLXSV_cNw3iZmb4jxB4F8OqOG-fFkYYhnu7g9mOz28hNQXqy88Igvzb-x_Hv4ZzXAQRdhOOQ4CxvPg_YFa1w_cXkdP9vSm4GhglqJp6gX8LiH"
+          }
+        ],
+        "role": "model"
+      },
+      "finish_reason": "STOP",
+      "index": 0
+    }
+  ],
+  "model_version": "gemini-3.6-flash",
+  "response_id": "T9wXa-O-Ev3h2roP_ei88As",
+  "usage_metadata": {
+    "candidates_token_count": 303,
+    "prompt_token_count": 241,
+    "prompt_tokens_details": [
+      {
+        "modality": "TEXT",
+        "token_count": 241
+      }
+    ],
+    "thoughts_token_count": 830,
+    "total_token_count": 1374
+  },
+  "automatic_function_calling_history": [],
+  "parsed": {
+    "action": "answer",
+    "answer": {
+      "title": "How fetch() Caches Results",
+      "summary": "Captain, fetch() utilizes Python's standard @lru_cache decorator with a maximum size of 128 entries to retain results in memory using a Least Recently Used eviction policy.",
+      "key_points": [
+        {
+          "text": "The fetch() function is decorated with @lru_cache(maxsize=128), caching up to 128 key-value pairs loaded via _load(key).",
+          "ref_ids": [
+            0
+          ]
+        },
+        {
+          "text": "According to the design notes, the cache retains the 128 most recently used entries and evicts the oldest entries when capacity is reached.",
+          "ref_ids": [
+            1
+          ]
+        }
+      ],
+      "refs": [
+        {
+          "kind": "code",
+          "path": "cache.py",
+          "start_line": 3,
+          "end_line": 5,
+          "note": "The @lru_cache decorator wraps fetch() with a maximum capacity of 128 entries."
+        },
+        {
+          "kind": "doc",
+          "section_id": "s1",
+          "start_par": 1,
+          "end_par": 1,
+          "quote": "The cache keeps the 128 most recently used entries and evicts the oldest first.",
+          "note": "Explains the LRU retention and eviction policy."
+        }
+      ],
+      "assumptions": [],
+      "open_questions": [],
+      "next_moves": [
+        {
+          "label": "Explore _load implementation",
+          "instruction": "Explore the underlying _load function implementation to understand how cache misses are fetched.",
+          "target": "tangent"
+        }
+      ],
+      "confidence": "high"
+    }
+  }
+}

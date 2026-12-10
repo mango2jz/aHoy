@@ -1,0 +1,53 @@
+.knowledge-map {
+  background: var(--paper);
+}
+.knowledge-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--rule);
+  margin-top: var(--sp-lg);
+}
+.knowledge-grid > section {
+  min-width: 0;
+  padding: var(--sp-lg);
+  background: var(--paper);
+}
+.knowledge-grid h2 {
+  margin-top: 0;
+}
+.knowledge-map ul {
+  margin: var(--sp-sm) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.knowledge-map li {
+  padding: var(--sp-xs) 0;
+  font-size: var(--fs-body-list);
+  line-height: var(--lh-body-list);
+  overflow-wrap: anywhere;
+}
+.knowledge-map .claim-status {
+  display: block;
+  font-size: var(--fs-caption);
+  color: var(--ink-2);
+}
+.knowledge-map meter {
+  width: 100%;
+  height: var(--sp-sm);
+}
+.knowledge-map meter::-webkit-meter-bar {
+  background: var(--tint);
+  border: 0;
+}
+.knowledge-map meter::-webkit-meter-optimum-value {
+  background: var(--ink-2);
+}
+.knowledge-map meter::-moz-meter-bar {
+  background: var(--ink-2);
+}
+.knowledge-map .map-sublabel {
+  margin: var(--sp-md) 0 0;
+  font-size: var(--fs-caption);
+  color: var(--ink-3);
+}

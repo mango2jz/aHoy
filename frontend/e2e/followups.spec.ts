@@ -2,7 +2,7 @@
 // Phase 4 follow-ups: drag a node, the hold ring, and the narrow-window panel sheet.
 import type { Page } from '@playwright/test'
 import { APP_ORIGIN } from './env.ts'
-import { expect, signIn, test } from './fixtures.ts'
+import { expect, openOverview, signIn, test } from './fixtures.ts'
 
 async function newSession(page: Page): Promise<string> {
   const created = await page.request.post('/api/sessions', {
@@ -11,22 +11,6 @@ async function newSession(page: Page): Promise<string> {
   })
   expect(created.ok(), await created.text()).toBe(true)
   return ((await created.json()) as { id: string }).id
-}
-
-async function waypointId(page: Page, id: string): Promise<string> {
-  let wp: string | undefined
-  await expect
-    .poll(
-      async () => {
-        const res = await page.request.get(`/api/sessions/${id}`)
-        const d = (await res.json()) as { nodes: { id: string; kind: string }[] }
-        wp = d.nodes.find((n) => n.kind === 'waypoint')?.id
-        return wp
-      },
-      { timeout: 30_000 },
-    )
-    .toBeTruthy()
-  return wp!
 }
 
 /** The node's client position once the layout and fit have settled. */
@@ -62,7 +46,7 @@ test('drag moves a waypoint without opening the wheel; a hold draws the hold rin
   await signIn(page, 'alice')
   const id = await newSession(page)
   await page.goto(`/s/${id}`)
-  const wp = await waypointId(page, id)
+  const wp = await openOverview(page, id)
   await expect(page.locator('.graph-canvas canvas').first()).toBeAttached()
   await page.getByRole('button', { name: 'Fit chart to view' }).click()
   const start = await stablePos(page, wp)
@@ -98,7 +82,7 @@ test('narrow window: no sideways scroll; the reading panel is a toggleable sheet
   await signIn(page, 'alice')
   const id = await newSession(page)
   await page.goto(`/s/${id}`)
-  await waypointId(page, id)
+  await openOverview(page, id)
   const side = page.getByRole('complementary', { name: 'Selected node' })
   const toggle = page.getByRole('button', { name: /reading panel$/ })
   await expect(toggle).toBeVisible()

@@ -64,13 +64,13 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 ## Phase 7: Quality and finish
 
-- [ ] **T16: Eval harness**
+- [ ] **T16: Eval harness** (built 2026-12-05; scorer tests + mock run green; tick after the manual real-Gemini run, parked until the user updates the key)
   - **Acceptance:** `uv run ahoy-eval --model gemini/<id>` runs a fixed 5-step steer script on T31's fixture directly against the harness (no auth, local snapshot) and reports: valid JSON %, valid code-ref %, facts recalled, mean Flesch reading ease, mean summary word count.
   - **Verify:** `uv run pytest BT/test_eval_scorer.py` (scorer on canned outputs) and one manual real run
   - **Files:** `B/evals/run.py`, `B/evals/score.py`, `BT/test_eval_scorer.py`
   - **Deps:** T6, T31 · **Size:** M
 
-- [ ] **T17: Prompt tuning to targets**
+- [ ] **T17: Prompt tuning to targets** (deferred by the user 2026-12-04: baseline run only now, tuning after T50)
   - **Acceptance:** the Gemini eval meets success criterion 12 (≥95% valid JSON, ≥90% valid code refs, ≥8 of 10 facts). Each prompt change is noted in the commit message with before/after scores.
   - **Verify:** `uv run ahoy-eval --model gemini/<id>`
   - **Files:** `B/harness/prompts/system.md`, maybe `B/harness/context.py`
@@ -78,7 +78,8 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 ## Phase 8: v6: sources and known knowns
 
-- [ ] **T39: Gemini probe of the v6 wire schemas** ⚠ do first in Phase 8
+- [x] **T39: Gemini probe of the v6 wire schemas** ⚠ do first in Phase 8
+  - (deviation: union 3/3 live; flat 0/3 until `additional_properties` was stripped, then 3/3; the result is recorded in plan.md → Architecture Decisions))
   - **Acceptance:**
     - Draft wire models from SPEC → Agent step (the `SourceRef` union of `CodeRef`/`DocRef`, `KeyPoint`, `NextMove.target`, the v6 `Waypoint`, `Intake`, `CheckTarget`, `QuizWaypoint`, `GradingWaypoint`) live in a probe module; harness-set fields (`valid`, `basis`, `claim_id`) are left out of the schema sent.
     - The probe sends on real Gemini, union wire first (`response_json_schema`), then flat (`SourceRef` flattened to `kind` + optional fields) if union fails: a waypoint citing one code ref and one doc ref, an intake answer with 5–12 claims, and a quiz whose targets use a key-point index and a frame alias.
@@ -87,7 +88,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/providers/probe_v6.py`, `BT/test_probe_v6.py` (recorded fixtures in `BT/fixtures/gemini/`)
   - **Deps:** Checkpoint C · **Size:** S
 
-- [ ] **T41: v6 wire models through the step loop** ⚠
+- [x] **T41: v6 wire models through the step loop** ⚠
   - **Acceptance:**
     - `schemas.py` holds the wire models from SPEC → Agent step, in the wire mode T39 chose: `ToolTurn`, `SourceRef`, `KeyPoint`, `NextMove.target`, `Waypoint` (`refs`, `assumptions`, `open_questions`), `Intake`, `CheckTarget`, `QuizQuestion`, `ClaimVerdict`, `QuizWaypoint`, `GradingWaypoint`, `AnswerTurn`, `IntakeTurn`. No harness-set field and no `claim_id` appears in any schema sent to the model.
     - The answer model is chosen by the step's wedge: `intake` → `IntakeTurn`, `quiz` → `QuizWaypoint`, `explain_back`/`quiz_answer` → `GradingWaypoint`, every other wedge → `Waypoint`. A `deeper` step that returns quiz fields fails validation; an intake answer in a waypoint schema (or the reverse) is rejected.
@@ -99,7 +100,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/harness/schemas.py`, `B/providers/gemini.py`, `B/harness/loop.py`, `F/panel/waypoint-panel.tsx`, `BT/test_wire_v6.py` (edits: `B/providers/mock.py` scripts, `B/harness/context.py` renders key-point text, existing tests and recorded fixtures moved to the new shapes; regenerated `F/api/schema.d.ts`)
   - **Deps:** T39, T40 · **Size:** M
 
-- [ ] **T50: Captain's frame and v6 prompts** ⚠
+- [x] **T50: Captain's frame and v6 prompts** ⚠
   - **Acceptance:**
     - The context holds the system prompt for the source kind, the source map (file tree for repos, outline with section ids, titles and paragraph counts for documents, ~8k tokens), the captain's goal, and **only the claims on this node's path**, each with its on-path status and alias `c<alias_no>`: known and validated as "the captain already knows", unsure, unknown and challenged as "the captain is unsure / does not know". `source_url` and `final_url` never enter it.
     - The claim ids put in the frame are saved as `Step.frame_claim_ids` in the same update that marks the step `running`, never changed.
@@ -109,7 +110,8 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/harness/context.py`, `B/harness/prompts/` (prompt text, counted as one file), `B/store/repo.py`, `BT/test_context.py`
   - **Deps:** T41, T42, T47 (outline source map) · **Size:** M
 
-- [ ] **T57: v6 evals and document fixture**
+- [x] **T57: v6 evals and document fixture**
+  - (deviation: the manual real run (gemini-3.5-flash, 2026-12-08) ran; repo facts 6/10 are below the target of 8 and Explore compliance is repo 2/5, doc 3/4, so tuning is a Checkpoint H decision)
   - **Acceptance:**
     - `backend/evals/doc_fixture/`: a self-written ~20-page paper as PDF and HTML; `doc_facts.yaml` with 10 facts; planted fabricated quotes.
     - `ahoy-eval` gains a document run (fixed steer script through the Intake step) and reports doc-ref validity (quotes found), facts recalled and the intake claims for hand judging. The repo run goes through the Intake step too (success criterion 12).

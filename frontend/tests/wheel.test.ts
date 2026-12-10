@@ -1,4 +1,6 @@
-import { act, renderHook } from '@testing-library/react'
+import { createElement } from 'react'
+import { Wheel, type WheelProps } from '../src/wheel/wheel'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDLE, holdReducer, useHoldGesture, type HoldState } from '../src/wheel/use-hold-gesture'
 import {
@@ -52,8 +54,8 @@ describe('first ring', () => {
   const FIXED = [
     'Deeper',
     'Explore…',
-    'Show code',
-    'Simpler',
+    'Show source',
+    'Learn…',
     'Zoom out',
     'Custom…',
     'Allow blocked…',
@@ -69,21 +71,49 @@ describe('first ring', () => {
     expect(r.find((w) => w.id === 'allow_blocked')).toBeUndefined()
     expect(r.find((w) => w.id === 'explore')?.disabled).toBe(false)
   })
+  it.each(['web_url', 'upload_pdf'] as const)(
+    'never allows blocked commands for %s',
+    (sourceKind) => {
+      const r = firstRing({ hasDirections: true, allowBlocked: true, sourceKind })
+      expect(r.map((w) => w.label)).toEqual(FIXED.slice(0, 6))
+    },
+  )
   it('has no model text', () => {
-    exploreRing([{ label: 'Model idea', instruction: 'x' }])
+    exploreRing([{ label: 'Model idea', instruction: 'x', target: 'goal' }])
     const r = firstRing({ hasDirections: true, allowBlocked: true })
-    expect(r.every((w) => FIXED.includes(w.label))).toBe(true)
+    expect(r.map((w) => w.label)).toEqual(FIXED)
   })
 })
 
 describe('exploreRing', () => {
+  it('prioritizes targets before trimming and preserves the order within a target', () => {
+    const r = exploreRing([
+      { label: 'Tangent', instruction: 't', target: 'tangent' },
+      { label: 'Goal A', instruction: 'g1', target: 'goal' },
+      { label: 'Assumption', instruction: 'a', target: 'assumption' },
+      { label: 'Goal B', instruction: 'g2', target: 'goal' },
+      { label: 'Tangent 2', instruction: 't2', target: 'tangent' },
+      { label: 'Prerequisite', instruction: 'u', target: 'unknown_prerequisite' },
+    ])
+    expect(r.map((d) => d.label)).toEqual([
+      'Prerequisite',
+      'Goal A',
+      'Goal B',
+      'Assumption',
+      'Tangent',
+    ])
+  })
   it('trims to 5 keeping order and skips empties', () => {
-    const moves = Array.from({ length: 7 }, (_, i) => ({ label: `L${i}`, instruction: `I${i}` }))
+    const moves = Array.from({ length: 7 }, (_, i) => ({
+      label: `L${i}`,
+      instruction: `I${i}`,
+      target: 'tangent' as const,
+    }))
     expect(exploreRing(moves).map((d) => d.label)).toEqual(['L0', 'L1', 'L2', 'L3', 'L4'])
     const r = exploreRing([
-      { label: '', instruction: 'a' },
-      { label: 'b', instruction: ' ' },
-      { label: 'c', instruction: 'd' },
+      { label: '', instruction: 'a', target: 'goal' },
+      { label: 'b', instruction: ' ', target: 'goal' },
+      { label: 'c', instruction: 'd', target: 'goal' },
     ])
     expect(r).toEqual([{ index: 0, label: 'c', instruction: 'd' }])
   })
@@ -98,21 +128,21 @@ describe('steerBody', () => {
     expect(steerBody({ kind: 'fixed', id: 'zoom_out' }).instruction).toBe(
       'How does this fit the bigger picture?',
     )
-    expect(steerBody({ kind: 'fixed', id: 'show_code' }).instruction).toBe(
-      'Walk through the actual code for this, line by line.',
+    expect(steerBody({ kind: 'fixed', id: 'show_source' }).instruction).toBe(
+      'Walk through the actual code or text for this, line by line or passage by passage.',
     )
     expect(steerBody({ kind: 'fixed', id: 'simpler' }).instruction).toBe(
-      'Explain this more simply, for someone new to the codebase.',
+      'Explain this more simply for a beginner, with an analogy.',
     )
     expect(steerBody({ kind: 'custom', text: '  hi  ' })).toEqual({
       wedge: 'custom',
       instruction: 'hi',
     })
     expect(
-      steerBody({ kind: 'direction', d: { index: 0, label: 'l', instruction: 'go' } }),
+      steerBody({ kind: 'direction', d: { index: 0, label: 'l', instruction: ' go  ' } }),
     ).toEqual({
       wedge: 'explore',
-      instruction: 'go',
+      instruction: ' go  ',
     })
   })
   it('builds allow_blocked with the exact command and the fixed template', () => {
@@ -214,5 +244,95 @@ describe('useHoldGesture', () => {
     unmount()
     act(() => void vi.advanceTimersByTime(500))
     expect(onOpen).not.toHaveBeenCalled()
+  })
+})
+
+describe('wheel rings', () => {
+  afterEach(cleanup)
+
+  const key = (value: string) => fireEvent.keyDown(document.activeElement!, { key: value })
+  const setup = (overrides: Partial<WheelProps> = {}) => {
+    const onChoose = vi.fn()
+    const onCancel = vi.fn()
+    const props: WheelProps = {
+      center: { x: 500, y: 400 },
+      openedBy: 'keyboard',
+      blockedCommands: [],
+      nextMoves: [{ label: 'Read its source', instruction: ' Read it now. ', target: 'goal' }],
+      nodeLabel: 'Overview',
+      onChoose,
+      onCancel,
+      ...overrides,
+    }
+    const view = render(createElement(Wheel, props))
+    return { onChoose, onCancel, ...view }
+  }
+
+  const openLearn = () => {
+    for (let i = 0; i < 3; i++) key('ArrowRight')
+    key('Enter')
+  }
+
+  it('opens Learn with arrows, focuses actions clockwise from the top and sends Quiz me', () => {
+    const { onChoose } = setup()
+    openLearn()
+    expect(
+      screen
+        .getAllByRole('menuitem')
+        .slice(6)
+        .map((item) => item.getAttribute('aria-label')),
+    ).toEqual(['Simpler', 'Explain it back', 'Quiz me', 'Challenge'])
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Simpler' }))
+    key('ArrowRight')
+    key('ArrowRight')
+    key('Enter')
+    expect(onChoose).toHaveBeenCalledWith({
+      wedge: 'quiz',
+      instruction: 'Quiz me on this waypoint.',
+    })
+  })
+
+  it('opens the panel explanation through the Learn action', () => {
+    const onExplainBack = vi.fn()
+    const { onChoose } = setup({ onExplainBack })
+    openLearn()
+    key('ArrowRight')
+    key('Enter')
+    expect(onExplainBack).toHaveBeenCalledOnce()
+    expect(onChoose).not.toHaveBeenCalled()
+  })
+
+  it('focuses the Explore direction, displays the full instruction and chooses it verbatim', () => {
+    const { onChoose } = setup()
+    key('ArrowRight')
+    key('Enter')
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Read its source' }))
+    expect(screen.getByRole('status').textContent).toBe(' Read it now. ')
+    key('Enter')
+    expect(onChoose).toHaveBeenCalledWith({ wedge: 'explore', instruction: ' Read it now. ' })
+  })
+
+  it('opens Learn while held and releases on the north action', () => {
+    vi.useFakeTimers()
+    try {
+      const { onChoose } = setup({ openedBy: 'pointer' })
+      fireEvent(window, new MouseEvent('pointermove', { clientX: 580, clientY: 480 }))
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      expect(screen.getByRole('menuitem', { name: 'Simpler' })).toBeTruthy()
+      fireEvent(window, new MouseEvent('pointerup', { clientX: 500, clientY: 180 }))
+      expect(onChoose).toHaveBeenCalledWith(expect.objectContaining({ wedge: 'simpler' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels an open second ring with Escape', () => {
+    const { onCancel, onChoose } = setup()
+    openLearn()
+    key('Escape')
+    expect(onCancel).toHaveBeenCalledOnce()
+    expect(onChoose).not.toHaveBeenCalled()
   })
 })

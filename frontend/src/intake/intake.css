@@ -1,0 +1,64 @@
+.intake-panel fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+.intake-panel ul {
+  padding: 0;
+  list-style: none;
+}
+.intake-panel li {
+  border-top: 1px solid var(--rule);
+  padding: var(--sp-md) 0;
+  font-size: var(--fs-body-list);
+  line-height: var(--lh-body-list);
+}
+.intake-panel .load-bearing {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--fs-caption);
+}
+.intake-panel .intake-marks {
+  width: fit-content;
+  margin-top: var(--sp-xs);
+}
+.intake-marks button[aria-pressed='true'] {
+  background: var(--paper);
+  border-color: var(--rule);
+  color: var(--ink);
+  font-weight: 650;
+}
+.intake-panel .field {
+  margin-top: var(--sp-md);
+}
+/* The panel is a column: the claims scroll in .intake-body, Start and Skip sit in a footer
+   row below with a 1px rule above, so nothing is ever covered. Flat paper, no shadow. */
+.scroll:has(.intake-panel) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.intake-panel,
+.intake-panel form,
+.intake-panel fieldset {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.intake-panel .intake-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-xxs) var(--sp-xs) var(--sp-lg);
+  margin-inline: calc(-1 * var(--sp-xs));
+}
+.intake-panel .actions {
+  flex: none;
+  display: flex;
+  gap: var(--sp-sm);
+  padding-top: var(--sp-sm);
+  background: var(--paper);
+  border-top: 1px solid var(--rule);
+}

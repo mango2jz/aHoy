@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { nodeTitle, type GraphNode } from './to-elements'
+import { isDrawnKind, nodeTitle, selectionAnchor, type GraphNode } from './to-elements'
 
 /** Collapsible, keyboard-reachable list mirroring the canvas; status updates are announced. */
 export function NodeList({
@@ -15,9 +15,11 @@ export function NodeList({
   toolStarted: string | null
   selectedId?: string | null
   onSelect?: (id: string) => void
-  /** Space on a waypoint or error button opens the wheel; omitted for viewers. */
+  /** Space on a waypoint button opens the wheel; omitted for viewers. */
   onSteer?: ((id: string, opener: HTMLElement) => void) | undefined
 }): ReactElement {
+  const drawn = nodes.filter((n) => isDrawnKind(n.kind))
+  const currentId = selectedId ? selectionAnchor(nodes, selectedId) : null
   return (
     <div className="node-list">
       <div className="sr-only" aria-live="polite">
@@ -25,18 +27,18 @@ export function NodeList({
         {toolStarted ? <p>Running {toolStarted}</p> : null}
       </div>
       <details>
-        <summary>Nodes ({nodes.length})</summary>
+        <summary>Nodes ({drawn.length})</summary>
         <ul aria-label="Graph nodes">
-          {nodes.map((n) => (
+          {drawn.map((n) => (
             <li key={n.id} data-kind={n.kind} data-node-id={n.id}>
               <button
                 type="button"
-                aria-current={n.id === selectedId ? 'true' : undefined}
+                aria-current={n.id === currentId ? 'true' : undefined}
                 onClick={() => onSelect?.(n.id)}
                 onKeyDown={
-                  onSteer && (n.kind === 'waypoint' || n.kind === 'error')
+                  onSteer && n.kind === 'waypoint'
                     ? (ev) => {
-                        // Space steers ("To steer, hold a node or press Space"); Enter still selects.
+                        // Space steers ("To steer, hold a waypoint or press Space"); Enter still selects.
                         if (ev.key !== ' ') return
                         // Not a click, and the wheel's own keydown listener must not see this key.
                         ev.preventDefault()

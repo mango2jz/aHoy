@@ -17,10 +17,22 @@ def wp() -> s.Waypoint:
     return s.Waypoint(
         title="t",
         summary="x",
-        key_points=["a", "b"],
-        code_refs=[s.CodeRef(path="a.py", start_line=1, end_line=2, note="n")],
-        next_moves=[s.NextMove(label="l", instruction="i")],
+        key_points=[s.KeyPoint(text="a", ref_ids=[0]), s.KeyPoint(text="b")],
+        refs=[s.CodeRef(path="a.py", start_line=1, end_line=2, note="n")],
+        next_moves=[s.NextMove(label="l", instruction="i", target="goal")],
         confidence="high",
+    )
+
+
+def intake() -> s.Intake:
+    refs: list[s.SourceRef] = [
+        s.CodeRef(path="a.py", start_line=1, end_line=2, note="n"),
+        s.DocRef(section_id="p1", start_par=1, end_par=2, quote="q", note="n"),
+    ]
+    return s.Intake(
+        title="t",
+        summary="x",
+        claims=[s.CandidateClaim(text="c", kind="core", load_bearing=True, refs=refs)],
     )
 
 
@@ -32,8 +44,10 @@ def node(kind: s.NodeKind = "waypoint") -> s.GraphNode:
         ),
         "blocked": s.Blocked(command="rm x", reason="not allowlisted", why="clean up"),
         "waypoint": wp(),
+        "intake": intake(),
     }
-    payload: dict[str, Any] = {kind: full[kind]} if kind in ("tool", "blocked", "waypoint") else {}
+    payloads = ("tool", "blocked", "intake", "waypoint")
+    payload: dict[str, Any] = {kind: full[kind]} if kind in payloads else {}
     if kind == "error":
         payload["error"] = "step failed"
     return s.GraphNode(
@@ -50,6 +64,16 @@ def node(kind: s.NodeKind = "waypoint") -> s.GraphNode:
     )
 
 
+def doc_session(**over: Any) -> s.Session:
+    data: dict[str, Any] = {
+        "id": uuid4(), "owner_id": UID, "source_kind": "upload_pdf", "installation_id": None,
+        "repo_id": None, "repo_full_name": None, "ref": None, "commit_sha": None,
+        "private": True, "status": "ready", "goal": "learn", "intake_submitted_at": NOW,
+        "created_at": NOW,
+    }  # fmt: skip
+    return s.Session.model_validate(data | over)
+
+
 def models() -> list[BaseModel]:
     settings = s.UserSettings(model="gemini/m")
     step = s.Step(
@@ -61,13 +85,36 @@ def models() -> list[BaseModel]:
         settings,
         s.User(
             id=UID, github_id=1, github_login="a", avatar_url="u", settings=settings,
-            private_repo_notice_ack_at=None, created_at=NOW,
+            private_repo_notice_ack_at=None, document_notice_ack_at=None, created_at=NOW,
         ),
         s.Session(
-            id=uuid4(), owner_id=UID, installation_id=2, repo_id=3, repo_full_name="o/r",
-            ref="main", commit_sha="abc", private=True, status="ready", created_at=NOW,
+            id=uuid4(), owner_id=UID, source_kind="github_repo", installation_id=2, repo_id=3,
+            repo_full_name="o/r", ref="main", commit_sha="abc", private=True, status="ready",
+            created_at=NOW,
         ),
+        doc_session(),
         step,
+        step.model_copy(update={
+            "answers": [s.QuizAnswer(question_id="q1", text="a")], "frame_claim_ids": [UID],
+        }),
+        s.Document(
+            id=uuid4(), session_id=uuid4(), owner_id=UID, kind="web_url",
+            source_url="https://e.x/a", final_url="https://e.x/b", file_name=None,
+            content_type="text/html", sha256="0" * 64, byte_size=10, page_count=None,
+            title="t", extractor="trafilatura", char_count=9, fetched_at=NOW,
+        ),
+        s.Claim(
+            id=uuid4(), session_id=uuid4(), origin="key_point", origin_node_id=uuid4(),
+            key_point_index=0, alias_no=1, text="c", kind="key_point", load_bearing=False,
+            created_at=NOW,
+        ),
+        s.ClaimEvent(
+            id=uuid4(), session_id=uuid4(), claim_id=uuid4(), node_id=uuid4(), step_id=None,
+            kind="declared_known", method="intake", actor="captain", created_at=NOW,
+        ),
+        s.CheckTarget(claim_alias="c3"),
+        s.KeyPoint(text="k", ref_ids=[0]),
+        node("intake"),
         s.SteerRequest(parent_id=uuid4(), wedge="w", instruction="i"),
         s.Steer(wedge="w", instruction="i", steered_by=UID),
         s.ToolCall(name="read_file", args={"path": "a"}, output="o"),
@@ -91,7 +138,7 @@ def test_round_trip(m: BaseModel) -> None:
 
 
 def test_event_discriminator_resolves_each_variant() -> None:
-    events = [m for m in models() if type(m).__name__.endswith("Event")]
+    events = [m for m in models() if type(m).__name__.endswith("Event") and hasattr(m, "seq")]
     assert {e.type for e in events} == {  # type: ignore[attr-defined]
         "status", "queued", "tool_started", "tool_done", "blocked", "waypoint", "error",
     }  # fmt: skip
@@ -116,8 +163,16 @@ def test_literals_match_spec() -> None:
     assert lits(s.CommandMode) == {"read_only", "safe", "auto"}
     assert lits(s.SessionStatus) == {"preparing", "ready", "failed"}
     assert lits(s.StepStatus) == {"queued", "running", "done", "error", "interrupted"}
-    assert lits(s.NodeKind) == {"root", "tool", "blocked", "waypoint", "error"}
-    assert lits(s.ToolName) == {"list_dir", "read_file", "search", "shell"}
+    assert lits(s.NodeKind) == {"root", "tool", "blocked", "intake", "waypoint", "error"}
+    assert lits(s.SourceKind) == {"github_repo", "web_url", "upload_pdf"}
+    assert lits(s.ToolName) == {
+        "list_dir",
+        "read_file",
+        "search",
+        "shell",
+        "outline",
+        "read_section",
+    }
     assert lits(s.Session.model_fields["status"].annotation) == lits(s.SessionStatus)
     assert lits(s.Step.model_fields["mode"].annotation) == lits(s.CommandMode)
     assert lits(s.Step.model_fields["status"].annotation) == lits(s.StepStatus)
@@ -203,6 +258,9 @@ def _nd(**over: Any) -> dict[str, Any]:
         {"kind": "error", "waypoint": None, "error": None},  # error node without text
         {"kind": "error", "waypoint": None, "error": "  "},  # blank error text
         {"error": "boom"},  # non-error node with error text
+        {"intake": intake()},  # waypoint node with an intake payload
+        {"kind": "intake"},  # intake node without intake (has waypoint instead)
+        {"kind": "intake", "waypoint": None},  # intake node without intake
     ],
 )
 def test_graph_node_rejects_invalid_combos(over: dict[str, Any]) -> None:
@@ -211,7 +269,7 @@ def test_graph_node_rejects_invalid_combos(over: dict[str, Any]) -> None:
 
 
 def test_graph_node_accepts_valid_kinds() -> None:
-    for kind in ("tool", "blocked", "waypoint", "error"):
+    for kind in ("tool", "blocked", "intake", "waypoint", "error"):
         node(kind)  # type: ignore[arg-type]
     base = node("error").model_dump()
     root = {**base, "kind": "root", "step_id": None, "parent_id": None, "error": None}
@@ -223,7 +281,7 @@ def test_replayable_event_types_are_the_node_bearing_events() -> None:
         t.model_fields["type"].default
         for t in (
             s.StatusEvent, s.QueuedEvent, s.ToolStartedEvent, s.ToolDoneEvent,
-            s.BlockedEvent, s.WaypointEvent, s.ErrorEvent,
+            s.BlockedEvent, s.WaypointEvent, s.IntakeEvent, s.ErrorEvent,
         )
         if "node" in t.model_fields
     }  # fmt: skip
@@ -249,3 +307,99 @@ def test_steer_request_rejects_long_allow_command() -> None:
 def test_steer_request_accepts_valid(wedge: str) -> None:
     r = s.SteerRequest.model_validate(_steer(wedge=wedge, allow_command="x" * 2000))
     assert r.wedge == wedge
+
+
+def test_intake_node_needs_a_step() -> None:
+    with pytest.raises(ValidationError):
+        s.GraphNode.model_validate({**node("intake").model_dump(), "step_id": None})
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"repo_id": 3},  # a document session with a repo field
+        {"source_kind": "github_repo"},  # a repo session without its repo fields
+        {"private": False},  # documents are always private
+        {"shared": True},  # and never shared
+    ],
+)
+def test_session_source_fields(over: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        doc_session(**over)
+
+
+def test_repo_pin() -> None:
+    repo = models()[2]
+    assert isinstance(repo, s.Session)
+    assert repo.repo_pin() == s.RepoPin(installation_id=2, repo_id=3, commit_sha="abc")
+    with pytest.raises(ValueError, match="not a GitHub repo session"):
+        doc_session().repo_pin()
+
+
+def test_claim_key_point_index_iff_key_point() -> None:
+    claim = next(m for m in models() if isinstance(m, s.Claim)).model_dump()
+    with pytest.raises(ValidationError):
+        s.Claim.model_validate({**claim, "key_point_index": None})
+    with pytest.raises(ValidationError):
+        s.Claim.model_validate({**claim, "origin": "captain_added", "kind": "captain"})
+
+
+def test_check_target_and_quiz_answer_limits() -> None:
+    for bad in ({}, {"key_point": 0, "claim_alias": "c1"}, {"claim_alias": "c0"}):
+        with pytest.raises(ValidationError):
+            s.CheckTarget.model_validate(bad)
+    with pytest.raises(ValidationError):
+        s.QuizAnswer(question_id="q1", text="x" * 2001)
+
+
+def test_source_ref_union_picks_each_arm() -> None:
+    claim = intake().claims[0]
+    again = s.CandidateClaim.model_validate_json(claim.model_dump_json())
+    assert [type(r) for r in again.refs] == [s.CodeRef, s.DocRef]
+
+
+def test_claim_numbers_and_origin_kind() -> None:
+    claim = next(m for m in models() if isinstance(m, s.Claim)).model_dump()
+    for over in (
+        {"alias_no": 0},
+        {"key_point_index": -1},
+        {"kind": "core"},  # a key_point claim of another kind
+        {"origin": "intake_candidate", "key_point_index": None, "kind": "captain"},
+        {"origin": "captain_added", "key_point_index": None, "kind": "core"},
+    ):
+        with pytest.raises(ValidationError):
+            s.Claim.model_validate({**claim, **over})
+    s.Claim.model_validate({**claim, "origin": "captain_added", "key_point_index": None,
+                            "kind": "captain"})  # fmt: skip
+
+
+def test_claim_event_declarations_are_intake_only() -> None:
+    event = next(m for m in models() if isinstance(m, s.ClaimEvent)).model_dump()
+    checked = {"step_id": UID, "kind": "check_partial", "method": "explain_back",
+               "actor": "model_grader"}  # fmt: skip
+    s.ClaimEvent.model_validate({**event, **checked})
+    for over in (
+        {"step_id": UID},
+        {"actor": "model_grader"},
+        {"kind": "check_passed"},
+        {**checked, "step_id": None},
+        {**checked, "actor": "captain"},
+        {**checked, "kind": "declared_known"},
+    ):
+        with pytest.raises(ValidationError):
+            s.ClaimEvent.model_validate({**event, **over})
+
+
+def test_document_kind_fields() -> None:
+    doc = next(m for m in models() if isinstance(m, s.Document)).model_dump()
+    upload = {"kind": "upload_pdf", "source_url": None, "final_url": None, "file_name": "a.pdf"}
+    s.Document.model_validate({**doc, **upload})
+    for over in (
+        {"final_url": None},
+        {"file_name": "a.pdf"},
+        {"kind": "upload_pdf"},
+        {**upload, "file_name": None},
+        {**upload, "source_url": "https://e.x"},
+    ):
+        with pytest.raises(ValidationError):
+            s.Document.model_validate({**doc, **over})

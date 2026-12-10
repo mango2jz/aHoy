@@ -1,4 +1,4 @@
-"""Settings loaded from the environment and backend/.env. Secrets are SecretStr."""
+"""Settings loaded from the environment and the repo-root .env. Secrets are SecretStr."""
 
 import os
 import stat
@@ -10,16 +10,18 @@ from urllib.parse import urlsplit
 from pydantic import Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ahoy.runner import MAX_EXTRACT_TIMEOUT_S
+
 ProviderName = Literal["gemini", "mock"]
 GithubName = Literal["real", "mock"]
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
-# Later files win: backend/.env overrides the repo-root .env. Missing files are fine.
-_ENV_FILES = (_BACKEND_DIR.parent / ".env", _BACKEND_DIR / ".env")
+# The one .env file lives at the repo root. A missing file is fine.
+_ENV_FILES = (_BACKEND_DIR.parent / ".env",)
 
 
 def env_files() -> tuple[Path, ...] | None:
-    """The .env files to load; None (no file at all) when AHOY_NO_ENV_FILE=1 (the E2E run)."""
+    """The .env file to load; None (no file at all) when AHOY_NO_ENV_FILE=1 (the E2E run)."""
     return None if os.environ.get("AHOY_NO_ENV_FILE") == "1" else _ENV_FILES
 
 
@@ -59,6 +61,9 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash"  # 2.5-flash is closed to new keys (probe 2026-11-25)
     allowed_models: str | None = None
     trusted_proxy_ips: str | None = None
+    # Built frontend served from the API origin. `ahoy serve` defaults it to <repo>/frontend/dist;
+    # a missing directory means API only.
+    frontend_dist_dir: str | None = None
     repo_cache_dir: str = ".repo-cache"
     repo_cache_max_gb: float = 20.0
     git_history_depth: int = 20
@@ -67,9 +72,19 @@ class Settings(BaseSettings):
     user_max_running_steps: int = Field(default=2, ge=1)
     user_max_daily_steps: int = Field(default=200, ge=1)
     user_max_sessions: int = Field(default=50, ge=1)
+    # Whole-fetch limit for a Link source (spec/sources.md -> Fetching a URL).
+    fetch_timeout_s: float = Field(default=30.0, gt=0)
     ahoy_sandbox_runtime: str | None = None
     # Tag of the image built from runner/Dockerfile (default ahoy-sandbox:local).
     ahoy_sandbox_image: str | None = None
+    # Tag of the image built from runner/extract.Dockerfile (default ahoy-extract:local).
+    ahoy_extract_image: str | None = None
+    # Document store root (spec/sources.md -> Document store); the runner mounts files from it.
+    doc_store_dir: str = ".doc-store"
+    # Wall-clock limit of one extraction container (spec/sources.md -> Sources).
+    extract_timeout_s: float = Field(default=60.0, gt=0, le=MAX_EXTRACT_TIMEOUT_S)
+    # Extractions one backend process runs at once (the rest wait their turn).
+    extract_concurrency: int = Field(default=2, ge=1, le=8)
     runner_socket: str | None = None
 
     _key_from_file: SecretStr | None = PrivateAttr(default=None)

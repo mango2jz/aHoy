@@ -1,6 +1,6 @@
 # Spec: aHoy — a steerable agent harness
 
-Status: v6.1, approved 2026-12-02 (v6.0 earlier the same day; v5.1 before it; v4 on 2026-11-24)
+Status: v6.2, approved 2026-12-08 (v6.1 and v6.0 on 2026-12-02)
 Date: 2026-12-02
 Research basis: [`docs/research/epistemic-framework.md`](docs/research/epistemic-framework.md). Where this spec cites "R§n" or "In", it means that note's section n or design inference n.
 
@@ -19,7 +19,7 @@ This file is the **core**: the objective, decisions D1–D24, the architecture i
 | [claims.md](spec/claims.md) | Intake and Overview steps, claims, status derivation, checks, knowledge map | [tasks/claims.md](tasks/claims.md) |
 | [platform.md](spec/platform.md) | Deployment notes, privacy and secrets, tech stack, commands, project structure, code style, E2E, coverage | [tasks/platform.md](tasks/platform.md) |
 
-History and open choices: [changelog.md](spec/changelog.md) (what changed in v5–v6.1) and [open-questions.md](spec/open-questions.md) (Open Questions 1–17).
+History and open choices: [changelog.md](spec/changelog.md) (what changed in v5–v6.2) and [open-questions.md](spec/open-questions.md) (Open Questions 1–17).
 
 **Phase brief = this core + 1–3 slices.** An agent working on a task reads the core, the slice named by its plan file, and the slices that file lists under "Often read with". Nothing else.
 
@@ -52,7 +52,7 @@ History and open choices: [changelog.md](spec/changelog.md) (what changed in v5�
 | D6 | **Local models (Ollama, ≤10B) come later.** The provider interface and the JSON-action protocol are built so Ollama can plug in without changing the harness. | User |
 | D7 | ~~One user, one machine~~ → **Many users, each signed in with GitHub.** Every session has exactly one owner. *(revised v5)* | User |
 | D8 | ~~The first target is small to medium repos~~ → **Bounded sources.** Repos: ≤500 source files, ≤200 MB checkout. Documents: ≤20 MB, ≤300 pages, ≤1.5 M extracted characters, and at least 500 characters of extractable text. Larger sources are refused at session creation with a clear message. *(revised v6)* | User + Claude |
-| D9 | **A step runs until it delivers one valid waypoint**, meaning a validated block of knowledge that answers the steer (an Intake step delivers an intake node instead; any step can end in an error node). It never stops partway to ask. *(v6: intake node added)* | User |
+| D9 | **A step runs to completion without stopping to ask.** It records one terminal node: a valid waypoint that answers the steer, an intake node for a successful Intake, or an error node for a failure. The canvas draws only root, intake and waypoint nodes. Error, tool and blocked nodes are still recorded. A failed step surfaces as a failure notice. *(presentation revised v6.2)* | User |
 | D10 | ~~The wheel shows the fixed verbs plus 0–4 model moves~~ → **The first ring shows only fixed verbs. The model's suggestions (0–5 directions) live in the Explore… ring** (D24). It never forces filler. *(revised v6.1)* | User + Claude |
 | D11 | **The command mode is a per-user setting, separate from the wheel**, like Claude Code's permission modes. The default is **Safe** (block and continue). See "Command modes". *(v5: per-user instead of global)* | User + Claude |
 | D12 | **`GEMINI_API_KEY` is a server secret**, injected from the host's secret store as an environment variable. Only the backend process reads it. It never reaches the browser, the sandbox, the database or logs. Users do not bring their own key in the MVP. *(revised v5)* | User + Claude |
@@ -86,7 +86,7 @@ The tree is organised around the **known/unknown framework**:
 
 The work of a session is to move items upward and leftward in that grid: name the hidden (bottom row → known unknowns), then test it (known unknowns → validated known knowns).
 
-### The core idea: branch from any node
+### The core idea: branch from any waypoint
 
 ```
             ┌──► [second-a] "What is a list?"
@@ -115,8 +115,8 @@ The root of every tree is `root → intake → overview`. Branching starts at th
    → Overview step, written for what the captain declared
    → Overview waypoint (+ 0–5 Explore… directions)       ← stopping point
        hold → wheel → steer → model works autonomously: reads, searches, runs commands
-       the current mode allows (each call = a route dot; refused commands = grey "blocked"
-       dots, the step continues) → new waypoint (+ 0–5 Explore… directions)   ← stopping point
+       the current mode allows → new waypoint (+ 0–5 Explore… directions)   ← stopping point
+       the waypoint panel lists the tool and blocked calls
 ```
 
 Quiz answers and "Explain it back" texts are steers, entered after a node has landed, exactly like a Custom… instruction. No step ever waits for them.
@@ -207,7 +207,7 @@ Deployment, extraction and runner details: [platform.md](spec/platform.md), [sou
 - **All agent logic lives in the Python backend.** The frontend only renders and calls the API; it may hide controls but never decides access.
 - **Pydantic models are the single source of truth.** TypeScript types are generated (`npm run gen:types`), never hand-written; SQLAlchemy models mirror the Pydantic ones.
 - All `/api/*` routes need a valid session cookie (else 401) and go through `authorize`. State-changing routes need the CSRF checks. Every access to a session, its nodes, files, document, claims or events goes through `authorize()`.
-- **A step never pauses to ask the captain** (D9). It ends in exactly one waypoint, intake or error node, and its `steps` row closes in the same transaction.
+- **A step never pauses to ask the captain** (D9). It records exactly one terminal node (waypoint, intake or error) and closes its `steps` row in the same transaction. The canvas draws only root, intake and waypoint nodes. Error, tool and blocked nodes remain in the record. A failed step surfaces as a failure notice.
 - **A node's context is built only from its own root path.** Sibling branches never leak into it; claim status is derived from on-path events only (D20, D22).
 - **Graph nodes, claims, claim events and documents are append-only**, enforced by Postgres grants. Only whole sessions or whole accounts are removed, through `purge_sessions()`.
 - **Every steer is a `steps` row**; nodes carry `step_id`. A step runs with the session owner's policy, captured at admission.
@@ -297,6 +297,12 @@ class Step(BaseModel):                    # one steer → one step; the only mut
     started_at: datetime | None = None
     closed_at: datetime | None = None
 
+class StepDismissal(BaseModel):           # table step_dismissals; append-only
+    session_id: UUID
+    step_id: UUID                        # primary key
+    dismissed_by: UUID                   # session owner
+    created_at: datetime
+
 class GraphNode(BaseModel):
     id: UUID
     session_id: UUID
@@ -341,6 +347,7 @@ class ClaimEvent(BaseModel):              # table claim_events; append-only
 Other tables: `webhook_deliveries` (delivery id, received_at) for deduplication.
 
 - **Steps:** two partial unique indexes allow at most one Intake and one Overview step per session in `queued`, `running` or `done` (see "Session creation"). `frame_claim_ids` is set once, in the same update that marks the step `running`. `answers` keeps grading inputs through replay and restart.
+- **Step dismissals:** `(session_id, step_id)` references the step in that session, and `dismissed_by` references `users`. A dismissal is immutable. The `steps` lifecycle grants are unchanged.
 - **Alias numbers:** `claims.alias_no` is assigned in the inserting transaction as one more than the session's current maximum, with a unique index on `(session_id, alias_no)`; on a unique violation the insert is retried. A number is stored, so it never shifts when claims commit out of order.
 - **Key-point claims:** a unique index on `claims(origin_node_id, key_point_index)` (see "Claims").
 - `graph_nodes` CHECK constraints: the `intake` kind must carry `intake` and nothing else, like every other kind and its payload.
@@ -352,14 +359,14 @@ Other tables: `webhook_deliveries` (delivery id, received_at) for deduplication.
 | Role | Used by | Rights |
 |---|---|---|
 | `ahoy_owner` | Alembic only (`MIGRATION_DATABASE_URL`) | Owns every table; runs migrations |
-| `ahoy_app` | The backend (`DATABASE_URL`) | `SELECT, INSERT` on `graph_nodes`, `steps`, `sessions`, `documents`, `claims`, `claim_events`; `SELECT, INSERT, DELETE` on `users`, `github_tokens`, `auth_sessions`, `webhook_deliveries`; **column-level** `UPDATE` only: `steps(status, started_at, closed_at, frame_claim_ids)`, `sessions(status, status_reason, shared, goal, intake_submitted_at)`, `users(github_login, avatar_url, settings, private_repo_notice_ack_at, document_notice_ack_at)`, `github_tokens(access/refresh _enc, _nonce, _expires_at)`, `auth_sessions(last_seen_at)`; no `UPDATE` on `webhook_deliveries`; `EXECUTE` on `purge_sessions` |
-| `ahoy_purge` | Nobody logs in as it (`NOLOGIN`) | Owns `purge_sessions()`; `SELECT, DELETE` on `graph_nodes`, `steps`, `sessions`, `documents`, `claims`, `claim_events` (a filtered `DELETE` needs `SELECT` on the columns it reads); `UPDATE (status)` on `sessions`, used only so the function can take `FOR UPDATE` row locks that wait for in-flight node inserts (it never updates) |
+| `ahoy_app` | The backend (`DATABASE_URL`) | `SELECT, INSERT` on `graph_nodes`, `steps`, `step_dismissals`, `sessions`, `documents`, `claims`, `claim_events`; `SELECT, INSERT, DELETE` on `users`, `github_tokens`, `auth_sessions`, `webhook_deliveries`; **column-level** `UPDATE` only: `steps(status, started_at, closed_at, frame_claim_ids)`, `sessions(status, status_reason, shared, goal, intake_submitted_at)`, `users(github_login, avatar_url, settings, private_repo_notice_ack_at, document_notice_ack_at)`, `github_tokens(access/refresh _enc, _nonce, _expires_at)`, `auth_sessions(last_seen_at)`; no `UPDATE` on `webhook_deliveries`; `EXECUTE` on `purge_sessions` |
+| `ahoy_purge` | Nobody logs in as it (`NOLOGIN`) | Owns `purge_sessions()`; `SELECT, DELETE` on `graph_nodes`, `steps`, `step_dismissals`, `sessions`, `documents`, `claims`, `claim_events` (a filtered `DELETE` needs `SELECT` on the columns it reads); `UPDATE (status)` on `sessions`, used only so the function can take `FOR UPDATE` row locks that wait for in-flight node inserts (it never updates) |
 
 **Append-only is enforced by the database**, not only by code:
-- `ahoy_app` has no `UPDATE` or `DELETE` on `graph_nodes`, `claims`, `claim_events` or `documents`.
+- `ahoy_app` has no `UPDATE` or `DELETE` on `graph_nodes`, `step_dismissals`, `claims`, `claim_events` or `documents`. `purge_sessions()` deletes dismissals before their steps.
 - The only way to remove nodes is deleting a **whole session** (owner action) or a **whole account** (US13). Both call `purge_sessions(owner_id, session_ids)`: `SECURITY DEFINER`, owned by `ahoy_purge`, `SET search_path = pg_catalog, public, pg_temp`, `EXECUTE` revoked from `PUBLIC` and granted only to `ahoy_app`. It deletes only sessions whose `owner_id` matches, and deletes their `claim_events`, `claims` and `documents` rows before the sessions. The backend then deletes the purged sessions' document store directories. A single node, claim or claim event is never deleted or changed.
 
-A branch is just a new child of any existing node.
+A steer starts a new branch from an existing waypoint.
 
 ## Boundaries
 
@@ -413,11 +420,11 @@ Criteria 1 (real GitHub sign-in), 12 (real Gemini eval) and the real-Gemini half
 
 1. A new user can sign in with GitHub, install the App on one repo, pick it, and see an intake node with 5–12 claims with no further input; after submitting it (Skip included), an Overview waypoint (summary ≤150 words) arrives.
 2. **Branching:** two different steers from node X give two sibling children. Each child's prompt context contains X's root path and none of the sibling's content. This is verified by an integration test on the built context.
-3. **No mid-step stops:** every admitted step ends as exactly one waypoint, intake or error node, with zero prompts in between, in every mode, including when the sandbox, GitHub or Gemini fails.
+3. **No mid-step stops:** every admitted step records exactly one terminal node (waypoint, intake or error) with zero prompts in between, in every mode, including when the sandbox, GitHub or Gemini fails. The canvas draws only root, intake and waypoint nodes. Error, tool and blocked nodes are still recorded. A failed step surfaces as a failure notice.
 4. In Safe mode, `ls; rm -rf x`, `cat a | sh`, `echo $(whoami)`, `cat .env`, `find . -exec sh {} \;`, `rg --pre sh x` and `git show HEAD:.env` are blocked and never executed. In Read-only mode every shell call is blocked. In Auto mode, `cat .env` is blocked by name, and no denylisted file exists in the working tree to read. Each case has a test. (Committed history is not filtered; see "Command modes".)
 5. "Allow blocked…" runs the exact blocked command once, in a new child step, with `approved_by` set to the owner.
-6. Route dots appear in the UI within 1 s of the tool finishing on the backend (asserted in the branching E2E with the mock provider).
-7. Holding a node for ≥300 ms opens the wheel. Releasing on a wedge creates exactly one child. Esc cancels with no side effects.
+6. The pending mark appears on the parent within 1 s of step admission. The waypoint panel lists the tool and blocked calls when the waypoint lands (asserted in the branching E2E with the mock provider).
+7. Holding a waypoint for ≥300 ms opens the wheel. Releasing on a wedge creates exactly one child. Esc cancels with no side effects.
 8. **Authorization:** the authz sweep passes: no route returns another user's unshared session data or any data of another user's document session; viewers cannot steer, share or delete; every `/api/*` route gets 401 when signed out; every state-changing route gets 403 cross-origin or without the CSRF header.
 9. **Revocation:** after a user loses GitHub read access to a repo, every session on that repo returns 404 to them within 5 minutes (immediately when the webhook arrives), and open live views close within 60 s. Turning sharing off closes viewers' live views immediately.
 10. **Secrets:** a test scan of DB rows, logs, SSE payloads, API responses and the sandbox environment after a full E2E run finds no GitHub token, cookie value or API key.

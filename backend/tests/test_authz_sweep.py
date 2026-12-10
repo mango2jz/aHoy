@@ -10,21 +10,26 @@
     not_shared_viewer  bob, on alice's unshared session
     stranger           mallory (cannot read the private repo), on alice's unshared session
 
+Document sessions (T46): every SWEEP_TABLE entry answers 404 to bob and to mallory on
+alice's document session, with zero mock-GitHub calls during those requests.
+
 Path parameters are filled by name (FILL_RULES): `id`/`session_id` -> the session,
-`step_id` -> a closed (interrupted) step of it, `node_id` -> its root node, `parent_id`
-(JSON bodies) -> that step's error node, which can be steered. A parameter without a rule fails with
-"add a fill rule". A route added without an entry fails
+`step_id` -> a failed (interrupted) step of it, steered from a waypoint, `node_id` -> its
+root node, `parent_id` (JSON bodies) -> that waypoint, which can be steered. A parameter
+without a rule fails with "add a fill rule". A route added without an entry fails
 `test_every_id_route_has_a_sweep_entry`. Test-only apps
 with dummy routes prove that mechanism and that entries are really exercised.
 """
 
+import inspect
 import re
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -40,11 +45,11 @@ from ahoy.auth.sessions import DB, AuthState
 from ahoy.authz import Action
 from ahoy.config import Settings
 from ahoy.github.repo_cache import RepoCache
-from ahoy.harness.schemas import Session
+from ahoy.harness.schemas import GraphNode, KeyPoint, Session, Waypoint
 from ahoy.store import auth as auth_store
 from ahoy.store import repo
 from ahoy.store.models import GraphNodeRow, StepRow
-from conftest import MakeSession, SameSession, SignUp
+from conftest import MakeDocSession, MakeSession, SameSession, SignUp
 
 ORIGIN = "http://127.0.0.1:5173"
 CSRF = {"Origin": ORIGIN, "X-Ahoy-CSRF": "1"}
@@ -58,7 +63,7 @@ FILL_RULES = {
     "session_id": "session",
     "step_id": "step",
     "node_id": "node",
-    "parent_id": "parent",  # a steerable (error) node: the closed step's final node
+    "parent_id": "parent",  # a steerable node: the waypoint the failed step steered from
 }
 ANY_ID = "00000000-0000-4000-8000-000000000000"
 SWEEP_FILE = "README.md"  # in the snapshot seeded for every sweep session (seed_snapshot)
@@ -88,6 +93,36 @@ SWEEP_TABLE: dict[tuple[str, str], Expect] = {
         not_shared_viewer=404,
         query={"path": SWEEP_FILE},
     ),
+    ("/api/sessions/{id}/document", "GET"): Expect(
+        owner=422,
+        shared_viewer=422,
+        stranger=404,
+        not_shared_viewer=404,
+        query={"section": "s1"},
+    ),
+    ("/api/sessions/{id}/claims", "GET"): Expect(
+        owner=200,
+        shared_viewer=200,
+        stranger=404,
+        not_shared_viewer=404,
+        query={"node_id": "{node_id}"},
+    ),
+    ("/api/sessions/{id}/coverage", "GET"): Expect(
+        owner=200,
+        shared_viewer=200,
+        stranger=404,
+        not_shared_viewer=404,
+        query={"node_id": "{node_id}"},
+    ),
+    ("/api/sessions/{id}/intake", "POST"): Expect(
+        owner=409, shared_viewer=403, stranger=404, not_shared_viewer=404, json={}
+    ),
+    ("/api/sessions/{id}/intake/retry", "POST"): Expect(
+        owner=409, shared_viewer=403, stranger=404, not_shared_viewer=404
+    ),
+    ("/api/sessions/{id}/overview/retry", "POST"): Expect(
+        owner=409, shared_viewer=403, stranger=404, not_shared_viewer=404
+    ),
     ("/api/sessions/{id}/steer", "POST"): Expect(
         owner=201,
         shared_viewer=403,
@@ -97,6 +132,12 @@ SWEEP_TABLE: dict[tuple[str, str], Expect] = {
     ),
     ("/api/steps/{step_id}/events", "GET"): Expect(
         owner=200, shared_viewer=200, stranger=404, not_shared_viewer=404
+    ),
+    ("/api/sessions/{id}/steps/{step_id}/dismiss", "POST"): Expect(
+        owner=204, shared_viewer=403, stranger=404, not_shared_viewer=404
+    ),
+    ("/api/sessions/{id}/steps/{step_id}/retry", "POST"): Expect(
+        owner=201, shared_viewer=403, stranger=404, not_shared_viewer=404
     ),
     ("/api/sessions/{id}/sharing", "PUT"): Expect(
         owner=200,
@@ -245,21 +286,60 @@ async def _fill(
             root = (await repo.load_nodes(db, session.id))[0]
             ids["node"] = str(root.id)
         if kind in ("step", "parent") and "step" not in ids:
+            waypoint = await _waypoint(db, session)
             step = await repo.create_step(
                 db,
                 session_id=session.id,
-                parent_node_id=None,
+                parent_node_id=waypoint.id,
                 steered_by=session.owner_id,
-                wedge="overview",
+                wedge="deeper",
                 instruction="sweep",
                 mode="safe",
                 provider="mock",
                 model="mock",
             )
-            # Closed, so its event stream ends after the replay.
-            _step, error = await repo.mark_interrupted(db, step.id)
-            ids["step"], ids["parent"] = str(step.id), str(error.id)
+            # Closed (failed), so its event stream ends after the replay and it can be
+            # dismissed or retried.
+            await repo.mark_interrupted(db, step.id)
+            ids["step"], ids["parent"] = str(step.id), str(waypoint.id)
     return PATH_PARAM.sub(lambda m: ids[FILL_RULES[m.group(1)]], path)
+
+
+async def _waypoint(db: AsyncSession, session: Session) -> GraphNode:
+    """An Overview step closed with a waypoint off the root (not run)."""
+    root = (await repo.load_nodes(db, session.id))[0]
+    step = await repo.create_step(
+        db,
+        session_id=session.id,
+        parent_node_id=None,
+        steered_by=session.owner_id,
+        wedge="overview",
+        instruction="sweep",
+        mode="safe",
+        provider="mock",
+        model="mock",
+    )
+    waypoint = Waypoint(
+        title="t",
+        summary="s",
+        key_points=[KeyPoint(text="a."), KeyPoint(text="b.")],
+        refs=[],
+        next_moves=[],
+        confidence="low",
+    )
+    node = GraphNode(
+        id=uuid4(),
+        session_id=session.id,
+        step_id=step.id,
+        parent_id=root.id,
+        kind="waypoint",
+        mode="safe",
+        waypoint=waypoint,
+        model="mock",
+        created_at=datetime.now(UTC),
+    )
+    _step, stored = await repo.close_step(db, step.id, "done", node)
+    return stored
 
 
 async def seed_snapshot(app: FastAPI, session: Session) -> None:
@@ -321,7 +401,15 @@ async def run_sweep(
                 extra: dict[str, Any] = {}
                 if expect.json is not None:
                     extra["json"] = await _fill_json(db, expect.json, session, made)
-                resp = await _send(client, method, url, headers=CSRF, params=expect.query, **extra)
+                params = (
+                    {
+                        key: await _fill(db, value, session, made)
+                        for key, value in expect.query.items()
+                    }
+                    if expect.query is not None
+                    else None
+                )
+                resp = await _send(client, method, url, headers=CSRF, params=params, **extra)
                 # A started step must not share the test's DB session with the next call.
                 runner = getattr(app.state, "runner", None)
                 if runner is not None:
@@ -386,6 +474,159 @@ async def test_sweep_table_entries_hold(
 ) -> None:
     sent = await run_sweep(app, db, make_session, SWEEP_TABLE)
     assert sent == 4 * len(SWEEP_TABLE)
+
+
+@pytest.mark.db
+async def test_repo_stranger_cannot_read_shared_claims_or_coverage(
+    app: FastAPI, db: AsyncSession, make_session: MakeSession
+) -> None:
+    async with AsyncExitStack() as stack:
+        alice, mallory = [await _signed_in(stack, app, name) for name in ("alice", "mallory")]
+        me = (await alice.get("/api/me")).json()
+        owner = await auth_store.get_user(db, UUID(me["id"]))
+        assert owner is not None
+        session = await make_session(owner, shared=True)
+        await seed_snapshot(app, session)
+        root = (await repo.load_nodes(db, session.id))[0]
+        for resource in ("claims", "coverage"):
+            response = await mallory.get(
+                f"/api/sessions/{session.id}/{resource}", params={"node_id": str(root.id)}
+            )
+            assert response.status_code == 404
+
+
+@pytest.mark.db
+async def test_failed_step_actions_refused_without_mutation(
+    app: FastAPI, db: AsyncSession, make_session: MakeSession
+) -> None:
+    """Dismiss and Retry: 403 for a viewer, 404 for a stranger and for a step of another
+    session (even the owner's); nothing is written on any refusal."""
+    made: dict[UUID, dict[str, str]] = {}
+    async with AsyncExitStack() as stack:
+        alice, bob, mallory = [
+            await _signed_in(stack, app, name) for name in ("alice", "bob", "mallory")
+        ]
+        owner = await auth_store.get_user(db, UUID((await alice.get("/api/me")).json()["id"]))
+        assert owner is not None
+        shared = await make_session(owner, shared=True)
+        other = await make_session(owner, shared=True)
+        await _fill(db, "/{step_id}", shared, made)
+        foreign = (await _fill(db, "/{step_id}", other, made)).lstrip("/")
+        step = made[shared.id]["step"]
+        before = {s: await repo.session_steps(db, s) for s in (shared.id, other.id)}
+        for action in ("dismiss", "retry"):
+            cases = (
+                (bob, step, 403),
+                (mallory, step, 404),
+                (alice, foreign, 404),  # another session's step: mismatched
+                (alice, ANY_ID, 404),  # no such step
+            )
+            for client, step_id, want in cases:
+                url = f"/api/sessions/{shared.id}/steps/{step_id}/{action}"
+                resp = await _send(client, "POST", url, headers=CSRF)
+                assert resp.status_code == want, f"{action} {step_id}: {resp.status_code}"
+        for sid in (shared.id, other.id):
+            assert await repo.session_steps(db, sid) == before[sid]
+            assert await repo.dismissed_step_ids(db, sid) == set()
+
+
+# --- document sessions (T46) ---------------------------------------------------------
+
+
+class GitHubCalls:
+    """Counts every call to the app's mock GitHub (one object is user and app client)."""
+
+    def __init__(self, app: FastAPI) -> None:
+        self.names: list[str] = []
+        gh = app.state.github_user
+        assert gh is app.state.github_app
+        for name in dir(gh):
+            method = getattr(gh, name)
+            if name.startswith("_") or not inspect.iscoroutinefunction(method):
+                continue
+            setattr(gh, name, self._counted(name, method))
+
+    def _counted(self, name: str, method: Any) -> Any:
+        async def call(*args: Any, **kw: Any) -> Any:
+            self.names.append(name)
+            return await method(*args, **kw)
+
+        return call
+
+
+@pytest.mark.db
+async def test_document_session_404_on_every_route_without_github(
+    app: FastAPI, db: AsyncSession, make_doc_session: MakeDocSession
+) -> None:
+    made: dict[UUID, dict[str, str]] = {}
+    sent = owner_gets = 0
+    async with AsyncExitStack() as stack:
+        alice, bob, mallory = [
+            await _signed_in(stack, app, name) for name in ("alice", "bob", "mallory")
+        ]
+        owner = await auth_store.get_user(db, UUID((await alice.get("/api/me")).json()["id"]))
+        assert owner is not None
+        calls = GitHubCalls(app)
+        for (path, method), expect in SWEEP_TABLE.items():
+            session = await make_doc_session(owner)
+            url = await _fill(db, path, session, made)
+            params = (
+                {key: await _fill(db, value, session, made) for key, value in expect.query.items()}
+                if expect.query is not None
+                else None
+            )
+            extra: dict[str, Any] = {}
+            if expect.json is not None:
+                extra["json"] = await _fill_json(db, expect.json, session, made)
+            for role, client in (("bob", bob), ("mallory", mallory)):
+                resp = await _send(client, method, url, headers=CSRF, params=params, **extra)
+                sent += 1
+                assert resp.status_code == 404, f"{method} {path} as {role}: {resp.status_code}"
+            if method == "GET":  # the 404s above are not just "every document is hidden"
+                owner_gets += 1
+                resp = await _send(alice, method, url, headers=CSRF, params=params)
+                assert resp.status_code != 404, f"{method} {path} as owner: 404"
+        assert calls.names == []
+    assert sent == 2 * len(SWEEP_TABLE)
+    assert owner_gets == sum(method == "GET" for _path, method in SWEEP_TABLE)
+
+
+@pytest.mark.db
+async def test_document_files_422_for_owner(
+    app: FastAPI, db: AsyncSession, make_doc_session: MakeDocSession
+) -> None:
+    async with AsyncExitStack() as stack:
+        alice = await _signed_in(stack, app, "alice")
+        owner = await auth_store.get_user(db, UUID((await alice.get("/api/me")).json()["id"]))
+        assert owner is not None
+        session = await make_doc_session(owner)
+        calls = GitHubCalls(app)
+        resp = await alice.get(f"/api/sessions/{session.id}/files", params={"path": SWEEP_FILE})
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"] == {"reason": "not_supported_for_documents"}
+        assert calls.names == []
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("shared", [True, False])
+async def test_document_sharing_422_for_owner_nothing_written(
+    app: FastAPI, db: AsyncSession, make_doc_session: MakeDocSession, shared: bool
+) -> None:
+    async with AsyncExitStack() as stack:
+        alice, bob = [await _signed_in(stack, app, name) for name in ("alice", "bob")]
+        owner = await auth_store.get_user(db, UUID((await alice.get("/api/me")).json()["id"]))
+        assert owner is not None
+        session = await make_doc_session(owner)
+        url = f"/api/sessions/{session.id}/sharing"
+        calls = GitHubCalls(app)
+        resp = await alice.put(url, headers=CSRF, json={"shared": shared})
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"] == {"reason": "sharing_not_supported"}
+        resp = await bob.put(url, headers=CSRF, json={"shared": shared})
+        assert resp.status_code == 404
+        assert calls.names == []
+    stored = await repo.get_session(db, session.id)
+    assert stored is not None and stored.shared is False
 
 
 # --- the mechanism, proved on test-only routes ----------------------------------------
@@ -489,8 +730,10 @@ async def test_fill_by_param_name(
     assert sid == same == str(session.id)
     root = (await repo.load_nodes(db, session.id))[0]
     assert node_id == str(root.id) and root.kind == "root"
-    steps = await repo.session_steps(db, session.id)
-    assert [str(s.id) for s in steps] == [step_id] and steps[0].status == "interrupted"
+    steps = {str(s.id): s for s in await repo.session_steps(db, session.id)}
+    assert len(steps) == 2 and steps[step_id].status == "interrupted"
+    parent = await repo.get_node(db, steps[step_id].parent_node_id or root.id)
+    assert parent is not None and parent.kind == "waypoint"
 
 
 def test_stale_entry_fails(app: FastAPI) -> None:

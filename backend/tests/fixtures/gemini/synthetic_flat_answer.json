@@ -5,7 +5,7 @@
       "content": {
         "parts": [
           {
-            "text": "{\"action\": \"answer\", \"answer\": {\"title\": \"main.py greets the captain\", \"summary\": \"`main.py` prints a greeting built by `util.greet`.\", \"key_points\": [\"main() calls greet with the name captain.\", \"The module runs main() only when executed directly.\"], \"code_refs\": [{\"path\": \"main.py\", \"start_line\": 3, \"end_line\": 7, \"note\": \"entry point\"}], \"next_moves\": [{\"label\": \"Read util\", \"instruction\": \"Explain how util.greet builds the text\"}], \"confidence\": \"high\"}, \"tool\": null}"
+            "text": "{\"action\": \"answer\", \"answer\": {\"title\": \"main.py greets the captain\", \"summary\": \"`main.py` prints a greeting built by `util.greet`.\", \"key_points\": [{\"text\": \"main() calls greet with the name captain.\", \"ref_ids\": [0]}, {\"text\": \"The module runs main() only when executed directly.\", \"ref_ids\": []}], \"refs\": [{\"kind\": \"code\", \"path\": \"main.py\", \"start_line\": 3, \"end_line\": 7, \"note\": \"entry point\", \"section_id\": null, \"start_par\": null, \"end_par\": null, \"quote\": null}], \"assumptions\": [], \"open_questions\": [], \"next_moves\": [{\"label\": \"Read util\", \"instruction\": \"Explain how util.greet builds the text\", \"target\": \"goal\"}], \"confidence\": \"high\"}, \"tool\": null}"
           }
         ],
         "role": "model"

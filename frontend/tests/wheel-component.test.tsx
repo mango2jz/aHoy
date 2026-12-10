@@ -8,6 +8,7 @@ const C = { x: 500, y: 400 }
 const moves = [1, 2, 3, 4, 5, 6].map((i) => ({
   label: `Direction number ${i} is long`,
   instruction: `Full instruction ${i}`,
+  target: 'goal' as const,
 }))
 
 function setup(over: Partial<WheelProps> = {}) {
@@ -73,7 +74,7 @@ describe('Wheel', () => {
     expect(onChoose).toHaveBeenCalledWith(expect.objectContaining({ wedge: 'deeper' }))
   })
 
-  it('Explore… shows at most 5 directions; Enter on the 2nd sends explore; Esc steps back, then cancels', () => {
+  it('Explore… shows at most 5 directions; Enter on the 2nd sends explore', () => {
     const { onChoose, onCancel } = setup()
     key('ArrowRight')
     key('Enter')
@@ -83,15 +84,9 @@ describe('Wheel', () => {
     expect(screen.getByText('Proposed by the crew for this waypoint')).toBeTruthy()
     key('ArrowRight')
     expect(screen.getByRole('status').textContent).toBe('Full instruction 2')
-    key('Escape')
-    expect(screen.queryByText(/Direction number/)).toBeNull()
-    expect(onCancel).not.toHaveBeenCalled()
-    key('Escape')
-    expect(onCancel).toHaveBeenCalledTimes(1)
-    key('Enter')
-    key('ArrowRight')
     key('Enter')
     expect(onChoose).toHaveBeenCalledWith({ wedge: 'explore', instruction: 'Full instruction 2' })
+    expect(onCancel).not.toHaveBeenCalled()
   })
 
   it('Custom…: refuses empty, submits trimmed text, Esc returns to the wheel', () => {
@@ -132,18 +127,27 @@ describe('Wheel', () => {
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
 
-  it('pointer: crossing the Explore… edge opens the ring and releasing on a direction chooses it', () => {
-    const { onChoose } = setup({ openedBy: 'pointer' })
-    ptr('pointermove', 120, -120) // NE, r ~ 170
-    ptr('pointermove', 140, -140) // r ~ 198, beyond R_OUT
-    expect(screen.getAllByRole('menuitem').some((e) => e.hasAttribute('data-direction'))).toBe(true)
-    // direction 2 of 5 spans 45 +/- 90 + 36..72 => -45+36 = -9..27 deg from top; use 10 deg at r 220
-    const r = 220
-    const deg = (10 * Math.PI) / 180
-    ptr('pointermove', r * Math.sin(deg), -r * Math.cos(deg))
-    expect(screen.getByRole('status').textContent).toBe('Full instruction 2')
-    ptr('pointerup', r * Math.sin(deg), -r * Math.cos(deg))
-    expect(onChoose).toHaveBeenCalledWith({ wedge: 'explore', instruction: 'Full instruction 2' })
+  it('pointer: resting on Explore… opens the ring and releasing on a direction chooses it', () => {
+    vi.useFakeTimers()
+    try {
+      const { onChoose } = setup({ openedBy: 'pointer' })
+      ptr('pointermove', 80, -80) // NE slot
+      act(() => {
+        vi.advanceTimersByTime(260)
+      })
+      expect(screen.getAllByRole('menuitem').some((e) => e.hasAttribute('data-direction'))).toBe(
+        true,
+      )
+      // direction 2 of 5 is centred at 45 deg clockwise from the top; r 220 is inside the ring
+      const r = 220
+      const deg = (45 * Math.PI) / 180
+      ptr('pointermove', r * Math.sin(deg), -r * Math.cos(deg))
+      expect(screen.getByRole('status').textContent).toBe('Full instruction 2')
+      ptr('pointerup', r * Math.sin(deg), -r * Math.cos(deg))
+      expect(onChoose).toHaveBeenCalledWith({ wedge: 'explore', instruction: 'Full instruction 2' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('pointer: resting 250 ms on Explore… opens the ring; release there keeps it open', () => {

@@ -8,7 +8,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 ## Phase 8: v6: sources and known knowns
 
-- [ ] **T43: SSRF-safe fetcher** ⚠
+- [x] **T43: SSRF-safe fetcher** ⚠
   - **Acceptance:**
     - `sources/fetch.py` follows SPEC → Fetching a URL: http/https on ports 80/443 only, no `user:pass@`; one resolution, every address unwrapped (IPv4-mapped), NAT64 and 6to4 refused, and every address `is_global` and not multicast, else `url_not_public`; the request goes to the checked IP with the host in `Host` and as SNI, certificate verified against the host; `trust_env=False`; at most 3 redirects, each re-checked; 10 s connect and a 30 s `asyncio.timeout` around the whole fetch; `Accept-Encoding: identity` and a 20 MB cap on decoded bytes; the SPEC's request headers, no cookies or auth; the arXiv `abs` → `pdf` rewrite; type sniffed from the first bytes.
     - The URL never appears in logs or error messages: `httpx`/`httpcore` loggers at `WARNING`, errors re-raised `from None`, logs record source kind and host only.
@@ -18,7 +18,8 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/sources/fetch.py`, `BT/test_fetch.py` (edit: logger levels in `B/logging.py`)
   - **Deps:** T21 · **Size:** S
 
-- [ ] **T44: `ahoy-extract` image and extraction** ⚠
+- [x] **T44: `ahoy-extract` image and extraction** ⚠
+  - (deviation: pypdf default mode kept, so a PDF yields about one paragraph per page))
   - **Acceptance:**
     - `runner/extract.Dockerfile`: a pinned image with Python, `trafilatura` and `pypdf` only. The entry point turns `/in` into `ExtractedDocument` JSON on stdout (≤30 MB): HTML sections split at `h1`–`h3` with `s0` before the first heading; PDF one section per page (`p1`…), paragraphs split on blank lines after line-joining.
     - The runner's fourth call `extract(session_id, original_path)` starts one container with the shell sandbox's flags (`--network none`, non-root, read-only root, env only `PATH` and `LANG`, `--memory 1g`, `--cpus 1`, gVisor in prod and CI), mounts only the original read-only at `/in`, and kills it after 60 s wall clock.
@@ -28,7 +29,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `runner/extract.Dockerfile`, `B/extract/main.py`, `B/runner/server.py`, `B/sources/extract.py`, `BT/test_extract.py` (edits: `B/runner/docker.py`, `B/sandbox/runner_client.py`, CI sandbox job)
   - **Deps:** T24, T40 · **Size:** M
 
-- [ ] **T47: Document tools and doc-ref checks**
+- [x] **T47: Document tools and doc-ref checks**
   - **Acceptance:**
     - `outline()`, `read_section(section_id, start_par=1)` (≤12 000 characters, paragraphs prefixed `¶n`) and `search(query)` (literal, case-insensitive, ≤50 hits as `section_id ¶n: …snippet…`) run in the backend against `extracted.json`.
     - The tool set is chosen by the session's source kind; a document step that calls `shell` (or any tool outside its set) fails validation. Document steps record `mode = "read_only"` and never start a sandbox container.
@@ -37,7 +38,8 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/sources/doc_tools.py`, `B/harness/loop.py`, `BT/test_doc_tools.py`, `BT/test_docref.py`
   - **Deps:** T41, T44 · **Size:** M
 
-- [ ] **T45: Document store, Link and Upload sessions, document notice** ⚠
+- [x] **T45: Document store, Link and Upload sessions, document notice** ⚠
+  - (deviation: mock fetcher is tied to `--github mock`; owner/kind is enforced by the `complete_document` guard, not a composite FK or migration; `source_url`/`final_url` live on the `documents` row))
   - **Acceptance:**
     - `POST /api/sessions {source}` takes the repo or Link source; `POST /api/sessions/upload` takes one multipart PDF `file`. Link and Upload: 409 `document_notice_required` until `POST /api/me/document-notice`; then the session limit and "at least 2 steps left today" (429 `quota_exceeded`, nothing created) — both before an upload body is read; then the `Session` (`preparing`) row only, 201 (no `documents` row yet). The repo route also gets the 2-steps check.
     - Uploads: PDF by `%PDF-` magic bytes only; the 20 MB cap enforced by the app while streaming into `${DOC_STORE_DIR}/.incoming/<random>/`, renamed to `<session_id>/` after the session row commits, deleted on failure; file name stripped of path parts and control characters, ≤200 characters, display only.
@@ -48,7 +50,8 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/sources/store.py`, `B/sources/upload.py`, `B/api/sessions.py`, `B/api/me.py`, `BT/test_api_documents.py` (wiring: `python-multipart` in `pyproject.toml`, `DOC_*`/`FETCH_TIMEOUT_S`/`EXTRACT_TIMEOUT_S` in `B/config.py` and `.env.example`, the 21 MB upload-route limit in `deploy/Caddyfile`, sweep rows)
   - **Deps:** T43, T44, T46, T47, T48, T29 · **Size:** M
 
-- [ ] **T53: Intake panel, source tabs, document notice**
+- [x] **T53: Intake panel, source tabs, document notice**
+  - (deviation: the "Reading title…" status is dropped: the title exists only after extraction))
   - **Acceptance:**
     - Home: "New session" has Repo, Link and Upload tabs; Link shows "Fetching `host`…" then "Reading *title*…"; refusals show their reason; a 409 `document_notice_required` shows the document notice, and acknowledging retries. The session list shows the source-kind icon and title and host or file name for documents.
     - Intake panel: title, summary, claims with a three-way toggle (none selected) and a load-bearing marker; only touched toggles are sent; "Add a claim" (≤10, own toggle), goal, Start and Skip; Retry with the reason when the Intake or Overview step failed.
@@ -58,7 +61,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `F/home/source-tabs.tsx`, `F/intake/intake-panel.tsx`, `frontend/tests/intake.test.ts` (edits: `F/graph/to-elements.ts`, `F/home/session-list.tsx`)
   - **Deps:** T45, T49 · **Size:** M
 
-- [ ] **T54: Document API and text viewer** ⚠
+- [x] **T54: Document API and text viewer** ⚠
   - **Acceptance:**
     - `GET /api/sessions/{id}/document?section=&start=&end=` serves extracted text for document sessions through `authorize`; the original file is never served.
     - The text viewer renders the text as **plain text** (never markdown or HTML) with the quoted passage highlighted; "Open original" links to `final_url` with `rel="noopener noreferrer nofollow"` for Link sessions only.

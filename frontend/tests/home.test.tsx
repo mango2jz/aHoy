@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app/app'
+import { SessionList, type SessionOut } from '../src/home/session-list'
 
 const fetchMock = vi.fn<typeof fetch>()
 const assign = vi.fn()
@@ -35,6 +36,7 @@ const session = {
   id: 's1',
   repo_id: 7,
   repo_full_name: 'fixture/demo',
+  source_kind: 'github_repo',
   ref: 'main',
   commit_sha: 'abcdef1234567890',
   created_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
@@ -139,7 +141,9 @@ describe('repo picker', () => {
     await openPicker()
     await pickRepo()
     await waitFor(() => expect(push).toHaveBeenCalledWith(null, '', '/s/new1'))
-    expect(JSON.parse(calls('POST', '/api/sessions')[0]!.body as string)).toEqual({ repo_id: 7 })
+    expect(JSON.parse(calls('POST', '/api/sessions')[0]!.body as string)).toEqual({
+      source: { kind: 'github_repo', repo_id: 7 },
+    })
   })
 
   it('shows a 429 message inline, or a fallback sentence per reason', async () => {
@@ -285,5 +289,55 @@ describe('sign-in and sign-out', () => {
       fireEvent.mouseDown(document.body)
       expect(screen.queryByRole('menu')).toBeNull()
     })
+  })
+})
+
+describe('session list document names', () => {
+  const base = {
+    repo_id: null,
+    repo_full_name: null,
+    ref: null,
+    commit_sha: null,
+    private: true,
+    shared: false,
+    status_reason: null,
+    created_at: '2026-01-01T00:00:00Z',
+    owner: 'alice',
+    doc_title: null,
+    doc_host: null,
+    doc_file_name: null,
+  }
+  it('shows title · host for Link, the file name for Upload, and a plain reason on failure', () => {
+    const sessions: SessionOut[] = [
+      {
+        ...base,
+        id: 'l',
+        source_kind: 'web_url',
+        status: 'ready',
+        doc_title: 'Field notes',
+        doc_host: 'example.com',
+      },
+      {
+        ...base,
+        id: 'u',
+        source_kind: 'upload_pdf',
+        status: 'ready',
+        doc_title: 'A paper',
+        doc_file_name: 'notes.pdf',
+      },
+      {
+        ...base,
+        id: 'f',
+        source_kind: 'web_url',
+        status: 'failed',
+        status_reason: 'fetch_failed',
+      },
+    ]
+    render(<SessionList sessions={sessions} onOpen={() => undefined} />)
+    const rows = screen.getAllByRole('listitem').map((li) => li.querySelector('.repo')!.textContent)
+    expect(rows).toEqual(
+      [' Field notes · example.com', ' notes.pdf', ' Link'].map((t) => t.replace(' ', ' ')),
+    )
+    expect(screen.getByText(/failed: The page couldn't be fetched/)).toBeTruthy()
   })
 })

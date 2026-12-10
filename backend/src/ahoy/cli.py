@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from ahoy.app import create_app
 from ahoy.config import ConfigError, GithubName, ProviderName, Settings
+from ahoy.static import with_default_dist
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -19,6 +20,11 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=4317)
     serve.add_argument("--provider", choices=["gemini", "mock"], default="gemini")
     serve.add_argument("--github", choices=["real", "mock"], default="real")
+    serve.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="bind address; 0.0.0.0 only inside a container behind the TLS proxy",
+    )
     serve.add_argument("--reload", action="store_true")
     return parser
 
@@ -28,7 +34,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     provider: ProviderName = args.provider
     github: GithubName = args.github
     try:
-        settings = Settings()
+        settings = with_default_dist(Settings())
         settings.validate_for(provider, github)
     except (ConfigError, ValidationError) as exc:
         print(f"ahoy: {exc}", file=sys.stderr)
@@ -39,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
         return 2
-    host = "127.0.0.1"
+    host: str = args.host
     # The app handles X-Forwarded-* itself (TRUSTED_PROXY_IPS) and writes its own request log
     # (no query strings), so uvicorn's proxy-header trust and access log stay off.
     if args.reload:

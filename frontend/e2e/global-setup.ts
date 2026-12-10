@@ -1,9 +1,20 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { resolve } from 'node:path'
-import { backendEnv, startBackend, stopBackend, tailLog } from './backend.ts'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { backendEnv, canaries, makeSecrets, startBackend, stopBackend, tailLog } from './backend.ts'
 import { ensureSandboxImage, startRunner, stopRunner, tailRunnerLog } from './runner.ts'
-import { BACKEND_PORT, DB_NAME, EXTERNAL_DB, PG_HOST, PG_PORT } from './env.ts'
+import {
+  BACKEND_PORT,
+  DB_NAME,
+  EXTERNAL_DB,
+  LOG_FILE,
+  PG_HOST,
+  PG_PORT,
+  PROMPT_LOG_FILE,
+  RUNNER_LOG_FILE,
+  SCAN_DIR,
+} from './env.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const BACKEND_DIR = resolve(REPO_ROOT, 'backend')
@@ -50,8 +61,26 @@ function resetDatabase(): void {
 }
 
 export default async function globalSetup(): Promise<void> {
-  // Workers inherit this, so a restarted backend keeps decrypting the stored tokens.
-  process.env.AHOY_E2E_TOKEN_KEY = randomBytes(32).toString('base64url')
+  // Canary secrets (T30). Workers inherit them, so a restarted backend keeps decrypting the
+  // stored tokens with the same TOKEN_ENCRYPTION_KEY.
+  process.env.AHOY_E2E_SECRETS = JSON.stringify(makeSecrets())
+  // A fresh scan directory and fresh logs: the scan covers this run only.
+  rmSync(SCAN_DIR, { recursive: true, force: true })
+  mkdirSync(SCAN_DIR, { recursive: true })
+  // The Link-URL canary (T58): a token in the query string of the URL documents.spec opens. It
+  // may live only in the `documents` table; the scan checks everything else.
+  process.env.AHOY_E2E_LINK_CANARY = `canary-link-${randomBytes(12).toString('hex')}`
+  writeFileSync(
+    join(SCAN_DIR, 'manifest.json'),
+    JSON.stringify(
+      { canaries: canaries(), link_url_canary: process.env.AHOY_E2E_LINK_CANARY },
+      null,
+      2,
+    ),
+  )
+  rmSync(LOG_FILE, { force: true })
+  rmSync(RUNNER_LOG_FILE, { force: true })
+  rmSync(PROMPT_LOG_FILE, { force: true })
 
   if (!EXTERNAL_DB) {
     execFileSync('docker', ['compose', 'up', '-d', 'postgres'], { cwd: REPO_ROOT, stdio: 'pipe' })
@@ -60,10 +89,10 @@ export default async function globalSetup(): Promise<void> {
   await stopBackend() // a leftover child of an aborted run on this port's pid file
   resetDatabase()
 
-  // Alembic as ahoy_owner, like backend/tests/conftest.py (explicit env, not backend/.env).
+  // Alembic as ahoy_owner, like backend/tests/conftest.py (explicit env, not the repo-root .env).
   execFileSync('uv', ['run', 'alembic', 'upgrade', 'head'], {
     cwd: BACKEND_DIR,
-    env: backendEnv(process.env.AHOY_E2E_TOKEN_KEY),
+    env: backendEnv(),
     stdio: 'pipe',
   })
 

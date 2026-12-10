@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 import traceback
 from typing import Any
 
@@ -134,9 +135,65 @@ def _install_make_record() -> None:
         setattr(logging.Logger, "makeRecord", _make_record)  # noqa: B010
 
 
+class _StderrHandler(logging.StreamHandler):  # type: ignore[type-arg]
+    """Writes to whatever `sys.stderr` is now (test capture swaps it; never a stale stream)."""
+
+    _ahoy_handler = True  # found by marker, so a reloaded module never adds a second one
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setLevel(logging.INFO)
+        self.setFormatter(logging.Formatter("%(levelname)s:     %(name)s %(message)s"))
+        self.addFilter(_FILTER)
+
+    @property
+    def stream(self) -> Any:
+        return sys.stderr
+
+    @stream.setter
+    def stream(self, value: Any) -> None:
+        pass  # always sys.stderr
+
+
+def _install_ahoy_handler() -> None:
+    """One stderr handler on `ahoy` at INFO, so `ahoy.*` INFO records (the request log) are
+    written; without one they fell through to logging.lastResort (WARNING+ only).
+
+    `ahoy` still propagates: uvicorn configures only its own loggers, so the root has no
+    stream handler and nothing prints twice; pytest's caplog (on the root) keeps working.
+    """
+    logger = logging.getLogger("ahoy")
+    mine = [h for h in logger.handlers if getattr(h, "_ahoy_handler", False)]
+    for stale in mine[:-1]:
+        logger.removeHandler(stale)
+    if not mine:
+        logger.addHandler(_StderrHandler())
+    for handler in logger.handlers:
+        if getattr(handler, "_ahoy_handler", False):
+            # A reload makes a new _FILTER: the handler carries the current one.
+            handler.filters = [_FILTER]
+    if logger.level == logging.NOTSET or logger.level > logging.INFO:
+        logger.setLevel(logging.INFO)
+
+
+# httpx logs every request URL at INFO; a fetched Link URL may carry a private token.
+QUIET_LOGGERS = ("httpx", "httpcore")
+
+
+def quiet_http_loggers() -> None:
+    """Hold the HTTP client loggers at WARNING, so no request URL is ever logged."""
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
+quiet_http_loggers()
+
+
 def install_logging(settings: Settings | None = None) -> RedactingFilter:
     """Attach the redacting filter everywhere records can be emitted. Idempotent."""
     _install_make_record()
+    quiet_http_loggers()
+    _install_ahoy_handler()
     if settings is not None and settings.ahoy_env == "prod":
         # Handler.handleError would print the raw exception chain (args included) to stderr.
         logging.raiseExceptions = False

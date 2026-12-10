@@ -483,6 +483,8 @@ async def test_list_hides_sessions_without_access(
         await make_session(await user_of(db, bob), repo_id=PUBLIC)  # not alice's
         listed = (await alice.get("/api/sessions")).json()
         assert [s["id"] for s in listed] == [str(second.id), str(first.id)]  # newest first
+        # The document label is document-only: always null for repo sessions.
+        assert all(s["doc_title"] is s["doc_host"] is s["doc_file_name"] is None for s in listed)
         gh.revoke_access("alice", DEMO)
         app.state.auth.access.invalidate(DEMO)
         listed = (await alice.get("/api/sessions")).json()

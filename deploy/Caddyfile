@@ -1,0 +1,64 @@
+# TLS reverse proxy for aHoy (spec/platform.md -> Deployment notes). Env placeholders:
+#   AHOY_DOMAIN   public host name, e.g. ahoy.example.com (Caddy gets its certificate itself)
+#   AHOY_UPSTREAM the app, host:port on the internal network, e.g. app:4317
+# Needs the rate_limit module: build deploy/caddy/Dockerfile (xcaddy + caddy-ratelimit).
+{
+	# `rate_limit` is not in Caddy's default handler order.
+	order rate_limit before reverse_proxy
+}
+
+{$AHOY_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		# Same value as the app's (security.py). `defer` applies it when the response is
+		# written, replacing the upstream's copy: exactly one header.
+		defer
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+	}
+
+	# 20 events per minute per client IP on the sign-in routes; over the limit -> 429.
+	# {remote_host} is the TCP peer: Caddy is the edge, so it is the real client address.
+	handle /auth/* {
+		rate_limit {
+			zone auth {
+				key {remote_host}
+				events 20
+				window 1m
+			}
+		}
+		request_body {
+			max_size 1MiB
+		}
+		reverse_proxy {$AHOY_UPSTREAM}
+	}
+
+	# PDF uploads (spec/sources.md -> Uploads): 21 MB on this route only. The app cuts the
+	# file off at 20 MB itself while streaming; this is the outer bound.
+	handle /api/sessions/upload {
+		request_body {
+			max_size 21MiB
+		}
+		reverse_proxy {$AHOY_UPSTREAM}
+	}
+
+	# Every other API route: 1 MB bodies.
+	handle /api/* {
+		request_body {
+			max_size 1MiB
+		}
+		reverse_proxy {$AHOY_UPSTREAM}
+	}
+
+	# GitHub webhooks (payloads can be large) and the UI: no body limit here.
+	handle {
+		reverse_proxy {$AHOY_UPSTREAM}
+	}
+
+	# Caddy's own error responses (429 from the rate limit, 502 from a dead upstream) skip
+	# the header block above, so they get the same HSTS here.
+	handle_errors {
+		header Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		respond "{err.status_code} {err.status_text}" {err.status_code}
+	}
+}

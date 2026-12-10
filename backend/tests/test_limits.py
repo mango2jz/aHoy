@@ -1,4 +1,5 @@
-"""T28: per-user quotas (429 before anything is written) and the FIFO step queue (P1-P3).
+"""T28/T48: per-user quotas (429 before anything is written) and the FIFO step queue (P1-P3),
+with the Intake and Overview steps that start without a steer.
 
 Runs on committed rows with the real sessionmaker (the `env` fixture of test_api_steer),
 because requests and the runner run concurrently; the concurrent-steer test needs two real
@@ -15,10 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import test_api_steer
 from ahoy.config import Settings
+from ahoy.epistemic.claims import OverviewStepSpec
 from ahoy.harness import limits
 from ahoy.harness.limits import Limits
 from ahoy.harness.loop import ERR_CANCELLED
+from ahoy.harness.runner import OVERVIEW_INSTRUCTION
 from ahoy.harness.schemas import GraphNode, Session, Step, User
+from ahoy.store import repo
 from ahoy.store.models import GraphNodeRow, SessionRow, StepRow
 from test_api_steer import (
     CSRF,
@@ -107,30 +111,45 @@ def record_starts(env: Env) -> list[str]:
 
 
 async def setup(env: Env, name: str = "alice") -> tuple[Any, User, Session, GraphNode]:
+    """A ready session with its Intake and Overview steps done (2 steps today)."""
     client = await env.client(name)
     user = await env.user(client)
     session = await env.session(user)
-    overview = await env.overview(session, user)
+    overview = await env.intake_then_overview(session, user)
     return client, user, session, overview
 
 
-async def start_overview(env: Env, owner: User) -> Session:
+async def start_intake(env: Env, owner: User) -> Session:
     session = await env.session(owner)
     async with env.sm() as db:
-        await env.runner.start_overview(db, session, owner)
+        await env.runner.start_intake(db, session, owner)
     return session
 
 
-async def overview_step(env: Env, session: Session) -> Step:
+async def wedge_step(env: Env, session: Session, wedge: str) -> Step:
     async with env.sm() as db:
         row = (
             await db.execute(
-                select(StepRow.id).where(
-                    StepRow.session_id == session.id, StepRow.parent_node_id.is_(None)
-                )
+                select(StepRow.id).where(StepRow.session_id == session.id, StepRow.wedge == wedge)
             )
         ).scalar_one()
     return await env.step(row)
+
+
+async def submit_overview(env: Env, session: Session, owner: User) -> Step:
+    """What `POST /intake` (T49) does: insert the Overview step, then queue it."""
+    async with env.sm() as db:
+        step = await repo.submit_intake(
+            db,
+            session_id=session.id,
+            owner_id=owner.id,
+            marks=[],
+            added=[],
+            goal=None,
+            overview=OverviewStepSpec(OVERVIEW_INSTRUCTION, "safe", "mock", "mock"),
+        )
+        await env.runner.submit_existing(db, step.id)
+    return step
 
 
 # --- quotas -----------------------------------------------------------------------------
@@ -165,9 +184,9 @@ async def test_third_concurrent_steer_is_429_and_creates_nothing(env: Env) -> No
 
 
 async def test_201st_daily_steer_is_429_yesterday_does_not_count(env: Env) -> None:
-    alice, owner, session, overview = await setup(env)  # the Overview: 1 step today
+    alice, owner, session, overview = await setup(env)  # Intake + Overview: 2 steps today
     await filler_steps(env, session, 300, yesterday=True)
-    await filler_steps(env, session, 198)  # 199 today
+    await filler_steps(env, session, 197)  # 199 today
     assert (await steer(alice, session.id, overview.id, "200th")).status_code == 201
     await env.runner.drain()
     before = await user_rows(env, owner)
@@ -179,8 +198,8 @@ async def test_201st_daily_steer_is_429_yesterday_does_not_count(env: Env) -> No
 
 
 async def test_session_creation_needs_two_steps_left(env: Env) -> None:
-    alice, owner, session, _overview = await setup(env)  # the Overview: 1 step today
-    await filler_steps(env, session, 198)  # 1 left
+    alice, owner, session, _overview = await setup(env)  # Intake + Overview: 2 steps today
+    await filler_steps(env, session, 197)  # 1 left
     before = await user_rows(env, owner)
 
     resp = await alice.post("/api/sessions", json={"repo_id": PUBLIC}, headers=CSRF)
@@ -193,23 +212,23 @@ async def test_session_creation_needs_two_steps_left(env: Env) -> None:
     assert resp.status_code == 201, resp.text
 
 
-async def test_sessions_without_an_overview_reserve_a_step(
+async def test_sessions_without_intake_and_overview_reserve_two_steps(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A session still preparing has no Overview row yet; it holds 1 step of today's quota,
-    so a second create or a steer cannot spend it."""
-    alice, owner, session, overview = await setup(env)  # 1 step today
-    await filler_steps(env, session, 197)  # 198 used
+    """A session still preparing has no Intake or Overview row yet; it holds 2 steps of
+    today's quota, so a second create or a steer cannot spend them."""
+    alice, owner, session, overview = await setup(env)  # 2 steps today
+    await filler_steps(env, session, 195)  # 197 used, 3 left
     monkeypatch.setattr(env.app.state.preparer, "start", lambda _s: None)  # stays preparing
     first = await alice.post("/api/sessions", json={"repo_id": PUBLIC}, headers=CSRF)
-    assert first.status_code == 201, first.text
+    assert first.status_code == 201, first.text  # 197 used + 2 reserved: 1 left
     before = await user_rows(env, owner)
     second = await alice.post("/api/sessions", json={"repo_id": PUBLIC}, headers=CSRF)
     assert second.status_code == 429
     assert second.json()["detail"]["reason"] == "quota_exceeded"
     assert await user_rows(env, owner) == before
 
-    await filler_steps(env, session, 1)  # 199 used + 1 reserved
+    await filler_steps(env, session, 1)  # 198 used + 2 reserved
     before = await user_rows(env, owner)
     resp = await steer(alice, session.id, overview.id, "over")
     assert resp.status_code == 429
@@ -240,7 +259,7 @@ async def test_two_concurrent_steers_at_count_one_admit_exactly_one(
     session row lock, so the sessions differ.)"""
     alice, owner, session, overview = await setup(env)
     other = await env.session(owner)
-    other_overview = await env.overview(other, owner)
+    other_overview = await env.intake_then_overview(other, owner)
     gate = await hold(env, alice, session, overview, "running")
     await reached(gate)
     real = limits.running_steps
@@ -270,28 +289,99 @@ async def test_two_concurrent_steers_at_count_one_admit_exactly_one(
     assert sorted(counted) == [1, 2]  # the second count saw the first one's step
     gate.release.set()
     await env.runner.drain()
-    assert await count(env, StepRow, StepRow.steered_by == owner.id) == 4  # 2 Overviews + 2
+    # 2 Intakes + 2 Overviews + 2
+    assert await count(env, StepRow, StepRow.steered_by == owner.id) == 6
 
 
 # --- the queue --------------------------------------------------------------------------
 
 
-async def test_overview_at_running_limit_is_queued_then_starts(env: Env) -> None:
+@pytest.mark.parametrize("wedge", ["intake", "overview"])
+async def test_unsteered_step_at_running_limit_is_queued_then_starts(env: Env, wedge: str) -> None:
+    """Intake and Overview steps are never refused for the running limit: they wait queued
+    and start when the owner has a free slot."""
     alice, owner, session, overview = await setup(env)
+    second = await env.session(owner)
+    if wedge == "overview":
+        await env.intake(second, owner)  # its intake node, before the limit is reached
     gates = [await hold(env, alice, session, overview, f"hold {i}") for i in range(2)]
     await reached(*gates)
 
-    second = await start_overview(env, owner)  # not refused
-    step = await overview_step(env, second)
+    if wedge == "intake":
+        async with env.sm() as db:
+            await env.runner.start_intake(db, second, owner)  # not refused
+    else:
+        await submit_overview(env, second, owner)  # not refused
+    step = await wedge_step(env, second, wedge)
     assert step.status == "queued"
     assert env.runner.queued(second.id) == [step.id]
     assert env.runner.tasks(second.id) == []
+    assert (await alice.get("/api/me")).json()["quota"]["running_steps"] == 2  # not 3
 
     gates[0].release.set()
     await until(lambda: env.runner.queued(second.id) == [])
     gates[1].release.set()
     await env.runner.drain()
     assert (await get_step(env, step.id)).status == "done"
+
+
+async def test_queued_captain_steps_count_toward_the_running_limit(env: Env) -> None:
+    """P1: a queued captain step counts (one global slot: the second steer waits), so the
+    third steer is refused; a queued Intake step of the same owner does not count."""
+    alice, owner, session, overview = await setup(env)
+    env.runner.limits = Limits(max_concurrent_steps=1)
+    gate = await hold(env, alice, session, overview, "running")
+    await reached(gate)
+    env.providers.add("waiting", answer("waiting"))
+    assert (await steer(alice, session.id, overview.id, "waiting")).status_code == 201
+    assert len(env.runner.queued()) == 1
+
+    resp = await steer(alice, session.id, overview.id, "third")
+    assert resp.status_code == 429
+    assert resp.json()["detail"]["reason"] == "running_limit"
+    async with env.sm() as db:
+        assert await limits.running_steps(db, owner.id) == 2
+
+    await start_intake(env, owner)  # queued behind the global slot, not counted
+    async with env.sm() as db:
+        assert await limits.running_steps(db, owner.id) == 2
+        await db.commit()
+    gate.release.set()
+    await env.runner.drain()
+
+
+async def test_reservation_counts_missing_intake_and_overview(env: Env) -> None:
+    """Per non-failed session: 1 step while it has no Overview step, plus 1 while it has no
+    Intake step either (any status); a failed session reserves nothing."""
+    alice = await env.client("alice")
+    owner = await env.user(alice)
+
+    async def reserved() -> int:
+        async with env.sm() as db:
+            n = await limits.reserved_steps(db, owner.id)
+            await db.commit()
+        return n
+
+    session = await env.session(owner, status="preparing")
+    assert await reserved() == 2
+    await env.session(owner, status="failed")
+    assert await reserved() == 2
+    await env.intake(session, owner)  # done
+    assert await reserved() == 1
+    step = await submit_overview(env, session, owner)
+    assert await reserved() == 0  # queued counts as present
+    await env.runner.drain()
+    assert (await get_step(env, step.id)).status == "done"
+    assert await reserved() == 0
+
+    failed_intake = await env.session(owner)
+    env.providers.add("List the claims this source relies on or makes.", answer("wrong kind"))
+    await env.intake(failed_intake, owner)  # a waypoint answer for an Intake: error node
+    assert await reserved() == 1  # only its Overview: a retry is quota-checked (T49)
+
+    pre_v6 = await env.session(owner)
+    await env.overview(pre_v6, owner)  # an Overview and no Intake: needs neither
+    assert await reserved() == 1
 
 
 async def test_fifo_with_one_global_slot(env: Env) -> None:
@@ -318,14 +408,14 @@ async def test_fifo_with_one_global_slot(env: Env) -> None:
 
 
 async def test_owner_at_limit_does_not_block_a_later_step(env: Env) -> None:
-    """P3 skip-over: alice's queued Overview waits for her slot; bob's later steer starts."""
+    """P3 skip-over: alice's queued Intake waits for her slot; bob's later steer starts."""
     alice, a_owner, a_session, a_overview = await setup(env, "alice")
     bob, _b_owner, b_session, b_overview = await setup(env, "bob")
     env.runner.limits = Limits(max_concurrent_steps=2, user_max_running_steps=1)
     a_gate = await hold(env, alice, a_session, a_overview, "alice holds")
     await reached(a_gate)
-    a_second = await start_overview(env, a_owner)  # queued: alice is at her limit
-    queued = await overview_step(env, a_second)
+    a_second = await start_intake(env, a_owner)  # queued: alice is at her limit
+    queued = await wedge_step(env, a_second, "intake")
 
     b_gate = await hold(env, bob, b_session, b_overview, "bob steers")
     await reached(b_gate)  # started although alice's older step is still queued
@@ -361,14 +451,14 @@ async def test_queued_step_is_closed_when_cancelled(env: Env, how: str) -> None:
 
 
 async def test_me_reports_quota(env: Env) -> None:
-    alice, owner, session, overview = await setup(env)  # 1 step today, 1 session
+    alice, owner, session, overview = await setup(env)  # 2 steps today, 1 session
     gates = [await hold(env, alice, session, overview, f"hold {i}") for i in range(2)]
     await reached(*gates)
-    await start_overview(env, owner)  # queued: counts today, not toward the running limit
+    await start_intake(env, owner)  # queued: counts today, not toward the running limit
 
     quota = (await alice.get("/api/me")).json()["quota"]
     assert quota == {
-        "steps_left_today": 200 - 4,
+        "steps_left_today": 200 - 6,  # 2 + 2 held + the Intake + its Overview reserved
         "running_steps": 2,
         "max_running_steps": 2,
         "sessions": 2,

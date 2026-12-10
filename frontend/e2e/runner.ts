@@ -6,6 +6,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } f
 import { connect } from 'node:net'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { secrets } from './backend.ts'
 import {
   REPO_CACHE_DIR,
   RUNNER_LOG_FILE,
@@ -19,13 +20,18 @@ import {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const BACKEND_DIR = resolve(REPO_ROOT, 'backend')
 
-/** Explicit environment: what the docker CLI needs, nothing from the caller's secrets. */
+/**
+ * Explicit environment: what the docker CLI needs, nothing from the caller's secrets, plus the
+ * run's canary secrets (as if it shared the backend's env file), so the T30 scan proves the
+ * runner never passes them to the docker CLI or a sandbox command.
+ */
 function runnerEnv(): Record<string, string> {
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '',
     HOME: process.env.HOME ?? '',
     AHOY_ENV: 'test',
     AHOY_NO_ENV_FILE: '1',
+    ...secrets(),
     REPO_CACHE_DIR,
     AHOY_SANDBOX_RUNTIME: SANDBOX_RUNTIME,
     AHOY_SANDBOX_IMAGE: SANDBOX_IMAGE,

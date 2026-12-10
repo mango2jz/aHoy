@@ -4,7 +4,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
-from ahoy.harness.schemas import AnswerTurn, ToolTurn, TurnSchema
+from ahoy.harness.schemas import AnyAnswerTurn, ToolTurn, TurnSchema
 
 
 class Message(BaseModel):
@@ -26,6 +26,9 @@ class Provider(Protocol):
     name: str
     model: str
 
-    async def next_turn(self, messages: list[Message], schema: TurnSchema) -> ToolTurn | AnswerTurn:
-        """Return the next turn. `schema` is `AnyTurn`, or `AnswerTurn` to force an answer."""
+    async def next_turn(
+        self, messages: list[Message], schema: TurnSchema
+    ) -> ToolTurn | AnyAnswerTurn:
+        """Return the next turn. `schema` is the step's turn union (`any_turn_for`), or its
+        answer turn alone (`answer_turn_for`) to force an answer."""
         ...

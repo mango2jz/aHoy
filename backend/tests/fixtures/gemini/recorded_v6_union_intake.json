@@ -1,0 +1,143 @@
+{
+  "sdk_http_response": {
+    "headers": {
+      "x-gemini-service-tier": "standard",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin, X-Origin, Referer",
+      "content-encoding": "gzip",
+      "date": "Tue, 08 Dec 2026 10:30:59 GMT",
+      "server": "scaffolding on HTTPServer2",
+      "x-xss-protection": "0",
+      "x-frame-options": "SAMEORIGIN",
+      "x-content-type-options": "nosniff",
+      "server-timing": "gfet4t7; dur=13000",
+      "alt-svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000",
+      "transfer-encoding": "chunked"
+    }
+  },
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "{\"action\":\"answer\",\"intake\":{\"title\":\"Cache implementation and design specification intake\",\"summary\":\"The source code defines a cached fetch function backed by Python's lru_cache decorator, while the design notes outline the cache capacity and eviction rules.\",\"claims\":[{\"text\":\"The cache module imports lru_cache from the standard functools library.\",\"kind\":\"prerequisite\",\"load_bearing\":true,\"refs\":[{\"kind\":\"code\",\"path\":\"cache.py\",\"start_line\":1,\"end_line\":1,\"note\":\"Imports lru_cache standard decorator.\"}]},{\"text\":\"The fetch function is decorated with lru_cache setting maxsize to 128.\",\"kind\":\"core\",\"load_bearing\":true,\"refs\":[{\"kind\":\"code\",\"path\":\"cache.py\",\"start_line\":3,\"end_line\":4,\"note\":\"Applies lru_cache decorator with maxsize=128.\"}]},{\"text\":\"The fetch function takes a string parameter named key and returns bytes.\",\"kind\":\"core\",\"load_bearing\":true,\"refs\":[{\"kind\":\"code\",\"path\":\"cache.py\",\"start_line\":4,\"end_line\":4,\"note\":\"Type annotations specify key: str and return type bytes.\"}]},{\"text\":\"The fetch function delegates execution to an underlying _load helper function.\",\"kind\":\"core\",\"load_bearing\":true,\"refs\":[{\"kind\":\"code\",\"path\":\"cache.py\",\"start_line\":4,\"end_line\":5,\"note\":\"Calls _load(key) inside fetch definition.\"}]},{\"text\":\"The system retains up to 128 most recently used entries and discards the oldest entry first upon reaching capacity.\",\"kind\":\"core\",\"load_bearing\":true,\"refs\":[{\"kind\":\"doc\",\"section_id\":\"s1\",\"start_par\":1,\"end_par\":1,\"quote\":\"The cache keeps the 128 most recently used entries and evicts the oldest first.\",\"note\":\"Specifies LRU eviction and capacity limit.\"}]},{\"text\":\"Entries in the cache do not expire by time, relying strictly on memory pressure for eviction.\",\"kind\":\"core\",\"load_bearing\":true,\"refs\":[{\"kind\":\"doc\",\"section_id\":\"s1\",\"start_par\":2,\"end_par\":2,\"quote\":\"Entries never expire by time; only memory pressure evicts them.\",\"note\":\"Specifies lack of time-based expiration.\"}]}]}}",
+            "thought_signature": "EpQsCpEsAVjVB3ts81pRsJg_-BzUQskrebZMs4_lg2FITePNOP3rmKP1bKY9Rg3pkKjoBHtXV-Rhhi7Ezh7ufSG3Djg8gNH8vLbRk_REHHNyTZJO95lBGMlmQKDNtlEPo0ZQq2nEl6GMo2r9IM7JA06q5mkRRhI4CmB0SSUyOilk7wwbw45tlD24HoAsd4bW7tfI29_ZkcwFP2ELD3JKB1SFKsMynotGQYVGe6tZnnmcjvYWyFJGtnBH4ZVWnkmke6M7-FeWZDaPCs23WjO1wRcCjkjBDFFofIovG92gQzvzPn2cCwLKVfUurRgeaiYbFHXOaAz-YZyHId3lJ9Zru62SaJCBO3A89omPF0NGG4MzMbX363cWdW93xIOFnX3qXvEUNtiOBfHk1qR9tFtZujeDYo90JejykyRdQt5QindpyWppRnfu2I5IyHbJr2QqgZz6fJ2-ZWUgyIeimhYjXs6jm-8WY3ipNCI72Z-uN2qfQ195S027IBi_96l5U6kdGD2ku-bdTe044ZHmy8e0hFyEPN3tRqFJK06JyUN3t8Ob2lajZKsJbMsT4wCC3aU0wh3-uAJXHt1BoUJeJ-VPGa0Un6BM4noLn2KSnioF3Ytd8ku9uOmOBFyDuQ1UylcUk_uwKRPbjXTM_p_zpwcHz-1oe1hZ5H_po34amJPp_NIXAjiUgkVhfU5H6B77yj76NsCyUtiDmVnK_Enz430_8jrQC5NFvNyvkgeJjaxsOKJgIhsTzkTkTeqm09FXOevXovZ9PBcTnBMGwB3rKN79dMkhhO6s5ILuiUSYqFcpWoy0Yfv1TEUv7RnxSjaPw175uHZpyQp0W65oSN5KmKp0ClmkAATKsF6GDzop39vH8y66gXgGPH82sYdqjYYjZMLg5ADv_d3LEpviAYHczf06RcxH6Xif7oVIPk2sihjT5mcou5sggl3jW3fLV5hVOydoNA55dghLVRTdSsR2QazbUb8bVOD49Dx0iNfUvLRuE9oPaoudL5Qc-j7ywprxpAQ_Y44ZGwjhoDwPk9_E1KU5Cgh7SQ3mXiUiejUqPA6-Z66zNkfO12Nwielxnaf6W5PfEW-aIuOGmHVJ1bUUFHocwfyJPa62oCyiufKY0hbNVXkNm-96H9wLEYSYVhsjl0Bl-vmXJ_UBp7iJqvCXo6GLZ1U9-8ZfZbBAGYUCA1D3eWj4BxmLYhsfsRRiUmUKPP5qwvEgRsZsOEhsbLlL1T_4eZeO5fi5palCwEACB6EQIozEaL-E9XBSegIN39vmNFfjDw8dQTHRq4G5Jv_2uzWfjzDEKJMLArikygdtmwn91HPq7PjvdJ8lVlsoH4yielhiT7236-QzEPvqk2-1dZBYTHNoTfj_wZzw5qnd_3mYQQg7RukSsEllHzsZdS2UJhI964AyvkOZU3n00XJV5xNn0dNMqptK-JMxq3Hx3GgMm2vyAKaJFlHOZP9G1DNy6VKKy_Mva6PKIsERRWemkP3uN3vQAifPil71qAVYC6yCWHkTmQxf4o25mw0GsN8y_Sb1Ww08l4jusYgZva9yhgI6fgRZ3y1vW0G6t1d6t3dF3TT8hUL0KIMmSieEhTns_b3AoEzEnXGqTgqUTVdJg9vG5enksEhaYZnZkfbyGFmHcjtYgfhNPT8gGS7sQWd0dSSyqg1RVLhufv1oQmH3RzCKwHOdW3OjIAKRXv7egY_Q_mVyfNvSRlOOlAwvSdVVh9y0x8VTPEuYAWB4y3K0h3W00JXL5wa2JqSaoTVLOHHtDfNcKzr6GVdHAHzLVFfybumnlDXo2rirDkktZHWCh4uBltgrXZq2-OS_G-6BpwJV0MHOXV-0jf3gjHoSEgGD3OEMntL9qH1FmpKSzXHzGPL-hioilzzIMlQNjzAfPgbHOgA4wMdsJao453toaYBkTQtjJZeTC3If_ulSrp0Uitpk8XV-3uMQip4mDMUhZbIhn_N619Eb-b2dsD3HLA9uWi5UzyTCs7MuKIcvQT8YCeXjAqux9O2n5RI-GYarbMUMPtgA2OTXZlPK9BxVIweBdd_5n9tECW4O1_FB1bmCwm84oYshSqJEB1HP3_dRR8GKFzgMjas1UPHLHFW5_tyEfQbsDwmPBUM21-hE5ZHyNCYwzEXgPqaynPP2kC0lfeK8Scr58L_pz3wyAAoSaXPt8sXwVavg5eW8XTbd68JH3eTbuQwxF4XexU77Xv77EbayBQwOegJwa9KDssxaIXC8enkA5tYbBWiy502H7ftyeZoyplfeY9_x1edSxjtqZI1yq7ZpXXBwWImyp5FVrQo9gxfeKlSxqVPsIxv0jQTkWcf3uO69rcT5yRD14Y1BTp-4t2L1spn-SslgB8Bl5whPuog4xQHGNHc-A94UFwdRaX-TGFlhxWw6NPQe6oOu9NbKDXaboCNzKzXmU882MZqk86pZcW4BJaPzLBlcgELP2o7yDxmGUQ75HR73hgQH12IDdSNGR1CzkoxUJ95TTXZXyFWryPNCnarjeWOJIjnDNKGuJIwjFBfY6uw9zJ_8vau8aF_-VRA2-VuRtIH50h_nysWiIKJKsDbnYlp4Nk9_2BcAUPIrH3LqNHkaVwBWrd9Eq-INJnVeQSU-HqgOkmUrBcHTnytdnayKrqt9Hy6I8eDj0RpumT6Sjf6X_NWjkU2EujM86AKW_WWvWA7YPfwgXCAxh1efXfu-fYmJh-1cT01PBhM0OLyOoQrxpbZkB_wY4ubq4dtmqSzrknxx5qCfUdNWbTTCphY-LLymre7qrXIy7P3jPn35GBIt6Fj0Ry2tCRGkNbyg4kr_F4XziQbBdmLUu-Qkl1A5cpRh3wAqS7hdaXCb4fzK7r5p8VehUIFiiZ-v5xfDvD_JtEcDJAuW7X7xY03xuQ3WLnB6ddBJwXPzX983TTriN7kVp3e_ZpX9WYRYMc-zIsGJDThHzZhiWDQEAOo31CsgFaaS61c5AtQuYAeW9sSyGZp_qf-lGfCP9Zu3izcIVgd8RsgQ8kjXxW5wCk0jKWKSo7d3dJ0GizKgfva7XbJcMvBIH9Q5cDN8kZ1btzLmMXn3kFwekqcVQurZXRzo7vfe66o-TURI8ptBr19BlkROoolWrriPQWMBrW_OnOVUim-_Xs32tVI8kl9J7MqtXW6r1BHRtxBII0T6YTZRnVprd7kPvJkGmytq9u6EWyjjdGjfCUbNWHe3vppd9WzmaZgDv7Hbfp5min1JQBVycoLQ6AaGG93YkFGAGCOVYAvKLKCyB6t_tGFwRKEypBxOtgAa7KGlmQGqoOdXpzocVuWhpgzxswaBjP_Kjgd0kDJ43fKOXrugdwRz_YThmn0HmXhXLPJGuhCV6E8wTG2IVDQE52WKnL7vFCsabADe2jSrmOF48M5VIvNilGjeDrHfO3R4_d0zmxiVE-0zpn3EpYiYKTWZc6yI-ZJiiwBKCEtWxG2vrEpy1OofQZ6CUaeow082xzTxsNDSqlsZZbdveEccnok7AaU3NU7CgnquhJEx9QnDvWTx_KmkTxWrXgd3y9vb7fN0aWDpNdkRvrbFMyUPlBU0V8Ik5UptXJlMBhnETG65B2MsVpM5XRJ-mdOnqg6MMubvvvZEihusmLjTivERRZ-LH9y5k8jPXRu_Y8ngl9R4qvtEsEr6kQawI3YcJD3Osb3WAJmGutrVO6HHCO3TJtpRTEcF1UOFbEo0YtF6ECqzIepEX_9C9tGZ39z_HXigQ-aXDs3bAl9fLdWNSOlnpXH4UTmoksJwJde63V61B2R9T4m4qwPSRD3on1aax7vkeEAFjRQPEbzSrMqP_55JPjHsTjYs-iDr6EN7oFT8oy_htql9wALluDiZBxJjyLXbGSup6W3jzs2Rliuee97NwssQ2xL1GE21CuFa2zJUp7VsCqLViynBcE6131BrbUVcARf4YK-IVZIBCUKZXc6QGKIH_VtjjAuZ41KIFbaaTT7Phk5PzPD32MwG--SP5VuA7Bn7YFgn7XPAduafYu8LFqlR1KVlQ0B8XkkNRHtAbP_7PzrZghp1sdEIO9FkqvzDV-BQ7Amqbk-cqrNoO18LCNe4lpth1ZkEzh5jRsIsimk-pjcN_QCYVhIU8L99j-JXJCsVd6-KuglHg85EHEpSm7vkSwFKE05PA5XmnrvI6XiVnM2pfk6-XstUpcWDmyfdyTKVaAjr38IDa6ZELh7pl5wl7YDQEsTzwjPM1smc8r7iBL4lg5MDgBnoU5T7BcdPmBJZqsaZ22Io6YRrUC5zy9DIYnBOp4k99GIySGo2txD0QsqzU9F1eotYK6wMW8kM0xAoecklvp5tyIQflnf24Scm5PKLr0ByXinkwH01FyOAKRbtdQrPABqbXmbpqC2D9XFiIrqXl7kVh55WUk5Eu1GWjqimXOjG86a_B-5JyED0gYq1ptBn4ApOQ2ZoAfu0nvOeshoONSol9AnY7le_7YszW8AhMHmt5yk9Erpnvjy-6JY8gBE6BN8PGmDpWBLVNN0ZXPSB302T15x97VdUJ3VrVND9xy5lak4sAz7fyxMnqrfUYq7g6cWZBYBxCNNDZcftZHRxtBJfVVcT9D0j9tzV0vmqLsefYniDGAZ8WhMYVbTrhUO4mETb6VdZdIKEftZPzQ9mEz6QLJhErc-17HIV5wwqfdol0CRXGHU2LmVvfQ9hJKHJLG5VIcUlOtXooRElLtWTuu0CmRf2AsFBcejUIepq2cj1IXJGrK5GX3SboHaq1Hz5k7RYw5y67lqynoDzZymw5jM88_gkujLKnitrKKPjIo8p5uyT1On1o_fdINHqSm7OZ1ZkMiIAHbzbSiQaZhJ32ZvAQjYcidw_-BPTZVaoSM8WBnSX7isCkVSOicbBOI4tyUQ4FopTxexbkJS6pNfXdYobn0YuBglN_wn-ZyLLpcYuTI1uULFCwYCNI13RYNvM1bG_j9ePADjbb6xXRkIrCb1-mOM97EsKPUdLSP3rpQ_6YNppOODJqEeQ97F7jj3EAq0BYKxY0zTzj1I8htAhr2EWwLcoBmS7ywvDvPv4Uw1bDD4muLXTWB_2JSS-QtKmPQzkmdSYEYeVCMGguA-3lXvzmDu6SHkaeHtVphzz23KGm_QdfvjkSkEiunBLjpNzKcpi62q0oiFN3gLuJK1sq6yGvtorVdcCwLX40lZV8yQtWuVFLdI2aL4mIk90v--wzRuFY1-TabyHvDrZTaHon9EP4gQKU5i_QpI0AkLjaWizeLrI1V0qBD5cUBACSSoq6cHjoQSgNI8RLv1Z1v5FS7CwAWndlnrW79wTbj7CYF-Wne21Jlj2sY7p0ITXECzKCQeQ8CAEZfNGkVNUvUouvsLESHRPjnrtnav8WOsoFTWdZ5KzXWrWlpRIJd9_YZfLRKNZPKHe0wH_aSpTyq_Jrl3ECsMMGBNeSium4TghtOCuT0uTlB-MzglOF9eiDsaZBeGfiKgdnF1cC9-1CS4gYmeGEs47H64ZfpCO3yVMuxfwaanmUZ_Q1ujYBgypyarfW2TQHoX4dJXXv_IGDOUi5OgS5JDdG0YZwWkLw9c51h2TLLwJBUpAKsR-MKnzRHCeC8Vnw3rU6MChtotp6szT_xFq3f7xTxTn9N1hLpY7ahDa-6uzN410rt0dzmeCKNs166I6l2FQT2op0BI6_JojZYWMmtLu3PjCSKA61zVVMK4L4hXf9d63TOgNZVvxh9f9a0f_MtIU_g1gXfyceA5pf7yuUkXlnC0fLY6aXyCz9YGjy5KqNi_eJFW0n067z7gRd_NNRQaSiJPgLuH7dWlnlblNCGsbsQvndYOwMm1g1As0i3UVi5a-ILyJq2AlVE51q7HkLDCkHWA1ruw9dJPMaBAZDX5u_wN6MGXce5KUOR2-zhI8BEQnYxu9QW0YQESGh3zgoq7hOa6CYQwsU2widHTGzgjrHaukeaxhrtr6z8cDEJAzJEiWFWvHqL1aOyQ3Ej_tEcNqvuips-somuXGqOP2tBR_2CcmvBq2SwyHdo6duGduqeoEHrM6M92a3b5R8smYGMRhVgry49X9pXhsj8BMu-UBPd6z3x1OahNxgbHt5n-xnwLj2kRNMOSclJ7P7vhFXRX89eHmnIGl8-sVtRD3hZmDukcTVS1iiqrWH3QpQBxNXU3Bpjjb2UER_W_oKjjoQCy99ipJpnayhrsaYb-qzMm0aFhEnLHRjdihwekr8jxtoJfLFew7a1mT7j1SFlQZ4FSXr9uiIhKgvKlnpic2Ap32ntWUJEszuqdNet8tQAoXw7M5VShKm27Bpc9ruhiKnYmCXzdHceBo7cXDUIy84Oh2Jem5YtWJPUVhxN6xJBT1DN2JVQsEqpymtF99A8-QFm85BTwxwUBYJ7EmTH0hLDMIgqavw5frjZvZ7fJUS9xA5yrKwLjk8CJvQdViMsszP4csBYG8xzL9Y7WXW1poLS79OFBppitsSztLi-zF2UsESQYg3CImRq6x5FPReSYytDl3XyhEo-S4eYPIxCxgKtHn0rJTfb_wkE69J6pzpLkFN3Aq11UY6UzJi6XMqN3g0cq3Tc0v0BFtQzqzVj7xLKVvqL5BO6uSslpMXIqpQIRRYuz82d6pOuR5TZKkWub9l0q8NP6AXZiPXQZC_7BB8E9pbhDI4SmpAw75rklmAbTrGmoY3NQoSnuNGC8KFMvXintsyFYcT8Hv6WkuuYOmOxmviCyL4NB-u5vRL6eRyhoI6qMV0VVrVgqveNyIXG-QOiYRWarTMyRCyC2ptbafNkuVKs7L4Mt33BVsqPhHGWeUqcGx33YBD2lZfPZswYsL30eoAok-OAmCt2ybbRsrBfk1DE8WzNTT0c9qEW-mOjMpE5PSz50uLasWowcAHuJTQICTsivMJCJQ752jwibViBggnkZfbYJyYqj3JV4YEzGrcCLwW_jQ9DN5N0MLF0OPhJQFQIdNdGBBkPjOA0CBc-7vjXdNNSKeAK2xadT92pGnWntnj_EbrQiwL_Mjbvo79397quLDEEPvvWxX53HMbRa-_9TP3Gos5rjaOx6XVCfDXmvuUtBFITWzpl91aDmqwKQpWieqw5K7HIgB4qB7y7BJJPsiDu7XIIEq5Uq3Q4_fRny-V3LtbUlIuucg6jkGOVEevPGtUysbY-8lldOF7N_wlK8-RwvMgxfy6SH2HgY04udzUZLrn-FII102eeh3ON-HAr3Mj3TAh5GTT-EO5L33FfvLqxZjrlPf2v6OeDWtV436hAhlqtQP_4fcxYui5jBSDIRx0Rd5-3O6oWiQmFsRK9hqB3QJ6aI89pbUVGg686uxjdT4-mTnk9_JagewhCiwN6QMMhTok3D32DV3SWerJI0wRZvQLmMApFE9RNXBjEK6H2_7e4gJD2bKPKt8JicqAgWF8qvmsX6XTmGHEUW5XOWvWgpU8kHapth-6DBL6Dj-6KRuCXJj1rusm1vFB18QgXZ6u3fxibrSR50VvAvYK2SCUu-fpTzaJ0JErC31olBRpsA8DLhDRIe-u9pRWNHIJ8C9QsIWrZOJXJIYgwlcKbjX_8H3vB9J7z4CcsNuMbZJ-gvu"
+          }
+        ],
+        "role": "model"
+      },
+      "finish_reason": "STOP",
+      "index": 0
+    }
+  ],
+  "model_version": "gemini-3.6-flash",
+  "response_id": "V9wXa4cJzInV7w_5_o2YBg",
+  "usage_metadata": {
+    "candidates_token_count": 505,
+    "prompt_token_count": 236,
+    "prompt_tokens_details": [
+      {
+        "modality": "TEXT",
+        "token_count": 236
+      }
+    ],
+    "thoughts_token_count": 1710,
+    "total_token_count": 2451
+  },
+  "automatic_function_calling_history": [],
+  "parsed": {
+    "action": "answer",
+    "intake": {
+      "title": "Cache implementation and design specification intake",
+      "summary": "The source code defines a cached fetch function backed by Python's lru_cache decorator, while the design notes outline the cache capacity and eviction rules.",
+      "claims": [
+        {
+          "text": "The cache module imports lru_cache from the standard functools library.",
+          "kind": "prerequisite",
+          "load_bearing": true,
+          "refs": [
+            {
+              "kind": "code",
+              "path": "cache.py",
+              "start_line": 1,
+              "end_line": 1,
+              "note": "Imports lru_cache standard decorator."
+            }
+          ]
+        },
+        {
+          "text": "The fetch function is decorated with lru_cache setting maxsize to 128.",
+          "kind": "core",
+          "load_bearing": true,
+          "refs": [
+            {
+              "kind": "code",
+              "path": "cache.py",
+              "start_line": 3,
+              "end_line": 4,
+              "note": "Applies lru_cache decorator with maxsize=128."
+            }
+          ]
+        },
+        {
+          "text": "The fetch function takes a string parameter named key and returns bytes.",
+          "kind": "core",
+          "load_bearing": true,
+          "refs": [
+            {
+              "kind": "code",
+              "path": "cache.py",
+              "start_line": 4,
+              "end_line": 4,
+              "note": "Type annotations specify key: str and return type bytes."
+            }
+          ]
+        },
+        {
+          "text": "The fetch function delegates execution to an underlying _load helper function.",
+          "kind": "core",
+          "load_bearing": true,
+          "refs": [
+            {
+              "kind": "code",
+              "path": "cache.py",
+              "start_line": 4,
+              "end_line": 5,
+              "note": "Calls _load(key) inside fetch definition."
+            }
+          ]
+        },
+        {
+          "text": "The system retains up to 128 most recently used entries and discards the oldest entry first upon reaching capacity.",
+          "kind": "core",
+          "load_bearing": true,
+          "refs": [
+            {
+              "kind": "doc",
+              "section_id": "s1",
+              "start_par": 1,
+              "end_par": 1,
+              "quote": "The cache keeps the 128 most recently used entries and evicts the oldest first.",
+              "note": "Specifies LRU eviction and capacity limit."
+            }
+          ]
+        },
+        {
+          "text": "Entries in the cache do not expire by time, relying strictly on memory pressure for eviction.",
+          "kind": "core",
+          "load_bearing": true,
+          "refs": [
+            {
+              "kind": "doc",
+              "section_id": "s1",
+              "start_par": 2,
+              "end_par": 2,
+              "quote": "Entries never expire by time; only memory pressure evicts them.",
+              "note": "Specifies lack of time-based expiration."
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

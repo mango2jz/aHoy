@@ -4,15 +4,15 @@
 
 ## Purpose
 
-aHoy is a steerable agent harness. The human is the "captain" and steers an LLM through any bounded source (a GitHub repo, a web page or paper, or a PDF) by holding the mouse on graph nodes to open a radial steering wheel. Every session starts with a known-knowns intake: the model proposes the claims the source relies on, and the captain marks what they know before the Overview. Every explanation becomes a node in a branchable tree, laid out like the Obsidian graph view, and every tool call is shown as a dot on the route.
+aHoy is a steerable agent harness. The human is the "captain" and steers an LLM through any bounded source (a GitHub repo, a web page or paper, or a PDF) by holding the mouse on a waypoint to open a radial steering wheel. Every session starts with a known-knowns intake: the model proposes the claims the source relies on, and the captain marks what they know before the Overview. Every explanation becomes a waypoint in a branchable tree, laid out like the Obsidian graph view. Every tool call is listed on its waypoint.
 
-**Status:** the spec is v6.1, approved 2026-12-02 (v6.0 earlier that day, v5.1 before it): a hosted multi-user web app with GitHub sign-in, authorization, GitHub repos and documents (Link, Upload), and the known/unknown framework (intake, claims, checks, knowledge map); v6.1 adds the Explore… wedge (model directions in a second ring). Phases 1–3 (T1–T9, T12, T19–T23, T25, T26, T31–T38) are built and reviewed; Checkpoint C was committed on 2026-11-30 ("checkpoint C: github login, initial node layouts"), but its checks in `tasks/plan.md` → Checkpoint C (CI, real GitHub + Gemini, readability review) are not ticked yet. Phases 4–7 (T10, T11, T13–T18, T24, T27–T30) are next. v6 is Phase 8 (T39–T58, Checkpoint H); it starts after Checkpoint C and needs T24 and T28. `tasks/build-status.md` records what was built and every deviation.
+**Status:** the spec is v6.2, approved 2026-12-08. It adds the knowledge-only canvas and persistent failure notices to v6.1, which introduced the Explore… wedge. Phases 1–3 (T1–T9, T12, T19–T23, T25, T26, T31–T38) are built and reviewed; Checkpoint C was committed on 2026-11-30 ("checkpoint C: github login, initial node layouts"), but its checks in `tasks/plan.md` → Checkpoint C (CI, real GitHub + Gemini, readability review) are not ticked yet. Phases 4–7 (T10, T11, T13–T18, T24, T27–T30) were built and reviewed on 2026-12-02 to 2026-12-05. Phase 8 (v6, T39–T58) was built and reviewed on 2026-12-08, uncommitted; Checkpoint H is pending (its human checks are in `tasks/plan.md`). `tasks/build-status.md` records what was built and every deviation.
 
 ## Key Files
 
 | File | Description |
 |------|-------------|
-| `SPEC.md` | The **core** spec (v6.1, approved 2026-12-02): objective, decisions D1–D24, user-story index, non-goals, architecture and its invariants, the data model and DB roles, the boundaries and the 21 success criteria. It also maps every old "SPEC → Section" reference to its new file |
+| `SPEC.md` | The **core** spec (v6.2, approved 2026-12-08): objective, decisions D1–D24, user-story index, non-goals, architecture and its invariants, the data model and DB roles, the boundaries and the 21 success criteria. It also maps every old "SPEC → Section" reference to its new file |
 | `spec/` | One slice per capability: `auth.md`, `github.md`, `sources.md`, `sandbox.md`, `harness.md`, `steering.md`, `claims.md`, `platform.md` (each with its design, API rows, UI and tests), plus `changelog.md` and `open-questions.md` |
 | `docs/research/epistemic-framework.md` | The research note behind v6 (cited in SPEC.md as R§n and In) |
 | `DESIGN.md` | The **UI design system** ("The Phylogeny Figure"): colors (OKLCH tokens), typography, layout, shapes, components, named rules and Do's/Don'ts. **Binding for every UI change** (see UI Rules below) |
@@ -40,7 +40,7 @@ aHoy is a steerable agent harness. The human is the "captain" and steers an LLM 
 
 ### UI Rules (from DESIGN.md, never break these)
 `DESIGN.md` is the source of truth for how the UI looks; `design/sketch/` shows it. If the two disagree, `DESIGN.md` wins; fix the sketch or ask. If a screen has no sketch, derive it from `DESIGN.md` and say so in the task notes. A change to the design itself goes into `DESIGN.md` first, then the code (same order as the spec).
-- **Screen → sketch:** workspace and wheel → `main.html`; first run / new session → `start.html`; blocked command → `blocked.html`; error waypoint → `error.html`; settings → `settings.html`. Tokens → `sketch.css`; chart and wheel geometry → `chart.js`; the hub is `index.html`.
+- **Screen → sketch:** workspace and wheel → `main.html`; first run / new session → `start.html`; blocked command → `blocked.html`; failure notice → `error.html`; settings → `settings.html`. Tokens → `sketch.css`; chart and wheel geometry → `chart.js`; the hub is `index.html`.
 - **Use the tokens, never raw values.** Colors, type, spacing and radii come from `DESIGN.md` (mirrored in `sketch.css`) as CSS variables. No hard-coded hex or off-scale pixel values, no new typeface (only Atkinson Hyperlegible Next and Mono), no dark or cream ground.
 - **Cobalt (`route`) marks the active route and the act of steering only.** Not links, buttons, selection or any off-route mark.
 - **Red means error or Auto mode only** (Auto always carries its triangle glyph); **blocked is slate with a slash.** No other hue carries state.
@@ -48,7 +48,7 @@ aHoy is a steerable agent harness. The human is the "captain" and steers an LLM 
 - **No cards or boxes in the reading panel.** Hierarchy comes from type, 1px rules and the cobalt trail.
 - **Only the steering wheel floats.** No shadow on anything else.
 - **No nautical ornament** (anchors, ropes, ship wheels) and no dark-IDE / glowing-node-graph / chat-column look. The metaphor lives in the words.
-- **Cytoscape and the custom SVG wheel must reproduce the sketch's marks** (disc sizes, tool-call dots, knock-out strokes, labels), not Cytoscape's defaults.
+- **Cytoscape and the custom SVG wheel must reproduce the sketch's marks** (disc sizes, knock-out strokes, labels).
 - **Done for UI work** means: compared side by side with the matching sketch at 1440 × 900, every focusable element shows the focus ring, and no Do/Don't in `DESIGN.md` is broken. Say which sketch you compared against.
 - **Never ship the sketch files.** They use synthetic data (the fake repo "pocketwiki") and load fonts from Google Fonts; the app self-hosts its fonts.
 

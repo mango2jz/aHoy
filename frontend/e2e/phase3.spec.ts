@@ -1,6 +1,6 @@
 import type { APIResponse, BrowserContext, Page } from '@playwright/test'
 import { APP_ORIGIN } from './env.ts'
-import { expect, signIn, test } from './fixtures.ts'
+import { expect, openOverview, signIn, test } from './fixtures.ts'
 
 interface Node {
   id: string
@@ -12,7 +12,7 @@ interface Node {
 }
 interface Detail {
   nodes: Node[]
-  steps: { id: string; status: string; parent_node_id: string | null }[]
+  steps: { id: string; status: string; parent_node_id: string | null; wedge: string }[]
 }
 
 const H = { Origin: APP_ORIGIN, 'X-Ahoy-CSRF': '1' }
@@ -106,14 +106,14 @@ test.describe.serial('Phase 3: first steer end to end', () => {
     await picker.getByRole('button', { name: 'Open repo' }).click()
     await expect(page).toHaveURL(/\/s\/[^/]+$/)
     sessionId = page.url().split('/s/')[1]!
-    const nodes = await openNodes(page)
-    await expect(nodes.getByText('Mock answer')).toBeAttached({ timeout: 30_000 })
-    await expect(nodes.locator('li[data-kind="tool"]').first()).toBeAttached()
     await expect.poll(async () => (await detail(page, sessionId)).steps[0]?.status).toBe('done')
+    const fresh = await detail(page, sessionId)
+    expect(fresh.steps.map((step) => step.wedge)).toEqual(['intake'])
+    expect(fresh.nodes.map((node) => node.kind)).toEqual(['root', 'tool', 'intake'])
+    overviewId = await openOverview(page, sessionId)
     const d = await detail(page, sessionId)
-    expect(d.steps).toHaveLength(1)
-    expect(d.nodes.map((n) => n.kind)).toEqual(['root', 'tool', 'waypoint'])
-    overviewId = d.nodes.find((n) => n.kind === 'waypoint')!.id
+    expect(d.steps.map((step) => step.wedge)).toEqual(['intake', 'overview'])
+    expect(d.nodes.map((n) => n.kind)).toEqual(['root', 'tool', 'intake', 'tool', 'waypoint'])
   })
 
   test('2 Panel', async () => {
@@ -123,27 +123,20 @@ test.describe.serial('Phase 3: first steer end to end', () => {
     await nodes.getByRole('button', { name: 'Mock answer' }).click()
     await expect(side.getByRole('heading', { name: 'Mock answer' })).toBeVisible()
     await expect(side.getByText('This answer comes from the mock provider.')).toBeVisible()
-    await nodes.locator('li[data-kind="tool"] button').first().click()
-    await expect(side.getByRole('heading', { name: 'list_dir' })).toBeVisible()
-    await expect(side.getByRole('heading', { name: 'Arguments' })).toBeVisible()
-    await expect(side.getByRole('heading', { name: 'Output' })).toBeVisible()
-    const out = (await side.getByTestId('tool-output').textContent()) ?? ''
-    expect(out.trim().length).toBeGreaterThan(0)
-    const args = (await side.locator('pre.tool-output').first().textContent()) ?? ''
-    console.log(`tool args: ${args.replace(/\s+/g, ' ')} | output: ${out.slice(0, 80)}`)
+    await expect(side.getByRole('heading', { name: 'Route of this step' })).toHaveCount(1)
   })
 
   test('3 Branching via API', async () => {
     const a = await steer(page, sessionId, {
       parent_id: overviewId,
-      wedge: 'explain',
+      wedge: 'custom',
       instruction: 'first',
     })
     expect(a.status(), await a.text()).toBe(201)
     stepA = ((await a.json()) as { step_id: string }).step_id
     const b = await steer(page, sessionId, {
       parent_id: overviewId,
-      wedge: 'explain',
+      wedge: 'custom',
       instruction: 'second',
     })
     expect(b.status(), await b.text()).toBe(201)
@@ -152,21 +145,32 @@ test.describe.serial('Phase 3: first steer end to end', () => {
 
     // No reload: the live graph should pick the new nodes up. Soft, so the remaining
     // checks still run; then reload to verify the stored tree.
-    liveUpdateError = await expect(page.getByText(/^Nodes \(7\)/))
+    liveUpdateError = await expect(page.getByText(/^Nodes \(5\)/))
       .toBeVisible({ timeout: 10_000 })
       .then(() => '')
       .catch((e: Error) => e.message.split('\n')[0]!)
     await expect
       .poll(async () => (await detail(page, sessionId)).steps.map((s) => s.status))
-      .toEqual(['done', 'done', 'done'])
+      .toEqual(['done', 'done', 'done', 'done'])
     await page.reload()
     await openNodes(page)
     await expect(
-      page.getByRole('list', { name: 'Graph nodes' }).getByRole('button', { name: 'Mock answer' }),
+      page.getByRole('list', { name: 'Graph nodes' }).locator('li[data-kind="waypoint"]'),
     ).toHaveCount(3)
     const d = await detail(page, sessionId)
     const wa = d.nodes.find((n) => n.step_id === stepA && n.kind === 'waypoint')!
     const wb = d.nodes.find((n) => n.step_id === stepB && n.kind === 'waypoint')!
+    await page
+      .getByRole('list', { name: 'Graph nodes' })
+      .locator(`li[data-node-id="${wa.id}"] button`)
+      .click()
+    const side = page.getByRole('complementary', { name: 'Selected node' })
+    await side.locator('.route-list button').first().click()
+    await expect(side.getByRole('heading', { name: 'list_dir' })).toBeVisible()
+    await expect(side.getByRole('heading', { name: 'Arguments' })).toBeVisible()
+    await expect(side.getByRole('heading', { name: 'Output' })).toBeVisible()
+    const out = (await side.getByTestId('tool-output').textContent()) ?? ''
+    expect(out.trim().length).toBeGreaterThan(0)
     const chain = [overviewId, ...ancestors(d.nodes, overviewId)]
     for (const w of [wa, wb]) {
       expect(ancestors(d.nodes, w.id)).toEqual(expect.arrayContaining(chain))
@@ -199,13 +203,13 @@ test.describe.serial('Phase 3: first steer end to end', () => {
   test('5 Persistence', async ({ backend, browser }) => {
     const snapshot = async (p: Page): Promise<string[]> => {
       const nodes = await openNodes(p)
-      await expect(p.getByText(/^Nodes \(7\)/)).toBeVisible({ timeout: 30_000 })
+      await expect(p.getByText(/^Nodes \(5\)/)).toBeVisible({ timeout: 30_000 })
       return nodes.locator('li button').allTextContents()
     }
     const before = await detail(page, sessionId)
     await page.reload()
     const t1 = await snapshot(page)
-    expect(t1).toHaveLength(7)
+    expect(t1).toHaveLength(5)
     await backend.restart()
     await page.reload()
     const t2 = await snapshot(page)
@@ -232,7 +236,7 @@ test.describe.serial('Phase 3: first steer end to end', () => {
     expect((await bp.request.get(`/api/steps/${stepA}/events`)).status()).toBe(404)
     const r = await steer(bp, sessionId, {
       parent_id: overviewId,
-      wedge: 'explain',
+      wedge: 'custom',
       instruction: 'x',
     })
     expect(r.status()).toBe(404)
@@ -244,7 +248,7 @@ test.describe.serial('Phase 3: first steer end to end', () => {
     await op.goto(`/s/${sessionId}`)
     await expect(op).toHaveURL(/\/signin/)
     await octx.close()
-    expect((await detail(page, sessionId)).steps).toHaveLength(3)
+    expect((await detail(page, sessionId)).steps).toHaveLength(4)
   })
 
   test('7 Validation', async () => {
@@ -252,21 +256,21 @@ test.describe.serial('Phase 3: first steer end to end', () => {
     const root = d0.nodes.find((n) => n.kind === 'root')!.id
     const bad = await steer(page, sessionId, {
       parent_id: root,
-      wedge: 'explain',
+      wedge: 'custom',
       instruction: 'x',
     })
     expect(bad.status()).toBe(422)
     expect(await bad.text()).toContain('bad_parent')
     const empty = await steer(page, sessionId, {
       parent_id: overviewId,
-      wedge: 'explain',
+      wedge: 'custom',
       instruction: '',
     })
     expect(empty.status(), await empty.text()).toBe(422)
     const nocsrf = await steer(
       page,
       sessionId,
-      { parent_id: overviewId, wedge: 'explain', instruction: 'x' },
+      { parent_id: overviewId, wedge: 'custom', instruction: 'x' },
       { Origin: APP_ORIGIN },
     )
     expect(nocsrf.status()).toBe(403)

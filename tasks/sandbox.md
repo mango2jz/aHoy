@@ -55,7 +55,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Acceptance:**
     - `B/api/me.py` takes over `/api/me`, the notice ack route, and adds `GET`/`PUT /api/me/settings`: mode, allowlist, model id from `ALLOWED_MODELS`; never a key. Default Safe. Only the caller's future steps are affected.
     - Settings page: mode, allowlist editor, model picker.
-    - Top bar: `owner/repo @ sha`, mode switch (Shift+Tab), red Auto badge, always-on "Remote: Gemini" badge. Blocked dots grey; waypoints show "N blocked".
+    - Top bar: `owner/repo @ sha`, mode switch (Shift+Tab), red Auto badge, always-on "Remote: Gemini" badge. Blocked calls appear as slate slash rows in the waypoint panel's route list. The chart shows "N blocked" under the waypoint label.
   - **Verify:** `uv run pytest BT/test_api_settings.py`, `npm test`, `FE/modes.spec.ts`
   - **Files:** `B/api/me.py`, `F/settings/settings-page.tsx`, `F/app/top-bar.tsx`, `BT/test_api_settings.py`, `FE/modes.spec.ts`
   - **Deps:** T11, T13 · **Size:** M

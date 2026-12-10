@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# T30 secret-scan artifacts (canaries, DB dump, logs)
+e2e-artifacts/

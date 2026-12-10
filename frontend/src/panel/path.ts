@@ -1,15 +1,19 @@
-// The route to a selected node, built from the session nodes the panel is given.
-import { stepNumbers, type GraphNode } from '../graph/to-elements'
+import {
+  isDrawnKind,
+  nodeTitle,
+  selectionAnchor,
+  stepNumbers,
+  type GraphNode,
+} from '../graph/to-elements'
+import { routeTo } from '../graph/path-highlight'
 
 export interface TrailRow {
   id: string
-  /** Waypoints only (One Number Rule: from stepNumbers). Root and errors have none. */
+  /** Waypoints only (One Number Rule: from stepNumbers). */
   step: number | null
   title: string
   kind: GraphNode['kind']
   verb: string
-  /** Tool calls on the segment above this row; blocked ones are drawn as slate beads. */
-  beads: ('tool' | 'blocked')[]
   current: boolean
 }
 
@@ -28,13 +32,6 @@ function verbOf(n: GraphNode): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-function titleOf(n: GraphNode): string {
-  if (n.kind === 'root') return 'Start'
-  if (n.kind === 'waypoint') return n.waypoint?.title ?? 'Waypoint'
-  if (n.kind === 'error') return 'Step failed'
-  return n.tool?.name ?? 'tool'
-}
-
 export function buildPath(nodes: GraphNode[], node: GraphNode): PanelPath {
   const all = nodes.some((n) => n.id === node.id) ? nodes : [...nodes, node]
   const byId = new Map(all.map((n) => [n.id, n]))
@@ -46,32 +43,26 @@ export function buildPath(nodes: GraphNode[], node: GraphNode): PanelPath {
     chain.unshift(cur)
     cur = cur.parent_id ? byId.get(cur.parent_id) : undefined
   }
-  const isDot = (n: GraphNode): boolean => n.kind === 'tool' || n.kind === 'blocked'
-  const rows: TrailRow[] = []
-  let pending: ('tool' | 'blocked')[] = []
-  for (const n of chain) {
-    if (isDot(n)) {
-      if (n.id !== node.id) pending.push(n.kind as 'tool' | 'blocked')
-      continue
-    }
-    rows.push({
+  const currentId = selectionAnchor(all, node.id)
+  const trail =
+    currentId === node.id
+      ? chain
+      : [...routeTo(all, currentId)].reverse().map((id) => byId.get(id)!)
+  const rows = trail
+    .filter((n) => isDrawnKind(n.kind))
+    .map((n) => ({
       id: n.id,
       step: numbers.get(n.id) ?? null,
-      title: titleOf(n),
+      title: nodeTitle(n),
       kind: n.kind,
       verb: verbOf(n),
-      beads: pending,
-      current: false,
-    })
-    pending = []
-  }
-  const last = rows[rows.length - 1]
-  if (last) last.current = true
+      current: n.id === currentId,
+    }))
 
   const calls: GraphNode[] = []
   for (let i = chain.length - 1; i >= 0; i--) {
     const n = chain[i]!
-    if (isDot(n)) calls.unshift(n)
+    if (n.kind === 'tool' || n.kind === 'blocked') calls.unshift(n)
     else if (n.id !== node.id) break
   }
   return { rows, calls, step: numbers.get(node.id) ?? null }

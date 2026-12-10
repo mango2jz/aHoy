@@ -95,13 +95,13 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 ## Phase 7: Quality and finish
 
-- [ ] **T30: Secret-leak scan**
+- [x] **T30: Secret-leak scan** (2026-12-05; see build-status Phase 7)
   - **Acceptance:** the E2E run uses canary values for every secret; `globalTeardown` dumps DB rows (as `ahoy_owner`), backend and runner logs, recorded SSE payloads and API bodies, and a sandbox `env` capture; `test_secret_scan.py` finds none of: canaries, `gh[pousr]_`/`ghu_`/`ghr_` patterns, cookie values (success criterion 10).
   - **Verify:** `npm run test:e2e && uv run pytest BT/test_secret_scan.py`
   - **Files:** `BT/test_secret_scan.py`, `FE/global-teardown.ts` (wiring: `globalTeardown` in `playwright.config.ts`)
   - **Deps:** T27, T28, T29 · **Size:** S
 
-- [ ] **T18: Deploy artefacts + full E2E + README**
+- [ ] **T18: Deploy artefacts + full E2E + README** (built 2026-12-05, all local checks green; tick after the first CI run with the coverage gate)
   - **Acceptance:**
     - After `npm run build`, FastAPI serves UI + API from one origin.
     - `backend/Dockerfile`; `deploy/Caddyfile` (TLS, HSTS, `/auth/*` rate limit 20/min per IP); a VM deploy note (Docker + gVisor install, shared `REPO_CACHE_DIR` path, bootstrap SQL, migrations as `ahoy_owner`).
@@ -114,7 +114,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 ## Phase 8: v6: sources and known knowns
 
-- [ ] **T40: v6 schema and migration** ⚠
+- [x] **T40: v6 schema and migration** ⚠
   - **Acceptance:**
     - Pydantic domain models from SPEC → Data model: `Session.source_kind` with repo fields required iff `github_repo`, `goal`, `intake_submitted_at`; `Document`; `Claim` (with `alias_no`); `ClaimEvent`; `Step.answers` and `Step.frame_claim_ids`; `GraphNode.kind` gains `intake` with an `intake` payload; `User.document_notice_ack_at`. The SQLAlchemy/Pydantic field-set test covers the new tables.
     - Migration `0002`: the new columns and tables; unique indexes on `claims(session_id, alias_no)` and `claims(origin_node_id, key_point_index)`; two partial unique indexes on `steps(session_id)` for `wedge = 'intake'` and `wedge = 'overview'` with `status IN ('queued', 'running', 'done')`, replacing `uq_steps_one_overview`; `graph_nodes` CHECKs for the `intake` kind (carries `intake`, nothing else).
@@ -125,7 +125,8 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `B/harness/schemas.py`, `B/store/models.py`, `backend/alembic/versions/0002_v6_sources.py`, `BT/test_migration_v6.py` (edits: `create_session` takes a source kind in `B/store/repo.py`; type-narrowing one-liners for the now-optional repo fields in `B/authz.py`, `B/harness/context.py`, `B/api/sessions.py`, `B/harness/runner.py`, with no behaviour change; split them into their own task if they grow past one-liners)
   - **Deps:** T39 · **Size:** M
 
-- [ ] **T58: v6 E2E**
+- [x] **T58: v6 E2E**
+  - (deviation: E2E 45 passed; the CI E2E job has not run, only local runs))
   - **Acceptance:**
     - `FE/documents.spec.ts`: a user with no App installation creates a Link session (mock fetcher) and an Upload session; both reach an intake node with no further input (success criterion 15); marking and submitting shows the Overview; a document session gives "Not found" to a second user.
     - `FE/checks.spec.ts`: Quiz me → answer → grading waypoint → the knowledge map shows the claim moving; a branch sibling still shows it declared.

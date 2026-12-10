@@ -307,3 +307,27 @@ def test_install_is_reload_safe(capture: Capture) -> None:
     assert not getattr(reloaded._original_make_record, "_ahoy_wrapper", False)
     logging.getLogger("ahoy.test").info("tok %s", GHU)  # no recursion
     _assert_clean(capture.text)
+
+
+def _ahoy_handlers() -> list[logging.Handler]:
+    return [h for h in logging.getLogger("ahoy").handlers if getattr(h, "_ahoy_handler", False)]
+
+
+def test_ahoy_info_records_reach_one_redacting_stderr_handler(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    install_logging()
+    install_logging()
+    importlib.reload(ahoy_logging).install_logging()  # a reload adds no second handler
+    handlers = _ahoy_handlers()
+    assert len(handlers) == 1
+    assert handlers[0].level == logging.INFO
+    assert ahoy_logging._FILTER in handlers[0].filters
+    capsys.readouterr()
+
+    logging.getLogger("ahoy.request").info("request user=%s method=%s note=%s", "u1", "GET", GHU)
+
+    err = capsys.readouterr().err
+    assert err.count("request user=u1 method=GET") == 1  # written, and only once
+    assert GHU not in err
+    assert "[REDACTED]" in err

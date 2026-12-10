@@ -1,13 +1,15 @@
 """Per-user quotas (SPEC -> Limits; T28, Phase 6 decisions P1, P2).
 
 - `quota_exceeded`: the user's `steps` rows (`steered_by`) created since 00:00 UTC (DB clock)
-  reach `USER_MAX_DAILY_STEPS`. Session creation needs at least 2 steps left (the Overview
-  and the Intake count like any step). Purging sessions drops their rows (P2). A session
-  that is not failed and has no Overview step yet counts as 1 step used today, so creates
-  and steers made before its Overview row exists cannot pass the cap.
-- `running_limit` (P1): the user's running steps plus their queued *captain* steps reach
-  `USER_MAX_RUNNING_STEPS`. Queued Overview steps never count, and an Overview is never
-  refused for it.
+  reach `USER_MAX_DAILY_STEPS`. Session creation needs at least 2 steps left (its Intake and
+  its Overview count like any step). Purging sessions drops their rows (P2). Each session
+  that is not failed reserves 1 step for a missing Intake step and 1 for a missing Overview
+  step (no step of that wedge in any status; none for the Intake once an Overview exists),
+  so creates and steers made before those rows exist cannot pass the cap.
+- `running_limit` (P1): the user's running steps plus their queued *captain* steps (any wedge
+  but `intake` and `overview`) reach `USER_MAX_RUNNING_STEPS`. Queued Intake and Overview
+  steps never count, and neither is ever refused for it: they wait `queued` until the owner
+  has fewer running steps (the runner's queue).
 - `session_limit`: the user owns `USER_MAX_SESSIONS` sessions.
 
 The `*_check` callables run inside the store's insert transaction, after it took the user's
@@ -21,11 +23,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import Any, Final, Literal
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahoy.config import Settings
@@ -34,7 +36,7 @@ from ahoy.store.models import SessionRow, StepRow
 QuotaReason = Literal["quota_exceeded", "running_limit", "session_limit"]
 QuotaCheck = Callable[[AsyncSession], Awaitable[None]]
 
-# Steps a new session needs left today: its Overview (and, from v6, its Intake).
+# Steps a new session needs left today: its Intake and its Overview.
 SESSION_CREATE_STEPS: Final = 2
 
 
@@ -86,22 +88,37 @@ async def daily_steps(db: AsyncSession, user_id: UUID) -> int:
     return int((await db.execute(stmt)).scalar_one())
 
 
+# The steps that start without a steer (SPEC -> Steps and wedges): never refused for the
+# running limit, and queued ones never count toward it (P1).
+UNSTEERED_WEDGES: Final = ("intake", "overview")
+
+
 async def reserved_steps(db: AsyncSession, user_id: UUID) -> int:
-    """The user's sessions not failed that have no Overview step yet (preparing, or ready
-    before its insert): each holds 1 step of today's quota for its Overview."""
-    overview = select(StepRow.id).where(
-        StepRow.session_id == SessionRow.id, StepRow.parent_node_id.is_(None)
-    )
+    """Each of the user's sessions that is not failed holds 1 step of today's quota while it
+    has no Overview step (any status), and 1 more while it has no Intake step either (any
+    status; a session with an Overview needs no Intake: pre-v6 data). A step in error stops
+    reserving: retries are quota-checked by their routes (T49)."""
+
+    def none_of(wedge: str) -> Any:
+        return (
+            ~select(StepRow.id)
+            .where(StepRow.session_id == SessionRow.id, StepRow.wedge == wedge)
+            .exists()
+        )
+
+    no_overview = none_of("overview")
+    missing_intake = case((none_of("intake") & no_overview, 1), else_=0)
+    missing_overview = case((no_overview, 1), else_=0)
     stmt = (
-        select(func.count())
+        select(func.coalesce(func.sum(missing_intake + missing_overview), 0))
         .select_from(SessionRow)
-        .where(SessionRow.owner_id == user_id, SessionRow.status != "failed", ~overview.exists())
+        .where(SessionRow.owner_id == user_id, SessionRow.status != "failed")
     )
     return int((await db.execute(stmt)).scalar_one())
 
 
 async def used_today(db: AsyncSession, user_id: UUID) -> int:
-    """Today's steps plus the Overview steps reserved by sessions still without one."""
+    """Today's steps plus the Intake and Overview steps reserved by sessions still without."""
     return await daily_steps(db, user_id) + await reserved_steps(db, user_id)
 
 
@@ -111,9 +128,8 @@ async def running_steps(db: AsyncSession, user_id: UUID) -> int:
         StepRow.steered_by == user_id,
         or_(
             StepRow.status == "running",
-            # A captain's step steers from a node; the Overview hangs off the root (no
-            # parent node), whatever its wedge, so a steer cannot pass as one.
-            (StepRow.status == "queued") & StepRow.parent_node_id.is_not(None),
+            # A captain step is any wedge but Intake and Overview: a queued one counts.
+            (StepRow.status == "queued") & StepRow.wedge.not_in(UNSTEERED_WEDGES),
         ),
     )
     return int((await db.execute(stmt)).scalar_one())

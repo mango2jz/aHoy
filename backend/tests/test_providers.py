@@ -20,6 +20,7 @@ from ahoy.harness.schemas import (
     AnswerTurn,
     AnyTurn,
     FlatTurn,
+    KeyPoint,
     ToolTurn,
     TurnConversionError,
     Waypoint,
@@ -34,6 +35,8 @@ from ahoy.providers.gemini import (
     parse_response,
     parse_turn_text,
     to_contents,
+    wire_json_schema,
+    wire_schema,
 )
 from ahoy.providers.mock import MockExhaustedError, MockProvider
 
@@ -42,8 +45,8 @@ FIXTURES = Path(__file__).parent / "fixtures" / "gemini"
 WAYPOINT = Waypoint(
     title="t",
     summary="s",
-    key_points=["a.", "b."],
-    code_refs=[],
+    key_points=[KeyPoint(text="a."), KeyPoint(text="b.")],
+    refs=[],
     next_moves=[],
     confidence="low",
 )
@@ -129,6 +132,20 @@ def test_mock_refuses_tool_turn_when_answer_forced() -> None:
         asyncio.run(MockProvider([TOOL]).next_turn([], AnswerTurn))
 
 
+@pytest.mark.parametrize(("env", "written"), [("test", True), ("dev", True), ("prod", False)])
+def test_mock_prompt_log_only_outside_prod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: str, written: bool
+) -> None:
+    log = tmp_path / "prompts.jsonl"
+    monkeypatch.setenv("AHOY_MOCK_PROMPT_LOG", str(log))
+    monkeypatch.setenv("AHOY_ENV", env)
+    asyncio.run(MockProvider([TOOL]).next_turn([Message(role="user", text="go")], AnyTurn))
+    if written:
+        assert json.loads(log.read_text()) == {"messages": [{"role": "user", "text": "go"}]}
+    else:
+        assert not log.exists()
+
+
 # --- gemini parsing (synthetic fixtures) -------------------------------------
 
 
@@ -139,9 +156,10 @@ def test_mock_refuses_tool_turn_when_answer_forced() -> None:
         ("synthetic_union_answer", "union", AnswerTurn),
         ("synthetic_flat_tool", "flat", ToolTurn),
         ("synthetic_flat_answer", "flat", AnswerTurn),
-        # Real responses from gemini-3.5-flash, recorded by --probe on 2026-11-25.
+        # A real response from gemini-3.5-flash, recorded by --probe on 2026-11-25.
         ("recorded_union_tool", "union", ToolTurn),
-        ("recorded_union_answer", "union", AnswerTurn),
+        # The recorded answer of that probe, reshaped by hand to the v6 waypoint (T41).
+        ("synthetic_v6_union_answer", "union", AnswerTurn),
     ],
 )
 def test_gemini_parses_fixture(fixture: str, wire: WireMode, kind: type) -> None:
@@ -179,11 +197,12 @@ def test_gemini_empty_text_raises(text: str | None) -> None:
 
 def test_build_config_per_wire() -> None:
     union = build_config(AnyTurn, "union", "sys")
-    assert union.response_json_schema == AnyTurn.model_json_schema()
+    assert union.response_json_schema == wire_json_schema(AnyTurn)
     assert union.response_schema is None
     flat = build_config(AnyTurn, "flat", None)
-    assert flat.response_schema is FlatTurn
-    assert build_config(AnswerTurn, "flat", None).response_schema is AnswerTurn
+    assert flat.response_schema == types.Schema.model_validate(wire_schema(AnyTurn, "flat"))
+    answer = build_config(AnswerTurn, "flat", None)
+    assert answer.response_schema == types.Schema.model_validate(wire_schema(AnswerTurn, "flat"))
 
 
 def test_to_contents_maps_roles() -> None:
@@ -242,3 +261,35 @@ def test_gemini_failures_are_provider_errors_without_the_key(handler: Any) -> No
         asyncio.run(provider.next_turn([Message(role="user", text="hi")], AnyTurn))
     assert CANARY_KEY not in f"{info.value} {info.value!r} {info.value.raw} {provider!r}"
     assert info.value.__cause__ is None
+
+
+def _arms(schema: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Every object schema (the root and each $defs entry) that has an `action` property."""
+    found = dict(schema.get("$defs", {}))
+    found["<root>"] = schema
+    return {n: d for n, d in found.items() if "action" in d.get("properties", {})}
+
+
+@pytest.mark.parametrize("turn_schema", [AnyTurn, AnswerTurn])
+def test_union_wire_schema_pins_action_with_const_and_enum(turn_schema: Any) -> None:
+    arms = _arms(wire_json_schema(turn_schema))
+    expected = {"ToolTurn": "tool", "AnswerTurn": "answer"}
+    if turn_schema is AnswerTurn:
+        expected = {"<root>": "answer"}
+    assert set(arms) == set(expected)
+    for name, tag in expected.items():
+        action = arms[name]["properties"]["action"]
+        assert action["const"] == tag
+        assert action["enum"] == [tag]
+        assert "action" in arms[name]["required"]
+
+
+@pytest.mark.parametrize(
+    ("fixture", "arm"),
+    [("recorded_union_tool", "ToolTurn"), ("synthetic_v6_union_answer", "AnswerTurn")],
+)
+def test_recorded_turns_match_the_wire_enum(fixture: str, arm: str) -> None:
+    """The real recorded Gemini replies carry exactly the tag their arm's enum allows."""
+    reply = json.loads(load(fixture).text or "")
+    action = _arms(wire_json_schema(AnyTurn))[arm]["properties"]["action"]
+    assert reply["action"] in action["enum"]

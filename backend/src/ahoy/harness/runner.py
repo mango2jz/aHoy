@@ -16,14 +16,21 @@ tasks in all and fewer than `USER_MAX_RUNNING_STEPS` for the session's owner. A 
 owner is at the limit is skipped, so it never holds up another user's later step. A task that
 ends frees its slot and pumps again. Until it starts, a step stays a `queued` row. `admit`
 runs the captain's quota check (harness/limits.py) inside the insert's transaction; the
-Overview skips it (session creation reserved its daily steps; P1 never refuses it).
+Intake step skips it (session creation reserved its daily steps; P1 never refuses it), and so
+does the Overview step, which `POST /intake` inserts and quota-checks and `submit_existing`
+queues. Intake and Overview steps simply wait `queued` until the owner has a free slot.
+
+Document sessions (every source kind but `github_repo`) have no snapshot and no shell: their
+steps are recorded `read_only`, lease nothing, get no sandbox client, and read
+`${DOC_STORE_DIR}/<session_id>/extracted.json` through the loop's document tools.
 
 Tasks are tracked per session: `cancel_session` closes the session's queued steps, cancels
 and awaits its tasks and then ends its SSE streams (session deletion); `begin_delete` (until
 `end_delete`) makes `admit` refuse the session with `SessionDeletedError`, so a steer racing
 a delete starts nothing, and its queued steps are not started; `shutdown` does the same for
 every step (lifespan shutdown, before the DB engine closes). `recover` marks the steps a previous
-process left `queued` or `running` as interrupted (startup).
+process left `queued` or `running` as interrupted, then starts one new Intake step for each
+ready session that needs one (startup; single process assumed).
 """
 
 from __future__ import annotations
@@ -31,7 +38,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,21 +52,38 @@ from ahoy.github.repo_cache import Fetch, RepoCache
 from ahoy.harness.events import EventBus, node_event, node_seq
 from ahoy.harness.limits import Limits, steer_check
 from ahoy.harness.loop import ERR_CANCELLED, ERR_GITHUB, ERR_INTERNAL, StepContext, run_step
-from ahoy.harness.schemas import GraphNode, QueuedEvent, Session, Steer, Step, User
+from ahoy.harness.schemas import (
+    INTAKE_WEDGE,
+    CommandMode,
+    GraphNode,
+    QueuedEvent,
+    QuizAnswer,
+    Session,
+    SourceKind,
+    Steer,
+    Step,
+    User,
+)
 from ahoy.providers.base import Provider
 from ahoy.store import auth as auth_store
 from ahoy.store import repo as store
-from ahoy.store.repo import NotFoundError, StoreError
+from ahoy.store.repo import NotFoundError, StepStateError, StoreError
 from ahoy.tools.shell import ShellClient
 
 log = logging.getLogger("ahoy.runner")
 
-# The steer of the Overview step (SPEC -> US1), recorded like a captain's steer.
+# The steer of the Intake step (SPEC -> Steps and wedges), recorded like a captain's steer.
+INTAKE_INSTRUCTION: Final = "List the claims this source relies on or makes."
+# The Overview step (started by `POST /intake`, T49).
 OVERVIEW_WEDGE: Final = "overview"
-ALLOW_BLOCKED_WEDGE: Final = "allow_blocked"
 OVERVIEW_INSTRUCTION: Final = (
     "Give an overview of this repo: what it is, its main parts, and where to start reading."
 )
+OVERVIEW_DOCUMENT_INSTRUCTION: Final = (
+    "Give an overview of this document: what it is about, its main argument or findings, "
+    "how it is organised, and where to start reading."
+)
+ALLOW_BLOCKED_WEDGE: Final = "allow_blocked"
 
 ProviderFor = Callable[[Step], Provider]
 SnapshotFetch = Callable[[Session], Fetch]
@@ -97,6 +121,7 @@ class StepRunner:
         provider_name: str,
         shell: ShellClient | None = None,
         limits: Limits | None = None,
+        doc_store_dir: Path | None = None,
     ) -> None:
         # A callable, so a sessionmaker installed later (tests) is picked up.
         self._sessionmaker = sessionmaker
@@ -106,6 +131,7 @@ class StepRunner:
         self.provider_for = provider_for
         self.provider_name = provider_name  # recorded on each step row
         self.shell = shell  # the sandbox runner client; None fails shell calls closed
+        self.doc_store_dir = doc_store_dir  # `${DOC_STORE_DIR}` (document sessions)
         self._tasks: dict[UUID, asyncio.Task[None]] = {}  # step id -> task
         self._by_session: dict[UUID, set[UUID]] = {}  # session id -> step ids
         self._deleting: dict[UUID, int] = {}  # session id -> deletes in progress
@@ -146,12 +172,16 @@ class StepRunner:
         wedge: str,
         instruction: str,
         allow_command: str | None = None,
+        answers: Sequence[QuizAnswer] | None = None,
         quota: bool = True,
+        dismiss_step_id: UUID | None = None,
     ) -> Step:
         """Insert the `queued` step (owner's mode and model), announce it, queue it.
 
         With `quota` (every captain steer), the owner's daily and running limits are checked
-        in the insert's transaction: QuotaError, and nothing is written. Raises
+        in the insert's transaction: QuotaError, and nothing is written. With
+        `dismiss_step_id` (a Retry), that failed step's dismissal is written in the same
+        transaction (StepStateError / StepHandledError from the store refuse it). Raises
         SessionDeletedError while the session is being deleted, also when the delete began
         during the insert (the purge then removes the row; nothing is started)."""
         self._refuse_deleting(session.id)
@@ -163,10 +193,12 @@ class StepRunner:
             wedge=wedge,
             instruction=instruction,
             allow_command=allow_command,
-            mode=owner.settings.mode,
+            answers=answers,
+            mode=step_mode(session, owner),
             provider=self.provider_name,
             model=owner.settings.model,
             quota_check=steer_check(self.limits, owner.id) if quota else None,
+            dismiss_step_id=dismiss_step_id,
         )
         # No await from here to submit: either the task exists before a delete's
         # cancel_session collects the session's tasks, or the step is never started.
@@ -207,15 +239,16 @@ class StepRunner:
             self._deleting.pop(session_id, None)
         self._pump()  # a failed delete leaves the session's queued steps to start
 
-    def submit(self, step: Step, session: Session, owner: User) -> None:
+    def submit(self, step: Step, session: Session, owner: User) -> bool:
         """Queue the step and start whatever may start now, unless it is already queued or
-        running. A step submitted again after its task ended is refused by the store
+        running (False). A step submitted again after its task ended is refused by the store
         (start_step takes only a queued step) and logged, never run twice."""
         if step.id in self._tasks or any(q.step.id == step.id for q in self._queue):
-            return
+            return False
         item = _Queued(step, session, owner)
         bisect.insort(self._queue, item, key=lambda q: q.order)
         self._pump()
+        return True
 
     def _pump(self) -> None:
         """Start queued steps in FIFO order while slots are free (P3). A step whose owner
@@ -285,8 +318,9 @@ class StepRunner:
 
     async def recover(self) -> int:
         """Startup: every step left queued or running gets an interrupted error node, then
-        every ready session without an Overview step (the previous process died between
-        `ready` and the Overview insert) gets its Overview. Returns the interrupted count."""
+        every ready session with no Intake step queued, running or done and none created in
+        the last 10 minutes gets one new Intake step (one automatic retry per restart; an
+        interrupted Overview waits for `/overview/retry`). Returns the interrupted count."""
         maker = self._sessionmaker()
         if maker is None:
             return 0
@@ -300,27 +334,52 @@ class StepRunner:
                     log.info("step %s not interrupted (%s)", step.id, type(exc).__name__)
             if count:
                 log.info("marked %d interrupted step(s)", count)
-            for session in await store.ready_sessions_without_overview(db):
+            for session in await store.ready_sessions_needing_intake(db):
                 owner = await auth_store.get_user(db, session.owner_id)
                 if owner is not None:
-                    await self.start_overview(db, session, owner)
+                    await self.start_intake(db, session, owner)
         return count
 
-    async def start_overview(self, db: AsyncSession, session: Session, owner: User) -> None:
-        """Admit and start the session's Overview step (it hangs off the root). A second
-        one is refused by the one-Overview index and only logged."""
+    async def start_intake(self, db: AsyncSession, session: Session, owner: User) -> None:
+        """Admit and start the session's Intake step (no parent node: it hangs off the root).
+        Never quota-checked: session creation reserved it, and the running limit never
+        refuses it (it waits `queued`). A second live one is refused by the one-live-Intake
+        index and only logged."""
         try:
             await self.admit(
                 db,
                 session,
                 owner,
                 parent_node_id=None,
-                wedge=OVERVIEW_WEDGE,
-                instruction=OVERVIEW_INSTRUCTION,
-                quota=False,  # reserved at session creation; never refused for P1
+                wedge=INTAKE_WEDGE,
+                instruction=INTAKE_INSTRUCTION,
+                quota=False,
             )
-        except StoreError as exc:  # an Overview exists already, or the session is gone
-            log.info("session %s: Overview not started (%s)", session.id, type(exc).__name__)
+        except StoreError as exc:  # a live Intake exists already, or the session is gone
+            log.info("session %s: Intake not started (%s)", session.id, type(exc).__name__)
+
+    async def submit_existing(self, db: AsyncSession, step_id: UUID) -> Step:
+        """Queue a `queued` step another writer committed (the Overview step that
+        `store.submit_intake` inserts, or an Intake step; T49): submit it and, if this call
+        queued it, announce it. Raises NotFoundError if the step, its session or its owner is
+        gone, SessionDeletedError while the session is being deleted, and StepStateError if
+        the step is no longer queued or is not an Intake or Overview step."""
+        step = await store.get_step(db, step_id)
+        if step is None:
+            raise NotFoundError(f"step {step_id} not found")
+        session = await store.get_session(db, step.session_id)
+        owner = await auth_store.get_user(db, session.owner_id) if session else None
+        if session is None or owner is None:
+            raise NotFoundError(f"step {step_id}: session or owner not found")
+        if step.wedge not in (INTAKE_WEDGE, OVERVIEW_WEDGE):
+            raise StepStateError(f"step {step_id} is a {step.wedge!r} step")
+        if step.status != "queued":
+            raise StepStateError(f"step {step_id} is {step.status}, not queued")
+        self._refuse_deleting(session.id)
+        # No await between submit and publish: the task cannot run before the event.
+        if self.submit(step, session, owner):
+            self.bus.publish(step.id, QueuedEvent(seq=0))
+        return step
 
     # --- one step ---------------------------------------------------------------------
 
@@ -331,8 +390,15 @@ class StepRunner:
             return
         started = False  # run_step owns the step's close from here on
         try:
+            if is_document(session):
+                # No snapshot and no sandbox: the loop reads the extracted document.
+                ctx = self._context(step, session, owner, self._doc_dir(session))
+                started = True
+                await run_step(maker, ctx, self.bus)
+                return
             fetch = self.snapshot_fetch(session)
-            async with self.cache.lease(session.repo_id, session.commit_sha, fetch) as root:
+            pin = session.repo_pin()
+            async with self.cache.lease(pin.repo_id, pin.commit_sha, fetch) as root:
                 ctx = self._context(step, session, owner, root)
                 started = True
                 await run_step(maker, ctx, self.bus)
@@ -350,7 +416,14 @@ class StepRunner:
             text = ERR_GITHUB if isinstance(exc, GitHubError) else ERR_INTERNAL
             await self._close_shielded(maker, step, text)
 
+    def _doc_dir(self, session: Session) -> Path:
+        """The document session's own folder (only a placeholder snapshot root: document
+        steps never touch it as a repo)."""
+        base = self.doc_store_dir if self.doc_store_dir is not None else Path(".")
+        return base / str(session.id)
+
     def _context(self, step: Step, session: Session, owner: User, root: Path) -> StepContext:
+        document = is_document(session)
         return StepContext(
             step=step,
             session=session,
@@ -359,8 +432,9 @@ class StepRunner:
             model=step.model,
             provider=self.provider_for(step),
             snapshot_root=root,
-            shell=self.shell,
+            shell=None if document else self.shell,
             pre_authorized=pre_authorized(step),
+            doc_store_dir=self.doc_store_dir if document else None,
         )
 
     async def _close_shielded(
@@ -386,6 +460,7 @@ class StepRunner:
                 wedge=step.wedge,
                 instruction=step.instruction,
                 allow_command=step.allow_command,
+                answers=step.answers,
                 steered_by=step.steered_by,
             ),
             mode=step.mode,
@@ -402,6 +477,19 @@ class StepRunner:
             log.error("closing step %s failed (%s)", step.id, type(exc).__name__)
             return
         self.bus.publish(step.id, node_event(stored, node_seq(k)))
+
+
+def is_document(session: Session) -> bool:
+    return session.source_kind != "github_repo"
+
+
+def overview_instruction(source_kind: SourceKind) -> str:
+    return OVERVIEW_DOCUMENT_INSTRUCTION if source_kind != "github_repo" else OVERVIEW_INSTRUCTION
+
+
+def step_mode(session: Session, owner: User) -> CommandMode:
+    """The mode recorded on a new step: the owner's, but always `read_only` for documents."""
+    return "read_only" if is_document(session) else owner.settings.mode
 
 
 def pre_authorized(step: Step) -> frozenset[str]:

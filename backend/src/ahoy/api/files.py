@@ -127,6 +127,8 @@ async def get_file(
     end: int | None = None,
 ) -> FileOut:
     session = await load_session(request, db, user, id, Action.READ_FILES)
+    if session.source_kind != "github_repo":
+        raise _fail(422, "not_supported_for_documents")  # no repo snapshot to read from
     if session.status != "ready":
         raise HTTPException(409, {"reason": "session_not_ready"})
     if end is None:
@@ -136,9 +138,10 @@ async def get_file(
 
     cache: RepoCache = request.app.state.repo_cache
     fetch = preparer(request).snapshot_fetch(session)
+    pin = session.repo_pin()
     async with AsyncExitStack() as stack:
         try:
-            lease = cache.lease(session.repo_id, session.commit_sha, fetch)
+            lease = cache.lease(pin.repo_id, pin.commit_sha, fetch)
             root = await stack.enter_async_context(lease)
         except Exception as exc:  # fetch or publish failed; never echo its text
             log.warning("session %s snapshot unavailable (%s)", session.id, type(exc).__name__)

@@ -15,7 +15,7 @@ Also done: T2 (real probe: union wire, default model `gemini-3.5-flash`; see pla
 - The fixture is a curated 58-file subset of speak-lab: TypeScript, tests run with `node --test`, no npm install. The sandbox image (T24) therefore needs Node 26, which is a sandbox-image change to confirm at T24. The denylist bait files (`.env`, `config/dev.pem`, `deploy/id_ed25519`, fake canaries) are not in the repo: `make_fixture_git.py` writes them from constants into the generated repo's first commit (user decision, 2026-11-25).
 
 **Config**
-- Settings load the repo-root `.env` first, then `backend/.env`, which overrides it.
+- Settings load only the repo-root `.env` (2026-12-08: `backend/.env` and `backend/.env.example` were removed and their values merged into the root file).
 - `AHOY_ENV` defaults to **`prod`** as a fail-safe. Unset means an https origin is required and the mock is refused.
 - Some limit defaults were corrected to SPEC's values: cache 20 GB, git depth 20, 8 concurrent steps, 2 running steps per user.
 
@@ -258,5 +258,86 @@ Done and reviewed: T27, T28, T29 (plan `.omc/plans/phase6.md`, rows 6.1–6.8). 
 - Checkpoint F (human): two real GitHub accounts; share; remove the second account's repo access; the session disappears for them within 5 minutes.
 - T46: the document-session 422 on `PUT /sharing`.
 - Accepted, low: a session create whose insert commits after an account delete's last empty listing makes that delete 500; a stuck `queued` row after a DB failure counts toward P1 until restart; a steer racing a delete can get 422 `bad_parent` or a 201 for an already-purged step (nothing is written); a deleted user's streams on others' shared sessions end at the 60 s re-check.
-- Environment: port 5432 was taken by another project's container during this phase. E2E ran with `AHOY_E2E_EXTERNAL_DB=1 AHOY_E2E_PG_PORT=55433 PGUSER=postgres PGPASSWORD=postgres` against a throwaway `postgres:16` with `deploy/db/bootstrap.sh`; setting only `AHOY_E2E_PG_PORT` makes global setup run `docker compose up` on 5432.
+- Environment: port 5432 was taken by another project's container during this phase. E2E ran with `AHOY_E2E_EXTERNAL_DB=1 AHOY_E2E_PG_PORT=55433 PGUSER=postgres PGPASSWORD=postgres` against a throwaway `postgres:16` with `deploy/db/bootstrap.sh`; setting only `AHOY_E2E_PG_PORT` makes global setup run `docker compose up` on 5432. A fresh throwaway DB also needs `AHOY_OWNER_PASSWORD` and `AHOY_APP_PASSWORD` set for `bootstrap.sh` (e.g. `ahoy_owner_dev` / `ahoy_app_dev`, the passwords the test URLs default to).
 - Pre-existing: `tools/fs.py:242` leaves an `os.scandir` iterator unclosed (`ResourceWarning` under `-W error`).
+
+## Phase 7: Quality and finish. Built and reviewed 2026-12-05 (Checkpoint G pending)
+
+Done and reviewed: T16 (eval harness; real run pending), T30, T18 (local only), plus two rows found along the way: 7.6 malformed tool-turn repair and 7.7 SSE re-check race (plan `.omc/plans/phase7.md`, rows 7.1–7.7; verification brief `.omc/plans/phase7-e2e.md`). Every ⚠ row (7.2, 7.6, 7.7) had a separate Opus review with mutation checks; 7.2 failed round 1 and passed round 2. Gate: backend 1426 passed / 8 skipped / 23 deselected, coverage 89.28% (gate 85), authz 100%, ruff + mypy clean; sandbox suite 23 passed (runc); frontend 197 unit tests, typecheck + lint + build clean; E2E 38 passed, secret scan 17 passed with zero hits; both images build, `caddy validate` passes; the revoked-stream test passed 60 of 60 under load. CI not run (nothing pushed).
+
+### Decisions and deviations
+- **User decisions (2026-12-04):** Q1 Phase 6 was already done, so Phase 7 ran; Q2 T17 = one real-Gemini baseline now, tuning after T50 (v6 prompts); Q3 `/auth/*` rate limit via Caddy built with xcaddy + `mholt/caddy-ratelimit` (new dependency, approved). Then the baseline itself was **parked until the user updates `GEMINI_API_KEY`** (the free tier allows 20 requests a day, and two partial runs used it up).
+- **Eval (T16, `backend/evals/{run,score}.py`, `ahoy.eval_cli`, script `ahoy-eval`).** Runs the real `loop._Run` with in-memory `start`/`append` overrides (no DB; touches a private class, so a refactor of `_Run` breaks the eval). The snapshot is a copy of `evals/fixture/`. `evals` is imported through a sys.path shim (source checkout only); pytest has `pythonpath = ["."]`. A fact counts only when every keyword in `facts.yaml` appears (strict). It reports valid JSON after retry (criterion 12) and on the first try (diagnostic); failed steps are left out of refs and Flesch; `--dump-raw <dir>` saves raw replies; Gemini 429s are waited out (per minute only). `yaml` comes in transitively through `uvicorn[standard]`.
+- **First real runs (2026-12-04, not a baseline):** cut short by quota. Diagnosis: the bare `ProviderError` was a hidden 429. A real bug: Gemini returned `action: "tool_call"`/`"search"`, and the loop turned that into an answer-only retry, so the model answered without reading (wrong constants, 0/10 facts). Fixed by 7.6.
+- **7.6 Malformed tool-turn repair (`harness/loop.py`, `providers/gemini.py`, spec/harness.md updated).** The union wire sends a one-value `enum` next to each `const` (Gemini documents `enum`). A turn that fails to parse while tools are still available and is not answer-shaped (`wants_tools`) gets ONE repair per step with tools on (the raw reply echoed, capped at 4000; the error capped at 1000; not kept afterwards). It counts as a tool turn and happens only if `tool_turns + 1 < max_tool_turns`. Non-JSON or answer-tagged turns keep the old path. Not yet probed live.
+- **T30 Secret scan.** Canaries for every `SecretStr` setting (the role passwords use their real dev/CI values). Teardown captures a sandbox `env` through a real Auto-mode `[[shell: env]]` step and dumps every `Base.metadata` table plus `alembic_version` as `ahoy_owner`. It also collects logs (backend, runner, vite), API/3xx bodies, CDP SSE, cookies, and the mock model's prompts (`AHOY_MOCK_PROMPT_LOG`, only when `AHOY_ENV` is dev or test). The completeness check is strict (rows in core tables, request lines per body, ≥2 cookies, browser SSE). The scan covers plain, base64/base64url at 3 offsets, hex, `quote()` and PEM line/DER forms. An incomplete dir skips locally and fails with `AHOY_REQUIRE_SCAN=1` (CI). The CI scan runs `if: !cancelled()`; artifacts are uploaded on failure, kept 3 days.
+- **Logging fix (found by T30 review):** nothing gave the `ahoy` logger a handler, so every ahoy INFO line, the request log included, had never been written. `install_logging()` now adds one idempotent stderr handler carrying the redaction filter; all ahoy INFO lines now reach stderr in dev and prod (call sites reviewed: ids, counts and route templates only).
+- **T18 One origin + deploy.** `static.py` serves `FRONTEND_DIST_DIR` through the 404 handler (not a catch-all, which broke 28 tests); the default `<repo>/frontend/dist` applies only in `ahoy serve`. The SPA answers GET/HEAD only, never for `/api`, `/auth`, `/webhooks` or docs; assets are immutable, index is no-cache, `/index.html` is served; NUL bytes and traversal return 404; route-raised 404s stay JSON; no 304 support (accepted). `ahoy serve --host`. `backend/Dockerfile`: 3 stages, `uv sync --frozen --no-dev`, uid 10001, Python 3.13, base images pinned by tag. Caddy 2.11.9 + caddy-ratelimit at commit `5625512f…` (its only tag is old); HSTS is one value, 63072000, set with `defer` and in `handle_errors`, so Caddy's 429/502 carry it too. The runner runs on the host (the docker group is root-equivalent; the README says so). `TRUSTED_PROXY_IPS` = Caddy's fixed network IP. CI: `--cov-fail-under=85`. The root README describes only repo sessions as built.
+- **7.7 SSE re-check race (`api/events.py`).** The flaky `test_revoked_access_closes_the_stream` was a test race that failed closed. Found while fixing it: when an event was always ready at the deadline, `guarded` skipped the access re-check, so a revoked viewer of a busy step kept receiving events past `sse_recheck_s`. Now a due re-check always runs before the next event. Tests pin the order, the at-most-once-per-interval rate, and that a GitHub 503 keeps the stream open.
+
+### Follow-ups
+- **When the key is updated:** `uv run ahoy-eval --model gemini/gemini-3.5-flash --dump-raw <dir>` once (record the baseline here, then tick T16), and the T2 probe for the `enum` wire change.
+- T17 tuning after T50 (criterion 12). The fact matcher is strict: revisit if real answers are right but worded differently.
+- Checkpoint G: push; CI green with the coverage gate, full E2E and the scan (then tick T18).
+- Accepted nits: N2, redirect hops behind the E2E `signIn` helper aren't recorded; N3, `ahoy` propagates to root (duplicate lines if a root handler is ever added); the Playwright build warns about a chunk over 500 kB; E2E with `AHOY_E2E_EXTERNAL_DB=1` needs a host `psql` (none on this Mac; a `docker exec` shim was used); the 8 skipped backend tests weren't examined; `frontend/e2e-evidence/s2-viewer.png` is rewritten by every sharing E2E run.
+
+## Phase 8 (v6: sources and known knowns). Built and reviewed 2026-12-08 (Checkpoint H pending)
+
+Done and reviewed: T39–T58 (plan `.omc/plans/phase8.md`, rows 8.1–8.20). Nothing committed.
+
+Built:
+- **T39/T41 wire models.** Probe module `providers/probe_v6.py`; v6 wire models (`SourceRef` union, `KeyPoint`, `Waypoint` with `refs`, `Intake`, `CheckTarget`, quiz and grading turns) through the loop in union (default) and flat mode; mock scripts every step kind. Live probe on `gemini-3.5-flash`: union 3/3; flat 0/3 (400 "Unknown name additional_properties") then fixed, 3/3. Recorded fixtures are secret-scanned.
+- **T40 schema.** Migration 0002 (documents, claims, claim_events, intake node kind, partial unique indexes, CHECKs, grants and purge).
+- **T42 claims.** Status derivation per path with a property test; alias numbering and key-point claims safe under concurrency; composite store calls.
+- **T43 fetcher.** SSRF-safe, injectable resolver and transport; no URL in logs.
+- **T44 extraction.** `ahoy-extract` image; 13 sandbox tests on runc (runsc not run locally).
+- **T45 documents.** Link and Upload sessions, document notice, sweeper, shared runner client, extract concurrency configured at startup.
+- **T46 authz.** Document sessions owner-only; authz 100% branch; sweep covers document rows with 0 GitHub calls.
+- **T47 document tools** and doc-ref checks; **T48/T49** Intake step, recovery, submit and retries (4 parallel submits give one Overview); **T50** frame and v6 prompts; **T51** checks (Explore, Explain it back, Quiz me, Challenge) and claim events; **T52, T53, T55** wheel, intake panel, source tabs, waypoint panel and document top bar; **T54** document API and text viewer; **T56** `/claims`, `/coverage` and the knowledge map; **T57** eval code and document fixture (31 scorer tests); **T58** E2E.
+
+Test counts (2026-12-08): backend full suite 2037 passed, 8 skipped, 0 failed (ruff, format, mypy clean); frontend 272 tests (typecheck and lint clean); E2E 45 passed; secret scan 19 passed (includes the Link-URL canary).
+
+T57 real run (`gemini-3.5-flash`, report `.omc/plans/phase8-eval-real-2026-12-08.json`): repo JSON 100%, code refs 11/11, facts 6/10 (target 8: MISS; missed max-active-sessions, end-gate-tolerance, wav-target-rate, farewell-detection), Explore compliance 2/5 (3 fail on fixed-verb overlap); document JSON 100%, doc refs 19/19, facts 8/10 (PASS), Explore 3/4. Intake: 6 repo and 8 document claims, plausible on read; hand judging is the user's.
+
+### Decisions and deviations
+- **Executors.** Codex ran out of credits on 2026-12-08; 8.12 fixes, 8.17a/b, 8.17 fixes and 8.18 fixes fell back to Claude executors.
+- **Env.** `backend/.env` and `backend/.env.example` removed; the repo-root `.env` is the only one (`config.py` reads only it).
+- **Fetcher range.** `::/96` and `::ffff:0:0:0/96` refused (a tightening, accepted).
+- **PDF paragraphs.** pypdf default mode kept (about one paragraph per page); layout mode and a line-gap heuristic were declined.
+- **Documents table.** Owner/kind enforced by the `complete_document` guard, no migration. `source_url` and `final_url` are stored on the `documents` row only (never on the session, logs or context).
+- **Intake** starts after the ready commit; recovery restarts it. **Mock fetcher** is tied to `--github mock`.
+- **Link URL hygiene.** The global 422 handler drops `input`/`ctx`; the engine sets `hide_parameters=True` (also in alembic env) so DBAPI errors carry no URL; logs carry the exception type name only.
+- **Runner.** `run_capture` post-deadline hang fixed (bounded drain, `KILL_DRAIN_S=5`).
+- **Claims.** Skip is not failure (unanswered quiz questions write no events); one verdict per answered question, enforced via repair.
+- **Coverage** counts successful `read_file`/`read_section` only; the repo list is capped at 500 with `truncated`.
+- **SessionOut** gains nullable `doc_title`, `doc_host`, `doc_file_name`; "Reading title…" dropped (title exists only after extraction).
+- **UI.** Esc in an open second ring cancels the wheel; intake actions are a fixed footer row; `GET /document` returns `final_url` to the owner for Open original (the secret scan exempts only that route).
+- **Extract.** `EXTRACT_CONCURRENCY=2`, runner cap 4 (over it: `busy`); `original.txt` dropped from the extract output; the extract TOCTOU is accepted (backend is the only writer).
+- **Authz (T46).** `ALLOW_BLOCKED` gives the owner a 422 in authz; `has_repo_access` is ownership for document sessions.
+- **T47.** A disallowed tool use gets the one repair.
+- **T48.** Overview is reserved like Intake; `submit_existing(db, step_id)` starts a step already created.
+- **T50.** The frame lists unassessed claims as a third group (needed as check targets); `frame_claim_ids` = all listed.
+- **8.12.** A double-targeted `explain_back` claim is a resolver validation failure (repair), not an internal error; duplicate quiz question ids are rejected.
+- **8.13.** The sweeper never follows a symlinked `.incoming`; `.incoming` entries older than 1 h are swept (accepted).
+- **8.17.** Plain-language failure reasons; basis badges per DESIGN.md. **8.17c:** the wheel clamps to `.graph-stage`; intake actions are a footer row outside the scrolling body.
+- **Design.** DESIGN.md gained "Component additions (v6, pending user review)"; the sketch `main.html` still shows the v5 wheel.
+
+### Follow-ups (Checkpoint H, in `tasks/plan.md`)
+- Review the DESIGN.md v6 additions, then refresh `.impeccable/design.json`; hand-judge the intake claims; decide on repo facts 6/10 and the Explore overlap; dedupe identical assumption texts in the map?; "Remote: Gemini" badge on mock sessions (pre-existing); CI for sandbox and E2E jobs; wheel near the canvas top; T17 baseline with a real key.
+
+## Knowledge-only canvas (v6.2). Built 2026-12-08
+
+Shipped (`.omc/plans/canvas-knowledge-only.md`): the canvas draws only the root, intake and waypoints. Failed or interrupted steps show persistent notices with Dismiss and, when eligible, Retry for owners. Migration `0003_step_dismissals` adds the append-only `step_dismissals` table. `POST /api/sessions/{id}/steps/{step_id}/dismiss` and `/retry` handle notices. `/steer` refuses error-node parents with 422 `bad_parent`. The mock provider supports `[[mock:fail-once]]` and `[[mock:hang]]`. E2E uses the test-only Overview seed in `backend/tests/e2e_seed.py`.
+
+### Decisions and deviations
+
+- **Retry.** The dedicated server route admits a new step and records the dismissal in one transaction. This replaces the draft client re-POST of `/steer`. Retry uses the owner's current command mode, even if it differs from the failed step's mode. Failed `intake`, `overview` and `quiz_answer` steps offer Dismiss only. Intake and Overview Retry wait for T48/T52, and quiz-answer Retry waits for `answers` on `SteerRequest`.
+- **Overview coverage.** The seed is temporary until T48 lands. No E2E runs a real mock Overview step, so the prompt-log scan lacks Overview context.
+- **Calls and selection.** Calls from a failed step have no waypoint route list and cannot be opened. The selection contract changed after the browser check: opening a call keeps its own drawn step waypoint current by `step_id`, with the nearest drawn ancestor as a fallback when the step has no drawn node.
+- **Pending mark.** SPEC criterion 6 now measures the pending mark on the parent within 1 second. Calls appear in the panel when the waypoint lands.
+
+### Follow-ups
+
+- Re-check T13/T24 for references to steering from error nodes.
+- Pre-existing: `--provider mock` is available outside dev/test. Separate reads can briefly leave `StepOut.error` as `None`.
+- Canvas captions can overlap a vertical parent edge.

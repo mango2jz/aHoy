@@ -3,17 +3,7 @@
 // :root and converted to rgb() here.
 import type { StylesheetJsonBlock } from 'cytoscape'
 
-export const TOKEN_NAMES = [
-  'chart',
-  'ink',
-  'ink-3',
-  'ink-4',
-  'ink-5',
-  'route',
-  'red',
-  'red-tint',
-  'slate',
-] as const
+export const TOKEN_NAMES = ['chart', 'ink', 'ink-3', 'ink-4', 'ink-5', 'route', 'slate'] as const
 export type TokenName = (typeof TOKEN_NAMES)[number]
 export type ChartTokens = Record<TokenName, string> & { sans: string; mono: string }
 
@@ -25,8 +15,6 @@ export const FALLBACK: ChartTokens = {
   'ink-4': 'oklch(72% 0.012 258)',
   'ink-5': 'oklch(82% 0.01 258)',
   route: 'oklch(47% 0.165 260)',
-  red: 'oklch(52% 0.19 27)',
-  'red-tint': 'oklch(95.6% 0.028 27)',
   slate: 'oklch(60% 0.012 258)',
   sans: "'Atkinson Hyperlegible Next', ui-sans-serif, system-ui, sans-serif",
   mono: "'Atkinson Hyperlegible Mono', ui-monospace, Menlo, monospace",
@@ -71,27 +59,15 @@ export function toRgb(css: string): string {
   return `rgb(${ch.join(',')})`
 }
 
-const svgUri = (body: string): string =>
-  `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">${body}</svg>`)}`
-
-/** Mark radii by kind; waypoint radii come from `data(size)`. */
-export const DOT_R = 2.4
-export const DOT_R_ROUTE = 3
-export const BLOCKED_R = 4.6
-export const ERROR_R = 9
+export const LABEL_FONT_SIZE = 12.5
+export const LABEL_LINE_HEIGHT = 16
+export const LABEL_HALO = 4
 
 export function buildStyle(tokens: ChartTokens = readTokens()): StylesheetJsonBlock[] {
   const c = Object.fromEntries(TOKEN_NAMES.map((k) => [k, toRgb(tokens[k])])) as Record<
     TokenName,
     string
   >
-  const slash = svgUri(
-    `<line x1="5.5" y1="14.5" x2="14.5" y2="5.5" stroke="${c.slate}" stroke-width="2.6" stroke-linecap="round"/>`,
-  )
-  const bang = svgUri(
-    `<line x1="10" y1="5.6" x2="10" y2="10.6" stroke="${c.red}" stroke-width="1.8" stroke-linecap="round"/>` +
-      `<circle cx="10" cy="13.8" r="1.1" fill="${c.red}"/>`,
-  )
   return [
     {
       selector: 'node',
@@ -101,51 +77,31 @@ export function buildStyle(tokens: ChartTokens = readTokens()): StylesheetJsonBl
         'border-color': c.chart,
         width: 'data(size)',
         height: 'data(size)',
-        label: 'data(label)',
-        'font-family': tokens.sans,
-        'font-size': 12.5,
+        label: 'data(canvasLabel)',
+        // Cytoscape accepts double quotes around font family names.
+        'font-family': tokens.sans.replaceAll("'", '"'),
+        'font-size': LABEL_FONT_SIZE,
+        'line-height': LABEL_LINE_HEIGHT / LABEL_FONT_SIZE,
         'font-weight': 400,
         color: c['ink-3'],
         'text-wrap': 'wrap',
         'text-max-width': '140px',
         'text-valign': 'bottom',
         'text-margin-y': 5,
-        'text-outline-width': 4,
+        'text-outline-width': LABEL_HALO,
         'text-outline-color': c.chart,
         'text-outline-opacity': 1,
         'min-zoomed-font-size': 0,
       },
     },
-    // Tool-call dots: no label, knock-out only on the route.
-    { selector: 'node.tool', style: { 'border-width': 0 } },
-    {
-      selector: 'node.blocked',
-      style: {
-        'background-color': c.chart,
-        'border-width': 1.4,
-        'border-color': c.slate,
-        'background-image': slash,
-        'background-fit': 'contain',
-        'background-image-containment': 'inside',
-      },
-    },
-    {
-      selector: 'node.error',
-      style: {
-        'background-color': c['red-tint'],
-        'border-width': 1.8,
-        'border-color': c.red,
-        'background-image': bang,
-        'background-fit': 'contain',
-        color: c.red,
-        'font-weight': 600,
-      },
-    },
+    { selector: 'node.waypoint', style: { 'text-justification': 'left' } },
+    { selector: 'node.intake', style: { shape: 'diamond' } },
     {
       selector: 'node.root',
       style: {
         'outline-width': 1.2,
-        'outline-offset': 4.4,
+        // Cytoscape adds the 2px border and 1.2px outline to the ring's diameter.
+        'outline-offset': 6.8,
         'outline-color': c.route,
         'outline-opacity': 0.55,
       },
@@ -155,15 +111,11 @@ export function buildStyle(tokens: ChartTokens = readTokens()): StylesheetJsonBl
       selector: 'node.route',
       style: { 'background-color': c.route, color: c.ink, 'font-weight': 600 },
     },
-    { selector: 'node.tool.route', style: { 'border-width': 1.5 } },
-    { selector: 'node.blocked.route', style: { 'background-color': c.chart } },
-    { selector: 'node.error.route', style: { 'background-color': c['red-tint'], color: c.red } },
     // The current node and the one being dragged draw (with their labels) above the rest.
     { selector: 'node.current', style: { 'font-weight': 700, 'z-index': 20 } },
     { selector: 'node:grabbed', style: { 'z-index': 30 } },
     // No Cytoscape press box: the hold ring is the only press feedback (DESIGN.md "Hold ring").
     { selector: 'node:active', style: { 'overlay-opacity': 0 } },
-    { selector: 'node.error.current', style: { 'font-weight': 700 } },
     // Running or queued step.
     {
       selector: 'node.pulse',
@@ -188,7 +140,6 @@ export function buildStyle(tokens: ChartTokens = readTokens()): StylesheetJsonBl
       selector: 'edge',
       style: { width: 1, 'line-color': c['ink-5'], 'curve-style': 'straight' },
     },
-    { selector: 'edge.err', style: { 'line-color': c.red, opacity: 0.35 } },
     { selector: 'edge.route', style: { width: 1.6, 'line-color': c.route, opacity: 1 } },
   ]
 }

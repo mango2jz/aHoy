@@ -13,16 +13,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
 from ahoy.harness.schemas import (
+    Claim,
+    ClaimEvent,
+    Document,
     GraphNode,
+    KeyPoint,
     Session,
     Steer,
     Step,
     ToolCall,
+    User,
     Waypoint,
 )
 from ahoy.store import repo
 from ahoy.store.db import make_engine, make_sessionmaker
-from ahoy.store.models import Base, GraphNodeRow, SessionRow, StepRow
+from ahoy.store.models import (
+    Base,
+    ClaimEventRow,
+    ClaimRow,
+    DocumentRow,
+    GraphNodeRow,
+    SessionRow,
+    StepRow,
+    UserRow,
+)
 
 pytestmark = pytest.mark.db
 
@@ -31,8 +45,8 @@ MakeUser = Callable[[], Awaitable[UUID]]
 WAYPOINT = Waypoint(
     title="t",
     summary="s",
-    key_points=["a.", "b."],
-    code_refs=[],
+    key_points=[KeyPoint(text="a."), KeyPoint(text="b.")],
+    refs=[],
     next_moves=[],
     confidence="low",
 )
@@ -86,14 +100,19 @@ async def new_session(db: AsyncSession, owner: UUID) -> tuple[Session, GraphNode
 
 
 async def new_step(
-    db: AsyncSession, session: Session, parent: UUID | None, *, start: bool = True
+    db: AsyncSession,
+    session: Session,
+    parent: UUID | None,
+    *,
+    start: bool = True,
+    wedge: str = "explain",
 ) -> Step:
     step = await repo.create_step(
         db,
         session_id=session.id,
         parent_node_id=parent,
         steered_by=session.owner_id,
-        wedge="explain",
+        wedge=wedge,
         instruction="go",
         mode="safe",
         provider="mock",
@@ -128,6 +147,18 @@ def test_step_fields_match_columns() -> None:
 
 def test_session_fields_match_columns() -> None:
     assert _columns(SessionRow) == set(Session.model_fields)
+
+
+def test_user_fields_match_columns() -> None:
+    assert _columns(UserRow) == set(User.model_fields)
+
+
+@pytest.mark.parametrize(
+    "row, model",
+    [(DocumentRow, Document), (ClaimRow, Claim), (ClaimEventRow, ClaimEvent)],
+)
+def test_v6_fields_match_columns(row: type[Any], model: type[Any]) -> None:
+    assert _columns(row) == set(model.model_fields)
 
 
 # --- sessions ------------------------------------------------------------------------
@@ -330,6 +361,108 @@ async def test_mark_interrupted_queued_step_hangs_off_parent(
     assert err.parent_id == root.id
 
 
+# --- dismissals ----------------------------------------------------------------------
+
+
+async def failed(db: AsyncSession, session: Session, parent: UUID | None) -> Step:
+    step = await new_step(db, session, parent, start=False)
+    closed, _ = await repo.mark_interrupted(db, step.id)
+    return closed
+
+
+def retry_kw(session: Session, parent: UUID, dismiss: UUID) -> dict[str, Any]:
+    return {
+        "session_id": session.id,
+        "parent_node_id": parent,
+        "steered_by": session.owner_id,
+        "wedge": "explain",
+        "instruction": "again",
+        "mode": "safe",
+        "provider": "mock",
+        "model": "mock/m",
+        "dismiss_step_id": dismiss,
+    }
+
+
+async def test_dismiss_step(db: AsyncSession, make_user: MakeUser) -> None:
+    session, root = await with_root(db, make_user)
+    other, other_root = await with_root(db, make_user)
+    step = await failed(db, session, root.id)
+    done = await new_step(db, session, root.id)
+    await repo.close_step(db, done.id, "done", node(session.id, done.id, root.id, "waypoint"))
+    foreign = await failed(db, other, other_root.id)
+
+    for _ in range(2):  # idempotent
+        await repo.dismiss_step(db, session.id, step.id, session.owner_id)
+    assert await repo.dismissed_step_ids(db, session.id) == {step.id}
+    with pytest.raises(repo.StepStateError):
+        await repo.dismiss_step(db, session.id, done.id, session.owner_id)
+    for step_id in (foreign.id, uuid4()):
+        with pytest.raises(repo.NotFoundError):
+            await repo.dismiss_step(db, session.id, step_id, session.owner_id)
+    assert await repo.dismissed_step_ids(db, other.id) == set()
+
+
+async def test_create_step_with_dismissal(db: AsyncSession, make_user: MakeUser) -> None:
+    session, root = await with_root(db, make_user)
+    step = await failed(db, session, root.id)
+    new = await repo.create_step(db, **retry_kw(session, root.id, step.id))
+    assert new.status == "queued"
+    assert await repo.dismissed_step_ids(db, session.id) == {step.id}
+    with pytest.raises(repo.StepHandledError):
+        await repo.create_step(db, **retry_kw(session, root.id, step.id))
+    with pytest.raises(repo.StepStateError) as refused:  # queued, not failed
+        await repo.create_step(db, **retry_kw(session, root.id, new.id))
+    assert not isinstance(refused.value, repo.StepHandledError)
+    assert [s.id for s in await repo.session_steps(db, session.id)] == [step.id, new.id]
+
+
+async def test_dismissed_step_cannot_be_retried(db: AsyncSession, make_user: MakeUser) -> None:
+    session, root = await with_root(db, make_user)
+    step = await failed(db, session, root.id)
+    await repo.dismiss_step(db, session.id, step.id, session.owner_id)
+    with pytest.raises(repo.StepHandledError):
+        await repo.create_step(db, **retry_kw(session, root.id, step.id))
+    assert [s.id for s in await repo.session_steps(db, session.id)] == [step.id]
+
+
+async def test_retry_quota_refusal_writes_no_dismissal(
+    db: AsyncSession, make_user: MakeUser
+) -> None:
+    session, root = await with_root(db, make_user)
+    step = await failed(db, session, root.id)
+    checked: list[bool] = []
+
+    async def refuse(_db: AsyncSession) -> None:
+        # The failed step was checked under the session lock before the quota.
+        checked.append(True)
+        raise RuntimeError("over quota")
+
+    with pytest.raises(RuntimeError):
+        await repo.create_step(db, **retry_kw(session, root.id, step.id), quota_check=refuse)
+    assert checked == [True]
+    assert await repo.dismissed_step_ids(db, session.id) == set()
+    assert [s.id for s in await repo.session_steps(db, session.id)] == [step.id]
+
+
+async def test_retry_is_atomic(
+    db: AsyncSession, make_user: MakeUser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, root = await with_root(db, make_user)
+    step = await failed(db, session, root.id)
+    insert_dismissal = repo._insert_dismissal
+
+    async def fail(*args: Any) -> None:
+        await insert_dismissal(*args)
+        raise RuntimeError("crash after the dismissal insert")
+
+    monkeypatch.setattr(repo, "_insert_dismissal", fail)
+    with pytest.raises(RuntimeError):
+        await repo.create_step(db, **retry_kw(session, root.id, step.id))
+    assert await repo.dismissed_step_ids(db, session.id) == set()
+    assert [s.id for s in await repo.session_steps(db, session.id)] == [step.id]
+
+
 # --- nodes ---------------------------------------------------------------------------
 
 
@@ -524,13 +657,16 @@ async def test_overview_step_hangs_off_the_root(db: AsyncSession, make_user: Mak
 
 async def test_one_overview_step_per_session(db: AsyncSession, make_user: MakeUser) -> None:
     session, root = await with_root(db, make_user)
-    await new_step(db, session, None)
+    first = await new_step(db, session, None, wedge="overview")
     with pytest.raises(repo.StoreError, match="already has an Overview step"):
-        await new_step(db, session, None)
-    await new_step(db, session, root.id)  # steps with a parent are not limited
+        await new_step(db, session, None, wedge="overview")
+    await new_step(db, session, root.id)  # other wedges are not limited
     other, _ = await with_root(db, make_user)
-    await new_step(db, other, None)  # one per session, not one in total
+    await new_step(db, other, None, wedge="overview")  # one per session, not one in total
     assert len(await repo.open_steps(db)) == 3
+    # An errored Overview no longer counts: it may be retried.
+    await repo.close_step(db, first.id, "error", node(session.id, first.id, root.id, "error"))
+    await new_step(db, session, None, wedge="overview")
 
 
 async def test_create_step_parent_in_another_session(db: AsyncSession, make_user: MakeUser) -> None:

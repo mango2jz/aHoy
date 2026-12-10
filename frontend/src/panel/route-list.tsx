@@ -8,7 +8,7 @@ function targetLabel(c: GraphNode): string {
   return t === '.' || t === './' ? '/' : t
 }
 
-/** "Route of this step": one row per tool call, cobalt bullets (the calls lie on the active route). */
+/** Route of this step: one row per call, with a slate slash for blocked calls. */
 export function RouteList({
   calls,
   onSelect,
@@ -26,7 +26,7 @@ export function RouteList({
             {c.kind === 'blocked' ? (
               <span className="b" role="img" aria-label="blocked" />
             ) : (
-              <span className="d" />
+              <span aria-hidden="true" />
             )}
             <span className="r">{c.tool?.name ?? 'shell'}</span>
             {onSelect ? (

@@ -1,0 +1,36 @@
+.source-tabs {
+  display: flex;
+  gap: var(--sp-md);
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+}
+.source-tabs button {
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: none;
+  padding: var(--sp-sm) var(--sp-md);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-label);
+}
+.source-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+  font-weight: 650;
+}
+.pdf-drop {
+  border: 1px solid var(--rule);
+  padding: var(--sp-lg);
+}
+.document-notice {
+  background: var(--paper);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--sp-md);
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.document-notice h3 {
+  margin: 0;
+  font-size: var(--fs-title);
+}

@@ -56,10 +56,13 @@ export function useStep(stepId: string | null): StepState {
           break
         case 'tool_done':
         case 'blocked':
+          // Not drawn on the canvas, but kept: the waypoint panel lists the step's calls.
           update((s) => addNode({ ...s, status: 'running' }, msg.node))
           break
         case 'waypoint':
+        case 'intake': // T53 renders the intake node; here it only ends the step
         case 'error':
+          // `done` makes the session page refetch; a failure's notice comes from its step row.
           final = true
           update((s) =>
             addNode({ ...s, status: msg.type === 'error' ? 'error' : 'done' }, msg.node),
@@ -76,6 +79,7 @@ export function useStep(stepId: string | null): StepState {
       'tool_done',
       'blocked',
       'waypoint',
+      'intake',
       'error',
     ]) {
       es.addEventListener(t, es.onmessage as EventListener)

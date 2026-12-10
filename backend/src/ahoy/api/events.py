@@ -3,7 +3,7 @@
 Authorized through the step's session (`Action.SUBSCRIBE`); a missing step and an
 unseeable one are the same 404. The stream is `EventBus.replay_then_live`: a `status`
 event, the persisted node events after `Last-Event-ID`, then live events, ending after the
-final waypoint or error event.
+final waypoint, intake or error event.
 
 Each SSE message is `id: <seq>`, `event: <type>`, `data: <the event as JSON>`. `status` and
 `queued` events have seq 0 in their JSON; their SSE `id` is the stream's resume cursor (the
@@ -60,7 +60,11 @@ async def guarded(
     still_allowed: Callable[[], Awaitable[bool]],
     interval: float,
 ) -> AsyncGenerator[AnyStepEvent]:
-    """`events`, ended as soon as `still_allowed()` (asked every `interval` s) is False."""
+    """`events`, ended as soon as `still_allowed()` (asked every `interval` s) is False.
+
+    A due re-check runs before the next event is sent, also when that event is already
+    waiting: a steady flow of events must not postpone it (nothing is sent past the
+    deadline without a passing check)."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + interval
     pending: asyncio.Future[AnyStepEvent] | None = None
@@ -68,23 +72,26 @@ async def guarded(
         while True:
             if pending is None:
                 pending = asyncio.ensure_future(anext(events))
-            done, _ = await asyncio.wait({pending}, timeout=max(0.0, deadline - loop.time()))
-            if done:
-                try:
-                    event = pending.result()
-                except StopAsyncIteration:
+            await asyncio.wait({pending}, timeout=max(0.0, deadline - loop.time()))
+            if loop.time() >= deadline:
+                if not await still_allowed():
                     return
-                pending = None
-                yield event
+                deadline = loop.time() + interval
+            if not pending.done():
                 continue
-            if not await still_allowed():
+            try:
+                event = pending.result()
+            except StopAsyncIteration:
                 return
-            deadline = loop.time() + interval
+            pending = None
+            yield event
     finally:
         if pending is not None and not pending.done():
             pending.cancel()
             with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
                 await pending
+        elif pending is not None and not pending.cancelled():
+            pending.exception()  # mark seen: an unsent outcome must not log "never retrieved"
 
 
 def _sse(event: AnyStepEvent, cursor: int) -> ServerSentEvent:

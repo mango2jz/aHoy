@@ -14,6 +14,7 @@ const base = {
   id: 's1',
   repo_id: 7,
   repo_full_name: 'fixture/demo',
+  source_kind: 'github_repo',
   ref: 'main',
   commit_sha: 'abcdef1234567890',
   created_at: '2026-01-01T00:00:00Z',

@@ -1,6 +1,6 @@
 # Spec slice: Claims — intake, claims, checks, knowledge map
 
-Part of [SPEC.md](../SPEC.md) (v6.1). Read the core first; this slice holds the known-knowns framework: the Intake step, claims and per-path status, checks and the knowledge map.
+Part of [SPEC.md](../SPEC.md) (v6.2). Read the core first; this slice holds the known-knowns framework: the Intake step, claims and per-path status, checks and the knowledge map.
 Decisions: D19, D20, D21, D22 · Plan: [tasks/claims.md](../tasks/claims.md) · Often read with: [harness.md](harness.md) (wire models, target resolution)
 
 ## User stories
@@ -19,8 +19,8 @@ Decisions: D19, D20, D21, D22 · Plan: [tasks/claims.md](../tasks/claims.md) · 
 **Intake and Overview steps: one live at a time, retry after failure.** These two steps start without a steer, so they need explicit rules:
 - At most one Intake step per session may be `queued`, `running` or `done`: a partial unique index on `steps(session_id) WHERE wedge = 'intake' AND status IN ('queued', 'running', 'done')`. Likewise for `wedge = 'overview'`.
 - On server start, recovery marks `queued` and `running` steps `interrupted` (see "Agent step"). Then each `ready` session that has **no** Intake step in `queued`, `running` or `done` and **no** Intake step created in the last 10 minutes gets one new Intake step. That is at most one automatic retry per restart, so a bad source cannot loop.
-- If the Intake step ends in an error node, the intake area shows **Retry**: `POST /api/sessions/{id}/intake/retry` (owner only, quota-checked) starts a new Intake step. If the Overview step ends in an error node, **Retry** calls `POST /api/sessions/{id}/overview/retry`, which starts a new Overview step from the already-recorded marks. Both return 409 while a live step of that kind exists.
-- **Error nodes of Intake steps cannot be steered** (409 `intake_failed`), because their path has no intake node and therefore no frame. Error nodes of Overview steps can be steered like any error node; their path contains the intake node.
+- T48/T52 add **Retry** to Intake and Overview failure notices. `POST /api/sessions/{id}/intake/retry` (owner only, quota-checked) starts a new Intake step. `POST /api/sessions/{id}/overview/retry` starts a new Overview step from the recorded marks. Both return 409 while a live step of that kind exists.
+- Intake and Overview failure notices offer **Retry** (the dedicated `/intake/retry` and `/overview/retry` routes) and **Dismiss** to the owner. `/steer` requires a waypoint parent (422 `bad_parent`). The generic step retry route refuses the `intake` and `overview` wedges with 409 `retry_unsupported`.
 
 ## Claims (D20)
 
@@ -56,7 +56,7 @@ Once a claim exists, it is in the frame of every node below its origin, under it
 - **Quiz questions** must be retrieval or diagnostic questions answerable from the source (R§3: retrieval beats re-reading). Yes/no questions are discouraged by the prompt.
 - **Explain it back** asks the captain for the mechanism, never for reasons (Fernbach et al. 2013; In I4). The text box placeholder says "Walk through how it works, step by step."
 - **Grading** produces one `ClaimVerdict` per targeted claim, with refs for what the correct answer is. The harness appends the claim events in the same transaction as the grading node.
-- **Skip is not failure.** An unanswered quiz has no events.
+- **Skip is not failure.** An unanswered quiz has no events. This holds per question too: a quiz question the captain left unanswered writes no claim event, and a verdict for an unanswered question id is dropped. A grading turn gives exactly one verdict per answered question (a second one for the same question is repaired, not stored).
 - **Known limit: the grader can be injected.** Source text can try to talk the grader into "passed". The grading prompt treats the source as data like every prompt, and a pass is labelled "graded by the model", but this is not a defence. It is one more reason `validated` needs two passes.
 
 ## API
@@ -69,7 +69,7 @@ All `/api/*` rules from the core apply (cookie, `authorize`, CSRF).
 | `POST` | `/api/sessions/{id}/intake/retry` | Owner only. A new Intake step after the last one ended in error. 409 while one is live or done |
 | `POST` | `/api/sessions/{id}/overview/retry` | Owner only. A new Overview step from the recorded marks after the last one ended in error. 409 while one is live or done, or before intake submission |
 | `GET` | `/api/sessions/{id}/claims?node_id=` | The claims on that node's path, each with its status derived on that path and the ids of its **on-path** events only. Powers the panel and the knowledge map |
-| `GET` | `/api/sessions/{id}/coverage?node_id=` | Sections or files read by tool calls on that node's path, and those not read (the unknown-unknowns proxy). Computed from the path's tool nodes, with no table of its own |
+| `GET` | `/api/sessions/{id}/coverage?node_id=` | Sections or files read by tool calls on that node's path, and those not read (the unknown-unknowns proxy). Computed from the path's tool nodes, with no table of its own. Only successful `read_file` and `read_section` calls count as read; shell `cat`/`search` do not. A repo's list of files is capped at 500 entries and the response sets `truncated` when it cuts |
 
 ## UI
 
@@ -82,6 +82,6 @@ All `/api/*` rules from the core apply (cookie, `authorize`, CSRF).
 - **Backend unit tests (pytest):**
   - **Status rules (property test):** for generated event sequences, exactly one rule matches, and the result depends only on on-path events
 - **Backend integration tests (pytest, mock provider, `--github mock` / `respx`, real Postgres, `httpx.AsyncClient`):**
-  - **Intake and Overview recovery:** an Intake step that fails gives an error node and Retry; a restart during the Intake step leads to exactly one automatic new Intake step, and a second restart within 10 minutes to none; an Overview step interrupted after `/intake` is retried by `/overview/retry` from the same marks; steering an intake error node gets 409
+  - **Intake and Overview recovery:** a failed step records an error node and shows a notice with Retry and Dismiss. A restart during Intake starts exactly one automatic new Intake step, and a second restart within 10 minutes starts none. `/overview/retry` uses the same marks after an Overview failure or interruption. Both error-node parents get 422 `bad_parent` from `/steer`.
   - **Claims:** intake submit writes one event per touched mark and starts exactly one Overview; a second submit gets 409; Skip writes no events; a foreign or duplicated `claim_id` gets 422. A quiz pass in branch A leaves the claim `declared_known` in branch B's context **and** in branch B's `/claims` response. A key-point claim created in branch A does not appear in branch B's frame or `/claims` at all. Two concurrent quizzes on one waypoint create one claim per key point. A pass in a quiz below a waypoint plus a pass in a later check further down the path (targeting the alias) gives `validated`; a later failure gives `challenged`. `ahoy_app` cannot update or delete `claims` or `claim_events`
   - **Aliases:** two steps inserting claims at once get distinct, stable `alias_no` values

@@ -1,0 +1,122 @@
+{
+  "sdk_http_response": {
+    "headers": {
+      "x-gemini-service-tier": "standard",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin, X-Origin, Referer",
+      "content-encoding": "gzip",
+      "date": "Tue, 08 Dec 2026 10:31:11 GMT",
+      "server": "scaffolding on HTTPServer2",
+      "x-xss-protection": "0",
+      "x-frame-options": "SAMEORIGIN",
+      "x-content-type-options": "nosniff",
+      "server-timing": "gfet4t7; dur=11593",
+      "alt-svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000",
+      "transfer-encoding": "chunked"
+    }
+  },
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "{\"action\":\"answer\",\"answer\":{\"title\":\"Quiz on LRU Cache Implementation\",\"summary\":\"Let's verify your understanding of how `@lru_cache` operates on `fetch()` and its eviction strategy.\",\"key_points\":[{\"text\":\"`fetch()` uses `@lru_cache(maxsize=128)` to memoise up to 128 function results.\",\"ref_ids\":[0]},{\"text\":\"Entries are evicted strictly based on access recency and memory pressure, not time.\",\"ref_ids\":[1]}],\"refs\":[{\"kind\":\"code\",\"path\":\"cache.py\",\"start_line\":3,\"end_line\":5,\"note\":\"Decoration of fetch() with lru_cache.\"},{\"kind\":\"doc\",\"section_id\":\"s1\",\"start_par\":1,\"end_par\":1,\"quote\":\"The cache keeps the 128 most recently used entries and evicts the oldest first.\",\"note\":\"Eviction policy explanation.\"}],\"assumptions\":[],\"open_questions\":[],\"next_moves\":[{\"label\":\"Explore cache invalidation\",\"instruction\":\"Inspect whether manual invalidation or cache clear methods are implemented.\",\"target\":\"goal\"}],\"confidence\":\"high\",\"quiz\":[{\"id\":\"q1\",\"target\":{\"key_point\":0,\"claim_alias\":null},\"question\":\"How many entries does the `@lru_cache` decorator configured for `fetch()` retain before evicting existing entries?\"},{\"id\":\"q2\",\"target\":{\"key_point\":null,\"claim_alias\":\"c1\"},\"question\":\"When the cache reaches maximum size, which entry is chosen for eviction?\"},{\"id\":\"q3\",\"target\":{\"key_point\":null,\"claim_alias\":\"c3\"},\"question\":\"What does `@lru_cache` use to determine whether a function call hits or misses the cache?\"}]}}",
+            "thought_signature": "EuIpCt8pAVjVB3s6cssx1Mklzd7SqGcl53RjzBaoTae7xgUJX7lYoLP0lVB4_HS5n4Zc9303_FKkFtbYCF83xyzRufl1KnEq5IU1qYC3udUOeh_Ru393J6SVXzxvVM5Iciaip4YZjFkcfFWZm5Feo6Db-fpr8o4x0sKGTJWza-jYfe0BkXPTA2AgMn2qU66zY3Iw16I4MKw_JK6BMfXKIroT-0YGwdY_xdSGxg8n2XBzejLHu705Sm2C2WyFdx6TOCxx86Q2bNoMQGtH_HzHbckiZPss4CXPQVDh923ouhfsnSlIwUyWJed9K35rF9_vzmrmuS_5WkIbo3lNvUSmns0r0rIFboUDi-emhNTY5SWCMcTCPYJ7A1P1FioThfhLzTvAcDWwy0oTqTOSlwaD_cD2IZZ9FQTmtYHWO1a1fD6LZomKP6vxvpGbo6Z1x2c0n4LYbDw7MBgP3xFReoJ-VrNNqZXEDOtKt0OH_HPTQteRyUW_nEYLDd0ddwbND4BiTaHO5KACZt6Q1XF1zxVni7yp2jmKGm4hT8M3t_WzVdOWzSjRZuE4LPG0sEbEsUuYmyFR7AEInGFwJ_aGk0Ta1GBtbntO73XRWQzMH5hYAzXhEos8HBaMBIDT9MmrLn_q1uUqRwTumoLgzrLjpN0eWJ-QrFUsmFx3muRfMFcLkeCSqbhXYwEtYOpHPH6AVecmvSkQ7W_5gKzQfVhuuJlb6zWRqLE4A8VhlH84zOxk2xaOJ55Y8aix0D0r2cGh1L4RAY5CCqKzvv_j-o0p3aIiUGSYBcQf1zxXKStskOegdBSobk7Jv-vwKWr8NaVy62zTbVgz61qogTEgBzNiEugUSZ7e2A_pzzx8QqEYE0TSTgnAt67gA23d3ZLhNdu8iJ10AH3Y2GaAxmF-KPvR7ShQwlDM0fntN79p_KmDKAEKXK9Xaka00oHwJLbq2rYS8x59ZrvcWd-s_6_QZHN5ndRMOXFvHwOGnpMHUJ3MwGATaT7oBOMsvnPVr2VlAWZTXE7xevLRj_vra-is3lltqRphlh_kulzK-SXfQP04MCIQkNpkKZ4i1NFM_BL6HpXd8an-ccEv-toFLNv1-tNxQj4vl8Yw-slZLK0Gzmz3xeOUTtRyQIQqaVLSCzX9XwZQ5-sPyMW43WwL0hQdO-xkQF4YVx3TTvUkltY2QK1c67EzMfc8uh4A8sg5U_61h374Bs8d6iuNIDCeomXnJiV9joTH1kdwaeUE_-eMLFTCHKPaNkxnwwQGRsb_5AulU6Pvz_EoMtGdXsceIuksuLyll7r8xLgNBL2GneNjnZQ-K09dX9QjnA1UCHd7VB51rCQn8Yj0bwucCooS61egmV1NPxlSeCcbFTor9-gZKnTN5KOIwfDKvXyL7MzfSSajOcexE0-UFqcJ8lMKHQZ5kp4-ncOyIz9zp__QpqBqgt3uKe496uWkZP59YQxfPi9kmeh19gvIobKLGkLZk207HY_piaekdzCoiOhTP6QZIOEllPOpd9kysauWgGirUulVmd4pKGPYOpXE2Tm02EifX42jH_tKda71LilOKFTEgbXIshJ3b6g604HObR2VbqbrCLgYWr_UJ11Fu1x8nkUKN0cM1Fq_UzEtqggbvZfNrABhuZ45xOYmcvIeFfsv0IoCjFFGY1VXJrj3tJKC50kqVAvoeob4N7vhYNQkWTDZ1gBnHZRJ_93AGobo_wk7_eDZPC5NwFMZVr12AsC7AKtpp2VqU0IwF8QlVrimIF7v3q2RiUai_G042yOrto6WcIU_VE8d87wdVtd68JajtdXWjzEKLgQiC-ahiNcmV-8G10R1pwY3v7xX-Pio1yhGzp57YNEDZho7aDNzHsEbwjWAgmxwXlARRhMPwiSpADwMCo1PyUE0IKofYVDcd0u-GADRIgSzZ5CPetDVaLUn8yTIuERbBfbqitrkqzoVyWUlcNPAbS_dnPGyQus10ZkwxQWvYrX1LglyVaF6KqWY7K-i33-gxtsLij2AUBKiyHBCoxoRPsFie95ZTBVfMwXZOwhLVOnwEJdu1z3FC5-m8vi_QD-jd9kFxAAldU-1IMhOfhE6XfmaJJ6_0hWPiPyJlbbqT6aPEC8L8cXGn8Wh2Yb2xtbAOrdNJzlj5f9UkojXubGs7NPUHFtG8OI6y6sauxx2Ly2wJmm2xVJvp7UQZtCJoFMwUOKLGrN7HqthOkBNRDFGPja3HoxgmYyhVFVUoUnI0xC5qsloSDt7s3urv29tVvmvlkcfZcHEnwFz1SEqSW7SA5sorFMkJcpOG3zL1bbbCHfLjwbvbmv62CS2uZxhhSYVkqymk_MxA5_cyWlsnOJaLaQni52rXBLEGyv2A9vzj8AhqIMbeGT1zT7ZPNuGXlv5roJTGedp5ypwkXochuOslUffWOBqUij-6QPf4UxZlMdrMGhQXUko7Q6c_IntDnMZwXBKO2lbmHfWIloRcAK5DVLWuMMbxXWw1gmwzgbIJVACaPezd8k_JtoW0ksX3ZfBn3TwtOoKV6vvUtK_SNIIBaGVRbZxQnuM2aljpOJ5vTHaPRN4NuUC5gRhen6YK54LOI8xAut53JjEbXlLSjIKqJFEYS6pJuqmlsXXk0pFrHOzobunTSI40V8KEtWXfTVZdL-0qIQjYV7rN06AadrmQ3v0SQYKYKIrIO0Zvvk9a1zrNs282bbGLDyl6ShL7hy4NH6UpswF2YFh1WsO2TsWMLVrVpAZCsJgJqsUwZzQ4PnBuiFiq8xlVzO7RZzS1uvcKStqP7hMAtEnSO__db06N7QDIf3seTDnGxWv5HkjYuI3Tkqh_q0gOS-nwIc6WlyPTnasCnyMRrbImB4e8aOte4WY2hujrJmJYlL7HIKVInp25wddkteiLxGiDdnP0kpK5hMbC7lOm3pBkuP6000dNC69hsvKLZ45Y1STicwgmxoHBXzvvXj_P-BhNpML-fBm4-phwrjxIpltovyGWg-97epRoH7cMySMuTK6fHNObQhFDcND2B9pzdEgvw9UWJrp7pzx5gTtsxZsaR8Le67gZ9x7v_RRSqZnul98J8I6CEjeaDLthSbzMi7odummgbjYaEPLoC2lBU7hNFr1P7ondhr-i7hhAqHPda8XA26xXjjx1kCGOc3vJLxS8MD-2IbWCzTfApHM3C0ORzVp_iXpMTGGRsafcJ0F0rmgo-HASKZeCRu2_QR7sAYR9P-cHQx2GMv2vxyZh9pdfVUJog9mPw_5P8casZ2OZtFbuyY4CccZvYeczD0zzG5Z99-3YckGZKrP2r1u0NPsKivJ7NNYl7Jm72qGiKll_mN_WLMpkt2K1D2zKziZHcDPmRPNQE01IoC4-CD70_fHmwDVW8262OHn7UwOaZLkg6Zvmqh7lp4RgbQ7mEc7zRKDVAn80jfup-UMTnjTsEsym4phkJuGALwSP7LkZ6p8JfNtxNmFstqKC5KZu53GTdkY_wipToa428euYxnMic86xhD-YzJOGzB3q31EXwzAs97AAUIhEJxn7-1pB0KJS45ZJaUZVxtbtheTRFxiBF_iEsJoWYKYLk07G7_pR_OXCrjQE31u5d-ED7JjnyKyxjf8OMDt9KMGnPKivf-bvV3Ogv9andWY43nWSaA2GYdlneex2mUYXSBphGe67EXx2dWsTjZtG-NWCm9f09KJcCdJixOnwC3XFS2xGyuayXp7vDrRdxgX5x5i4vZSM0NxNkfyYqLpekxwwE-Dyw9b7X5HyM_yGS_qMfdTl6oLKPoqde8PLzV8ysZDMLAp2yTTyucY1EZKLwa3K1dGq2GUMb_xkRk9XvKkBAgJbKgIAaJ7jMTLGfXBJi4TDk9Ibls5tbPLjSP5xF4hFcTojamHtGaPui4uqLzvLaKC3FH5q2hqa5LHhTiSyMQHHZ2xbA42dxb1Q66UQYnaX6ZBvHkpkmPQXNVfYgxfnXBcAtpMMBLJnxEkUCOrWdi3ZAuNs9B8lHyMGBcfYZwYW6iDyb1Ftz7rEc2bw9OUXJQ_67VR1CtgpgoQIvR8IjkaogyqEWGbHRjwdM1tp5hnDFun5PQeiw-IZEJdwbSg6x0F8JVh2wgfjjuAuv7LSKuYTQ0GrK6hUA33tTpbMW5NK9YV1vjAaM3tZ5vZWqLgo3pLQQz8XnDq0nxsU-uM-q8Nj4dKWVy39qzhdyxkBrn9uqqg7_gV9xMV34XBp4Wzx9Eb_Vd7ckcbRuUxfu8tXWmG5TviDbxtrg2fVsvKm1TIQ4XBne3eKazYGXRMbtiXyFVdk717uGcnV6fkoTOZgVqXsVIUcAiMZTze8yWxhqR-A_hj1rwnvW0xWNxRBxG4HrcleUfFN5_LDvtfM3J928vl4Zrt7MVnCsz3JASDE7yE2KkIdCBeNwgmFMOOces3IavVaF2wXZz802LdEdKL28DKyb92-md9k_oyKYh61hFWFGSGGtnOojOiFrcHSzXJ13G0WowrcBhcq-kpphQXnqbjCF5gTqmoOnWYkVpzbG-2ks8mYDA5nRAxlVmtayouMklGbZS6r3grM5puZ41hCPAFzXJtiBge1HdURYZBtAPcYrs8ozlVuuB0GV0CiZZmbJLtARwAkUXjvWJ3cxmHFNMFaHAUjOe0D4SKEaE3lTJyyVa4tP-z6VsClNRCsbybv4FybYGeQxNbK9uKE7aAP4D7tTAS8CxZXtW4HbQEjchyrI5LZlUvJyMfAvuc8o19eYu5Mn5eGwehtvGtShpVmXZ2Oe9BwGawqfLrPsboKzt6pUdHQAwiVqnIt5OsedCdNU8r_oUXP_mq81_aLf3tinLf-csOf-ERSPClc8aDZy-OLLiV4R98SPO_0i5jS8M3XYYwbKuq-auIjJPTj3etCgKpmE7pR8lo3BkYOe9qFNikFhNkNe2WLMo1h3Z_OYAu0zqVOPz8TU6Yi3HyJgfUZteMnuJHzohfIv6soj0KRcrr3SsRucY-msT_zUhWUoW6DyJc-kVd74qKpKM7tZHAOdNyBVbufdKTIB1sbsb50UUWDKXHxn31nlMUtwCoELTURRZtJ9YOq5wCPL-d0P-qqVztkBNi2hhfb81-Qg1XYHX2ue9M9rujRDeSvzDdN1frb6DsRw2x7J8NrQQYLLGboExKjk3RvNqavAkoKZavCQBSYkbf38630oa3iRE5uAlPmsLNkYjfNUcFImrAzK2V8fDSzY4Jk_g8KqgYr1kdPWRWIcOvFziWtrXdja2HqdSL7gWrqTQrR6YPrr4KR-ohELKNnJSIwERxhyMnDcvCcGoSd5jcQDiEQ_1jAH5Z1CraOUDGWEF04Mtq338qhMRn2rcHOY24IOHrRr3p82Hq3rWyA7OpMGSZ84QLeAiiPKoIlVzXnFlb-BHlKRuHFYgh7_bs5KeknIDsh-H3jNpYmcRzISlIJ-n36SdW-InKSoi-9yZX5BRxNymCUOR0uWAdW43TAM2R5_FcyMowiCB0zLCh4BRAwo1xnKS_05XYQ1eKyt2_v27VZINF2l4BmFmLHqkq2w1wC7t4Qgo4-TvYi6t8wOOlplaifLPo2pULiFe99EfaBYhDhdJXZ4zvLt8g4rkMFOBzOz_e5RNOZ65SKpxboftswf7BwqeaSL5idk1oN29Lvrp2juf9o91smINUzg6Dhz7rFPzzXzOi45y2Ij2BI0G2s3GYMsPD6ip78u5gOpsPFMSe5v8QJJ1_9_BuQzIcGeFPNSSK45lFoGCWvq3RTtU7H-720ivo21kA4SI1lgfPXous1HNMEuO6GIPJwwbTv05FRcvVbFRZsJtFPzEKN8zxrrJzq_MqTZCxhC0eY9VnihbOWb7h9WHGk0P99zoFGDJ_nb_f_XfuozkizGtRkvYV4KxaCBh133CjKQM_paLhDsYJ6gpyGgU62hxuUSuoLzRXl5yYoBRGVTtKX1AiH73YAnfse5O_sTCG04MSN-394y-5L7VyKFW4BfqMl1HUI79HQ5uQO1vb7bQxJJRHNHvHmrDTIFhlFet-7wHZT2z1PixCPIGWtaA0P5KgrsswVyt-948hX_TonEG4cqeRpbXt1HwJV-9RXLgGwhxX0qVYNX7QlBEqs7tOTU9tnBRZGRXMpQ2q_SHLs0y2Uqqv33wPIlWenanOv_bIhhTXVY8gY3X_NjYZlI34L_Jh26KvsChUqUB3983MHCjqjF1kniHA6WElbR20yYhCK3rs-bixlRsdy2QcXFPSR2kyZx7Z7lBFpzVQuyD5cQZEa5cBGdV4prKLE3Eq642kfGTAoDRuCm-JjNmSs6TbAIMNDt4em_8mmjgP7MO-ZDqLOrtaDDDxe3QJfZ8eHM87ADBYvQE2K-8lt6HZoMFIbYgobzt8PSRLuGVat7SI9m9hrrduq3FkZnJs87v0Ja7ttHDbnmV0wkl6yn45g4MSMDaUd0ndKGiw2ttyX7L6FZD0mhW016Qkiw6-kjINOfo8nqXR1YbCUp7w_Hb3zbGidPY6CsXk8QRC2RDjTCLmGTDxoTAzf-O95IkbReY_dDkpFvCJH3N7BuMWzP26A3ZPEF5PBtlxX95n47LAt8UDG63DccJuHiy1EAXpSQCcdB5-zWtA8KioJIFShZfVcTFKRewxtF23HILUyKNbQKQX8Bdi0kSpAOpJCWH8ZY-mhnsCkYcXj-gFA0ZF29lKTU2LF4Yc8M7chsNwsS82cXaVllxXDaIeXCMilhK2ZnwM7CkCULQuZ_aCbcgWK9KA0vrU1bnP8233uiTi5UsVTIvcuTzlejOPoc9MVbmheLahL5ySfxfmtCb-rw8F8uv1f3kV_KNsTRYn02gdgHsuOhxqZBFfjRTK8Ul6_poczFhlKgdk1NzaaCSRwVf3pu37n9LGGqc5c1ngiAddzACtaPYVPfEJoxcr6RXT-seJqvA6boh6wfNjNFaS9nfZ82z28BG0MlbnU6mzVdpfpnOXQmYa6BMkf5NKhJ7NO_kLcl00-li2Vyfvt1NNXE_p7-oQAhe9ELcF4Khj7fvJM20GnRD6kct4_tUme65_WiyT3gmCn_HfLhMVU3D0b4JyAOn5wKaELNPKHd3nBmA3ASoN3dHdfjguvJ53cz92IGhYSgB_IShVnxkWKn29cLogTZvcnkxdWPLEHVx0bs0jEaTBe_1n8yxHpdozJxCxVLZoUlnP"
+          }
+        ],
+        "role": "model"
+      },
+      "finish_reason": "STOP",
+      "index": 0
+    }
+  ],
+  "model_version": "gemini-3.6-flash",
+  "response_id": "ZNwXa4i_CIK6vr0P6rfLqQc",
+  "usage_metadata": {
+    "candidates_token_count": 380,
+    "prompt_token_count": 350,
+    "prompt_tokens_details": [
+      {
+        "modality": "TEXT",
+        "token_count": 350
+      }
+    ],
+    "thoughts_token_count": 1520,
+    "total_token_count": 2250
+  },
+  "automatic_function_calling_history": [],
+  "parsed": {
+    "action": "answer",
+    "answer": {
+      "title": "Quiz on LRU Cache Implementation",
+      "summary": "Let's verify your understanding of how `@lru_cache` operates on `fetch()` and its eviction strategy.",
+      "key_points": [
+        {
+          "text": "`fetch()` uses `@lru_cache(maxsize=128)` to memoise up to 128 function results.",
+          "ref_ids": [
+            0
+          ]
+        },
+        {
+          "text": "Entries are evicted strictly based on access recency and memory pressure, not time.",
+          "ref_ids": [
+            1
+          ]
+        }
+      ],
+      "refs": [
+        {
+          "kind": "code",
+          "path": "cache.py",
+          "start_line": 3,
+          "end_line": 5,
+          "note": "Decoration of fetch() with lru_cache."
+        },
+        {
+          "kind": "doc",
+          "section_id": "s1",
+          "start_par": 1,
+          "end_par": 1,
+          "quote": "The cache keeps the 128 most recently used entries and evicts the oldest first.",
+          "note": "Eviction policy explanation."
+        }
+      ],
+      "assumptions": [],
+      "open_questions": [],
+      "next_moves": [
+        {
+          "label": "Explore cache invalidation",
+          "instruction": "Inspect whether manual invalidation or cache clear methods are implemented.",
+          "target": "goal"
+        }
+      ],
+      "confidence": "high",
+      "quiz": [
+        {
+          "id": "q1",
+          "target": {
+            "key_point": 0,
+            "claim_alias": null
+          },
+          "question": "How many entries does the `@lru_cache` decorator configured for `fetch()` retain before evicting existing entries?"
+        },
+        {
+          "id": "q2",
+          "target": {
+            "key_point": null,
+            "claim_alias": "c1"
+          },
+          "question": "When the cache reaches maximum size, which entry is chosen for eviction?"
+        },
+        {
+          "id": "q3",
+          "target": {
+            "key_point": null,
+            "claim_alias": "c3"
+          },
+          "question": "What does `@lru_cache` use to determine whether a function call hits or misses the cache?"
+        }
+      ]
+    }
+  }
+}

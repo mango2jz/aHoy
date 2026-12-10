@@ -1,13 +1,13 @@
 # Spec slice: Sources — Link and Upload documents, fetcher, extraction, document store
 
-Part of [SPEC.md](../SPEC.md) (v6.1). Read the core first; this slice holds the three source kinds, the SSRF-safe fetcher, uploads, extraction and session creation.
+Part of [SPEC.md](../SPEC.md) (v6.2). Read the core first; this slice holds the three source kinds, the SSRF-safe fetcher, uploads, extraction and session creation.
 Decisions: D8, D18, D23 · Plan: [tasks/sources.md](../tasks/sources.md) · Often read with: [harness.md](harness.md) (document tools, `DocRef` checks), [claims.md](claims.md) (Intake step)
 
 ## User stories
 
 - **US1 Open a source:** "New session" offers three tabs:
   - **Repo:** I choose a repo and a branch (default: the repo's default branch), or paste a tag or commit SHA. aHoy resolves it to a commit and shows "Preparing `owner/repo` @ `abc1234`…" while it fetches the code.
-  - **Link:** I paste an `http(s)` URL to a page or a PDF. aHoy fetches it once, shows "Fetching `host`…", then "Reading *title*…". An arXiv `abs` link is turned into its PDF link.
+  - **Link:** I paste an `http(s)` URL to a page or a PDF. aHoy fetches it once, shows "Fetching `host`…" (there is no "Reading *title*…" step: the title exists only after extraction, so the panel shows the title once the session is ready). An arXiv `abs` link is turned into its PDF link.
   - **Upload:** I drop a PDF (≤20 MB).
 
   When the source is ready, the intake node appears (US16). aHoy refuses, with a clear reason, a page that needs JavaScript or a login (too little text), a scanned PDF with no text layer, a source over the limits, or a URL that points at a private network.
@@ -16,7 +16,7 @@ Decisions: D8, D18, D23 · Plan: [tasks/sources.md](../tasks/sources.md) · Ofte
 ## Architecture notes
 
 - **The URL fetcher runs in the backend**, at session creation only. It is never callable by the model. Its rules are under "Fetching a URL".
-- **Extraction runs in the sandbox runner**, because the parsers (`lxml` is C code) handle hostile files and a process on the host could read `backend/.env`. The `extract` call starts one container from a separate pinned image, `ahoy-extract` (Python with `trafilatura` and `pypdf` only), with the same flags as the shell sandbox: gVisor in prod and CI, `runc` in macOS dev, `--network none`, non-root, read-only root, no environment beyond `PATH` and `LANG`, `--memory 1g`, `--cpus 1`. The original is bind-mounted read-only at `/in`, nothing else is mounted, and the container writes `ExtractedDocument` JSON (≤ 30 MB) to stdout. The runner kills it after **60 s wall clock**. The backend validates the JSON with Pydantic and writes `extracted.json`. A crash, a timeout or invalid output sets the session `failed` with `extract_failed`.
+- **Extraction runs in the sandbox runner**, because the parsers (`lxml` is C code) handle hostile files and a process on the host could read the backend `.env`. The `extract` call starts one container from a separate pinned image, `ahoy-extract` (Python with `trafilatura` and `pypdf` only), with the same flags as the shell sandbox: gVisor in prod and CI, `runc` in macOS dev, `--network none`, non-root, read-only root, no environment beyond `PATH` and `LANG`, `--memory 1g`, `--cpus 1`. The original is bind-mounted read-only at `/in`, nothing else is mounted, and the container writes `ExtractedDocument` JSON (≤ 30 MB) to stdout. The runner kills it after **60 s wall clock**. The backend validates the JSON with Pydantic and writes `extracted.json`. A crash, a timeout or invalid output sets the session `failed` with `extract_failed`.
 - **Document tools run in the backend** against `extracted.json`, like the read-only file tools. Document sessions never start a sandbox step container.
 
 ## Sources (D18)
@@ -55,7 +55,7 @@ class ExtractedDocument(BaseModel):
 
 The fetcher is the only outbound network path besides GitHub and Gemini, and it is user-triggered. Rules, all enforced in `sources/fetch.py` and covered by tests:
 - **Scheme and port:** `http` or `https` only, ports 80 and 443 only. No credentials in the URL (`user:pass@`).
-- **Address check:** the host is resolved once. Every resolved address is unwrapped first (IPv4-mapped IPv6 to IPv4), NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`) and 6to4 (`2002::/16`) addresses are refused outright, and the fetch is refused (`url_not_public`) unless **every** address is `ipaddress.ip_address(...).is_global` and not multicast. That covers loopback, RFC 1918, RFC 4193, link-local (including `169.254.169.254`), carrier-grade NAT, reserved and unspecified ranges.
+- **Address check:** the host is resolved once. Every resolved address is unwrapped first (IPv4-mapped IPv6 to IPv4), NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`), IPv4-compatible (`::/96`) and IPv4-translated (`::ffff:0:0:0/96`) addresses are refused outright, and the fetch is refused (`url_not_public`) unless **every** address is `ipaddress.ip_address(...).is_global` and not multicast. That covers loopback, RFC 1918, RFC 4193, link-local (including `169.254.169.254`), carrier-grade NAT, reserved and unspecified ranges.
 - **No DNS rebinding:** the request goes to the **checked IP** (`https://<ip>/path`), with the original host name in the `Host` header and as the TLS SNI name (`extensions={"sni_hostname": host}` in `httpx`). The certificate is verified against that name, as normal.
 - **No proxies:** the client is built with `trust_env=False`, so `HTTP(S)_PROXY` and `.netrc` cannot bypass the pinned IP.
 - **Redirects:** followed manually, at most 3, and every hop repeats the scheme, port and address checks.
@@ -73,7 +73,7 @@ The fetcher is the only outbound network path besides GitHub and Gemini, and it 
 
 ## Document store (D23)
 
-- Path: `${DOC_STORE_DIR}/<session_id>/original.<pdf|html|txt>` and `extracted.json`. Made read-only after extraction.
+- Path: `${DOC_STORE_DIR}/<session_id>/original.<pdf|html>` and `extracted.json`. Made read-only after extraction.
 - One document per session, owned by the session's owner. No sharing between users or sessions, so no dedupe.
 - Never evicted. Deleted when the session is purged: `purge_sessions()` deletes the `documents` rows, and the backend then deletes the directories of the purged session ids. A daily sweep removes directories with no `documents` row (crash safety).
 
@@ -98,11 +98,11 @@ All `/api/*` rules from the core apply (cookie, `authorize`, CSRF).
 |---|---|---|
 | `POST` | `/api/me/document-notice` | Acknowledge the one-time document notice (US20) |
 | `GET` | `/api/sessions` | The user's own sessions (hidden if repo access is lost) |
-| `POST` | `/api/sessions` | `{source}`: `{kind: "github_repo", repo_id, ref?}` or `{kind: "web_url", url}` (see "Session creation"). 409 `private_repo_notice_required` or `document_notice_required`, 422 with a reason (too large, bad ref, …), 429 `quota_exceeded`. Returns the session as `preparing`; fetch, extraction and the Intake step run in the background |
+| `POST` | `/api/sessions` | `{source}`: `{kind: "github_repo", repo_id, ref?}` or `{kind: "web_url", url}` (see "Session creation"). 409 `private_repo_notice_required` or `document_notice_required`, 422 with a reason (too large, bad ref, …; a 422 body never echoes the request input or its context, so a Link URL cannot leak through a validation error), 429 `quota_exceeded`. Returns the session as `preparing`; fetch, extraction and the Intake step run in the background |
 | `POST` | `/api/sessions/upload` | Multipart, one PDF `file`; same checks and responses as `POST /api/sessions` |
-| `GET` | `/api/sessions/{id}` | Session metadata (incl. `status`) + full node list (owner or viewer). Sends a strong `ETag` over the response body with `Cache-Control: private, no-cache` and `Vary: Cookie`; a request whose `If-None-Match` matches gets `304` with no body. `authorize()` runs first on every request, 304 included, so a 304 is never sent to someone who would get 404 (added 2026-12-02 for the session page's 3 s poll) |
+| `GET` | `/api/sessions/{id}` | Session metadata (incl. `status`) + full node list + steps (owner or viewer). Session metadata also carries `source_kind` and the nullable document label fields `doc_title`, `doc_host` (the host only, never the full URL) and `doc_file_name` (Upload); the repo fields are null for document sessions. Each step includes `wedge`, `error` (the user-safe error text, or `null`) and `dismissed` (whether a dismissal exists). Sends a strong `ETag` over the response body with `Cache-Control: private, no-cache` and `Vary: Cookie`; a request whose `If-None-Match` matches gets `304` with no body. `authorize()` runs first on every request, 304 included, so a 304 is never sent to someone who would get 404 (added 2026-12-02 for the session page's 3 s poll) |
 | `DELETE` | `/api/sessions/{id}` | Purge the whole session (owner only) |
-| `GET` | `/api/sessions/{id}/document?section=&start=&end=` | Text viewer source for document sessions (the `/files` equivalent) |
+| `GET` | `/api/sessions/{id}/document?section=&start=&end=` | Text viewer source for document sessions (the `/files` equivalent). For a Link session it also returns `final_url` to the owner only, for "Open original"; no other response, log or model context carries it |
 
 ## UI
 

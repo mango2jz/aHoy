@@ -247,17 +247,58 @@ describe('GraphView', () => {
     expect(onHold).not.toHaveBeenCalled()
   })
 
-  it('tool-call dots cannot be dragged; nodes lock while the wheel is open', () => {
-    const withTool = [
+  it('only draws knowledge marks, and locks them while the wheel is open', () => {
+    const withIntakeAndTool = [
       ...nodes,
       { id: 't', kind: 'tool', parent_id: 'a', created_at: t(3) },
+      { id: 'i', kind: 'intake', parent_id: 'r', created_at: t(4) },
     ] as unknown as GraphNode[]
     const props = { activeSteps: [], selectedId: null, onSelect: () => undefined }
-    const { rerender } = render(<GraphView {...props} nodes={withTool} />)
-    expect(fake.state.ungrabbed.has('t')).toBe(true)
+    const { getByRole, rerender } = render(<GraphView {...props} nodes={withIntakeAndTool} />)
+    expect(window.__ahoyNodePos?.('t')).toBeNull()
+    expect(window.__ahoyNodePos?.('i')).not.toBeNull()
+    expect(fake.state.ungrabbed.has('i')).toBe(true)
     expect(fake.state.ungrabbed.has('a')).toBe(false)
+    expect(getByRole('group', { name: 'Chart key and counts' }).textContent).toBe(
+      'aSession chartActive routeRootIntake2 waypoints',
+    )
     expect(fake.state.autoungrabify).toBe(false)
-    rerender(<GraphView {...props} nodes={withTool} wheelOpen />)
+    rerender(<GraphView {...props} nodes={withIntakeAndTool} wheelOpen />)
     expect(fake.state.autoungrabify).toBe(true)
+  })
+
+  it('draws the failure count in red on its anchor and removes it after dismissal', () => {
+    const props = { nodes, activeSteps: [], selectedId: null, onSelect: () => undefined }
+    const step = {
+      id: 'failed',
+      parent_node_id: 'a',
+      status: 'error' as const,
+      wedge: 'deeper',
+      error: 'boom',
+      dismissed: false,
+    }
+    const { container, rerender } = render(<GraphView {...props} steps={[step]} />)
+    const caption = container.querySelector('[data-node-id="a"] text[fill="var(--red)"]')
+    expect(caption?.getAttribute('fill')).toBe('var(--red)')
+    expect(caption?.textContent).toBe('1 failed')
+    expect(caption?.querySelector('.num')?.textContent).toBe('1')
+    rerender(<GraphView {...props} steps={[{ ...step, dismissed: true }]} />)
+    expect(container.querySelector('[data-node-id="a"] text[fill="var(--red)"]')).toBeNull()
+  })
+
+  it('renders stable waypoint numbers in mono with the active route color', () => {
+    const props = { nodes, activeSteps: [], onSelect: () => undefined }
+    const { container, rerender } = render(<GraphView {...props} selectedId="a" />)
+    const numberFor = (id: string) =>
+      container.querySelector(`[data-node-id="${id}"] .graph-step-number`)
+    expect(numberFor('r')).toBeNull()
+    expect(numberFor('a')?.textContent).toBe('1')
+    expect(numberFor('a')?.classList.contains('num')).toBe(true)
+    expect(numberFor('a')?.getAttribute('fill')).toBe('var(--route)')
+    expect(numberFor('b')?.textContent).toBe('2')
+    expect(numberFor('b')?.getAttribute('fill')).toBe('var(--ink-3)')
+    rerender(<GraphView {...props} selectedId="b" />)
+    expect(numberFor('a')?.getAttribute('fill')).toBe('var(--ink-3)')
+    expect(numberFor('b')?.getAttribute('fill')).toBe('var(--route)')
   })
 })

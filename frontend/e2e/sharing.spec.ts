@@ -2,7 +2,7 @@
 // Phase 6 sharing: the owner's switch, the viewer bar, server-side 403/404, live revocation.
 import type { BrowserContext, Page } from '@playwright/test'
 import { APP_ORIGIN } from './env.ts'
-import { expect, signIn, test } from './fixtures.ts'
+import { expect, openOverview, signIn, test } from './fixtures.ts'
 
 const H = { Origin: APP_ORIGIN, 'X-Ahoy-CSRF': '1' }
 
@@ -71,7 +71,7 @@ test.describe.serial('Phase 6: sharing', () => {
       const id = ((await created.json()) as { id: string }).id
       if (key === 'shared') sessionId = id
       else unsharedId = id
-      await settled(bob.page, id, 1)
+      await openOverview(bob.page, id)
     }
   })
   test.afterAll(async () => {
@@ -118,7 +118,7 @@ test.describe.serial('Phase 6: sharing', () => {
       const wp = d.nodes.find((n) => n.kind === 'waypoint')!
       const res = await page.request.post(`/api/sessions/${sessionId}/steer`, {
         headers: H,
-        data: { parent_id: wp.id, wedge: 'explain', instruction: 'viewer steer' },
+        data: { parent_id: wp.id, wedge: 'custom', instruction: 'viewer steer' },
       })
       expect(res.status()).toBe(403)
     } finally {
@@ -166,7 +166,7 @@ test.describe.serial('Phase 6: sharing', () => {
       const wp = d.nodes.find((n) => n.kind === 'waypoint')!
       const r = await bob.page.request.post(`/api/sessions/${sessionId}/steer`, {
         headers: H,
-        data: { parent_id: wp.id, wedge: 'explain', instruction: '[[shell: sleep 6]]' },
+        data: { parent_id: wp.id, wedge: 'custom', instruction: '[[shell: sleep 6]]' },
       })
       expect(r.status(), await r.text()).toBe(201)
       await alice.page.goto(`/s/${sessionId}`)
@@ -202,14 +202,14 @@ test.describe.serial('Phase 6: sharing', () => {
       await expect.soft(alice.page.getByText('Session not found.')).toBeVisible({ timeout: 1000 })
 
       // Alice's slow step and her next steer complete.
-      await settled(bob.page, sessionId, 2)
+      await settled(bob.page, sessionId, 3)
       await setMode(bob.page, 'safe')
       const again = await bob.page.request.post(`/api/sessions/${sessionId}/steer`, {
         headers: H,
-        data: { parent_id: wp.id, wedge: 'explain', instruction: 'after unshare' },
+        data: { parent_id: wp.id, wedge: 'custom', instruction: 'after unshare' },
       })
       expect(again.status(), await again.text()).toBe(201)
-      await settled(bob.page, sessionId, 3)
+      await settled(bob.page, sessionId, 4)
     } finally {
       await setMode(bob.page, 'safe')
       await alice.ctx.close()

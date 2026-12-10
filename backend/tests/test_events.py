@@ -7,15 +7,21 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ahoy.api import events as events_api
+from ahoy.app import create_app
+from ahoy.auth import crypto, sessions
+from ahoy.config import Settings
 from ahoy.harness.events import EventBus, node_event, node_seq, tool_started_seq
 from ahoy.harness.loop import StepContext, run_step
 from ahoy.harness.schemas import (
     AnswerTurn,
     GraphNode,
+    KeyPoint,
     QueuedEvent,
     StatusEvent,
     StepStatus,
@@ -489,8 +495,8 @@ ANSWER = AnswerTurn(
     answer=Waypoint(
         title="Overview",
         summary="It is a demo.",
-        key_points=["one", "two"],
-        code_refs=[],
+        key_points=[KeyPoint(text="one"), KeyPoint(text="two")],
+        refs=[],
         next_moves=[],
         confidence="medium",
     ),
@@ -642,3 +648,97 @@ async def test_slow_subscriber_does_not_block_a_step(
     # Dropped after one queued live event; resuming its read replays the rest from the DB.
     assert [e.seq for e in await collect(slow)] == [2, 4, 6]
     assert bus.channel_count() == 0
+
+
+# --- SSE access re-check on a document session (T46) --------------------------------------
+
+
+@pytest.mark.db
+async def test_document_owner_stream_survives_access_rechecks(
+    db: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stream re-checks access (`fresh=True`) every `sse_recheck_s`: on a document
+    session the owner passes every re-check, without asking GitHub."""
+    app = create_app(
+        Settings(
+            _env_file=None,
+            ahoy_env="test",
+            database_url=None,
+            app_origin="http://127.0.0.1:5173",
+            token_encryption_key=crypto.generate_key(),
+            repo_cache_dir=str(tmp_path / "cache"),
+        ),
+        "mock",
+        "mock",
+    )
+
+    async def same_db() -> AsyncIterator[AsyncSession]:
+        yield db
+
+    app.dependency_overrides[sessions.get_db] = same_db
+    app.state.auth.sessionmaker = SameSession(db).maker()
+    interval = 0.02
+    app.state.sse_recheck_s = interval
+    github_calls = 0
+    gh = app.state.github_user
+    for name in ("can_read_repo", "can_mint_for", "refresh"):
+        real = getattr(gh, name)
+
+        async def counted(*args: Any, _real: Any = real) -> Any:
+            nonlocal github_calls
+            github_calls += 1
+            return await _real(*args)
+
+        monkeypatch.setattr(gh, name, counted)
+    checks = 0
+    real_load = events_api.load_session
+
+    async def counting_load(*args: Any, **kw: Any) -> Any:
+        nonlocal checks
+        checks += 1
+        return await real_load(*args, **kw)
+
+    monkeypatch.setattr(events_api, "load_session", counting_load)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as alice:
+        assert (await alice.get("/auth/mock/login", params={"user": "alice"})).status_code == 303
+        owner = UUID((await alice.get("/api/me")).json()["id"])
+        session, _root = await repo.create_session(
+            db,
+            owner_id=owner,
+            installation_id=None,
+            repo_id=None,
+            repo_full_name=None,
+            ref=None,
+            commit_sha=None,
+            private=True,
+            model="mock",
+            source_kind="web_url",
+            status="ready",
+        )
+        step = await repo.create_step(
+            db,
+            session_id=session.id,
+            parent_node_id=None,
+            steered_by=owner,
+            wedge="overview",
+            instruction="overview",
+            mode="read_only",
+            provider="mock",
+            model="mock",
+        )  # queued: its stream stays open until the step closes or the stream is revoked
+        stream = asyncio.create_task(alice.get(f"/api/steps/{step.id}/events"))
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        while checks < 3 and loop.time() - start < 5:  # the route's check + two re-checks
+            await asyncio.sleep(interval / 2)
+        assert checks >= 3
+        await asyncio.sleep(interval * 2)
+        assert not stream.done()  # every re-check passed
+        app.state.bus.close_session_streams(session.id)
+        resp = await asyncio.wait_for(stream, 5)
+    assert resp.status_code == 200
+    assert "event: status" in resp.text
+    assert github_calls == 0

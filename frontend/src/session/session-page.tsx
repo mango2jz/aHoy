@@ -10,8 +10,20 @@ import { RemoteBadge, RepoCrumb, TopBar } from '../app/top-bar'
 import { ShareControl } from '../app/share-control'
 import { ViewerBar } from '../app/viewer-mode'
 import { useSettings } from '../settings/use-settings'
+import { PreparationFailure, documentTitle, preparationReason } from '../home/session-list'
+import { IntakeFailure } from '../intake/intake-panel'
+import { KnowledgeMap } from '../map/knowledge-map'
+import './session-source.css'
 import { SidePanel } from '../panel/side-panel'
-import { nodeTitle, stepNumbers, type ActiveStep, type GraphNode } from '../graph/to-elements'
+import { FailureNotices, failureNotices } from '../panel/failure-notice'
+import {
+  latestWaypointId,
+  nodeTitle,
+  selectionAnchor,
+  stepNumbers,
+  type ActiveStep,
+  type GraphNode,
+} from '../graph/to-elements'
 import { Wheel } from '../wheel/wheel'
 import type { SteerChoice } from '../wheel/wedges'
 import type { Point } from '../wheel/use-hold-gesture'
@@ -54,18 +66,22 @@ function merge(prev: Detail | null, next: Detail): Detail {
   const before = new Map(prev.steps.map((st) => [st.id, st]))
   const steps = next.steps.map((st) => {
     const old = before.get(st.id)
-    return old && !OPEN.has(old.status) && OPEN.has(st.status) ? old : st
+    const kept = old && !OPEN.has(old.status) && OPEN.has(st.status) ? old : st
+    // A dismissal is append-only: once seen, an older response can never undo it.
+    return old?.dismissed && !kept.dismissed ? { ...kept, dismissed: true } : kept
   })
   const listed = new Set(steps.map((st) => st.id))
   for (const st of prev.steps) if (!listed.has(st.id)) steps.push(st)
-  // Nothing new (same node ids, same step statuses): keep the old object so an idle poll
-  // re-renders nothing and never touches Cytoscape. Nodes are append-only, so equal counts
-  // after the union mean the same ids.
-  const prevStatus = new Map(prev.steps.map((st) => [st.id, st.status]))
+  // Nothing new (same node ids, same step statuses and dismissals): keep the old object so an
+  // idle poll re-renders nothing and never touches Cytoscape. Nodes are append-only, so equal
+  // counts after the union mean the same ids.
   const same =
     nodes.length === prev.nodes.length &&
     steps.length === prev.steps.length &&
-    steps.every((st) => prevStatus.get(st.id) === st.status) &&
+    steps.every((st) => {
+      const old = before.get(st.id)
+      return old?.status === st.status && old.dismissed === st.dismissed
+    }) &&
     next.status === prev.status &&
     next.status_reason === prev.status_reason &&
     next.shared === prev.shared
@@ -113,10 +129,16 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   // Below 1100px the reading panel is a sheet over the chart (DESIGN.md "Narrow window").
   const narrow = useMediaQuery(NARROW)
   const [panelOpen, setPanelOpen] = useState(true)
+  const [mapOpen, setMapOpen] = useState(false)
+  const [intakeSent, setIntakeSent] = useState(false)
+  // The waypoint whose Explain it back form is open in the reading panel.
+  const [explainBackFor, setExplainBackFor] = useState<string | null>(null)
   const panelToggle = useRef<HTMLButtonElement>(null)
   const select = useCallback((nodeId: string) => {
     setSelectedId(nodeId)
+    setMapOpen(false)
     setPanelOpen(true)
+    setExplainBackFor(null)
   }, [])
 
   const follow = useCallback((stepId: string, parent?: string) => {
@@ -274,7 +296,8 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   }, [order, live, detail])
 
   const isOwner = me !== null && detail !== null && detail.owner.toLowerCase() === me.toLowerCase()
-  const { settings, error: settingsError, save } = useSettings(isOwner)
+  const isDocument = detail !== null && detail.source_kind !== 'github_repo'
+  const { settings, error: settingsError, save } = useSettings(isOwner && !isDocument)
   const mode = settings?.mode
   const wheelOpen = wheel !== null
 
@@ -282,7 +305,7 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   // body or the chart itself, never inside an input, dialog, the reading panel or any other
   // control: there it keeps meaning "focus backward" (recorded deviation, plan D2).
   useEffect(() => {
-    if (!isOwner || mode === undefined || wheelOpen) return
+    if (!isOwner || isDocument || mode === undefined || wheelOpen) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
       if (e.defaultPrevented) return
@@ -295,7 +318,7 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [isOwner, mode, wheelOpen, save])
+  }, [isOwner, isDocument, mode, wheelOpen, save])
 
   const setShared = useCallback(
     async (shared: boolean): Promise<void> => {
@@ -347,24 +370,93 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     if (el?.isConnected) el.focus()
   }, [wheel])
 
+  // The one steer path: the wheel and the reading panel (quiz answers, Explain it back).
+  const steerNode = useCallback(
+    (parentId: string, body: SteerChoice) => {
+      // No client-side dedupe: two quick steers on one node are two siblings.
+      api
+        .post('/api/sessions/{id}/steer', {
+          path: { id },
+          body: { parent_id: parentId, ...body },
+        })
+        .then((r) => {
+          setSteerError(null)
+          follow(r.step_id, parentId)
+        })
+        .catch((e: unknown) => setSteerError(steerErrorText(e)))
+    },
+    [id, follow],
+  )
+
   const wheelNodeId = wheel?.nodeId
   const onChoose = useCallback(
     (body: SteerChoice) => {
       if (!wheelNodeId) return
       closeWheel()
-      // No client-side dedupe: two quick steers on one node are two siblings.
-      api
-        .post('/api/sessions/{id}/steer', {
-          path: { id },
-          body: { parent_id: wheelNodeId, ...body },
-        })
-        .then((r) => {
-          setSteerError(null)
-          follow(r.step_id, wheelNodeId)
-        })
-        .catch((e: unknown) => setSteerError(steerErrorText(e)))
+      steerNode(wheelNodeId, body)
     },
-    [id, wheelNodeId, closeWheel, follow],
+    [wheelNodeId, closeWheel, steerNode],
+  )
+
+  // Explain it back opens its labelled field in the reading panel (DESIGN.md "Explain it
+  // back form"). Focus goes to that field (autoFocus), not back to the wheel's opener.
+  const onExplainBack = useCallback(() => {
+    if (!wheelNodeId) return
+    restoreFocus.current = null
+    setWheel(null)
+    select(wheelNodeId)
+    setExplainBackFor(wheelNodeId)
+  }, [wheelNodeId, select])
+
+  const onPanelSteer = useCallback(
+    (nodeId: string, body: SteerChoice) => {
+      setExplainBackFor(null)
+      steerNode(nodeId, body)
+    },
+    [steerNode],
+  )
+
+  // The server dismissed the step (Dismiss, or Retry in the same transaction): hide its notice
+  // at once; merge() keeps it dismissed against any older poll.
+  const markDismissed = useCallback((stepId: string) => {
+    const d = detailRef.current
+    if (!d) return
+    const next = {
+      ...d,
+      steps: d.steps.map((st) => (st.id === stepId ? { ...st, dismissed: true } : st)),
+    }
+    detailRef.current = next
+    setDetail(next)
+  }, [])
+  const onDismissed = useCallback(
+    (stepId: string) => {
+      markDismissed(stepId)
+      void load()
+    },
+    [markDismissed, load],
+  )
+  const onRetried = useCallback(
+    (failedStepId: string, newStepId: string, parentId: string | null) => {
+      markDismissed(failedStepId)
+      follow(newStepId, parentId ?? undefined)
+      void load()
+    },
+    [markDismissed, follow, load],
+  )
+  const refetch = useCallback(() => void load(), [load])
+
+  const onIntakeStarted = useCallback(
+    (stepId: string) => {
+      setIntakeSent(true)
+      follow(stepId)
+      void load()
+    },
+    [follow, load],
+  )
+
+  const failures = useMemo(
+    () => (detail ? failureNotices(detail.steps, nodes) : []),
+    [detail, nodes],
   )
 
   if (failed && !detail) {
@@ -406,13 +498,28 @@ export function SessionPage({ id }: { id: string }): ReactElement {
       </div>
     )
   }
-  const sha = detail.commit_sha.slice(0, 7)
-  const selected = nodes.find((n) => n.id === selectedId) ?? null
+  const sha = (detail.commit_sha ?? '').slice(0, 7)
+  const docTitle = isDocument ? documentTitle(detail) : undefined
+  const sourceName = docTitle?.title ?? detail.repo_full_name ?? ''
+  const intake = nodes.find((node) => node.kind === 'intake')
+  const intakeSubmitted =
+    intakeSent ||
+    detail.steps.some((step) => step.wedge === 'overview') ||
+    nodes.some((node) => node.kind === 'waypoint')
+  const initialFailure = failures.find(
+    ({ step }) => step.wedge === 'intake' || step.wedge === 'overview',
+  )
+  const initialId = initialFailure?.anchor ?? (intake ? latestWaypointId(nodes) : null)
+  const currentId = selectedId ?? initialId
+  const selected = nodes.find((n) => n.id === currentId) ?? null
+  const selectedAnchor = selected ? selectionAnchor(nodes, selected.id) : null
+  const mapNodeId = selected?.id ?? latestWaypointId(nodes)
+  const notices = failures.filter((f) => f.anchor === selectedAnchor)
   const wheelNode = wheel && isOwner ? nodes.find((n) => n.id === wheel.nodeId) : undefined
   // Allow blocked… needs the owner, a waypoint, a blocked node in that waypoint's own step,
   // and Safe mode (pre-authorization only works there). Same data as the "N blocked" badge.
   const blockedCommands =
-    wheelNode?.kind === 'waypoint' && wheelNode.step_id && mode === 'safe'
+    wheelNode?.kind === 'waypoint' && wheelNode.step_id && !isDocument && mode === 'safe'
       ? [
           ...new Set(
             nodes
@@ -425,19 +532,34 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   return (
     <div className="session-page">
       <TopBar
+        document={docTitle}
         crumb={
-          <RepoCrumb repo={detail.repo_full_name} sha={detail.commit_sha} branch={detail.ref} />
+          isDocument ? undefined : (
+            <RepoCrumb repo={sourceName} sha={detail.commit_sha ?? ''} branch={detail.ref ?? ''} />
+          )
+        }
+        commands={
+          isOwner && !isDocument && settings ? (
+            <ModeSwitch mode={settings.mode} onChange={(m) => save({ mode: m })} />
+          ) : null
+        }
+        knowledgeMapOpen={mapOpen}
+        onToggleKnowledgeMap={
+          mapNodeId
+            ? () => {
+                setMapOpen(!mapOpen)
+                setPanelOpen(true)
+              }
+            : undefined
         }
       >
-        {isOwner ? (
+        {isOwner && !isDocument ? (
           <ShareControl sessionId={id} shared={detail.shared} onToggle={setShared} />
         ) : null}
-        {isOwner && settings ? (
-          // Document sessions (none yet) pass `disabledReason={NO_COMMANDS_TIP}` here.
-          <ModeSwitch mode={settings.mode} onChange={(m) => save({ mode: m })} />
-        ) : null}
         <RemoteBadge />
-        {isOwner && settings ? <span className="model quiet">{settings.model}</span> : null}
+        {isOwner && !isDocument && settings ? (
+          <span className="model quiet">{settings.model}</span>
+        ) : null}
         {narrow ? (
           <button
             ref={panelToggle}
@@ -459,27 +581,52 @@ export function SessionPage({ id }: { id: string }): ReactElement {
       {me !== null && !isOwner ? <ViewerBar owner={detail.owner} /> : null}
       {detail.status === 'preparing' ? (
         <p role="status" className="page-note">
-          Preparing {detail.repo_full_name} @ {sha}…
+          {isDocument ? (
+            'Preparing document…'
+          ) : (
+            <>
+              Preparing {sourceName}
+              {sha ? (
+                <>
+                  {' '}
+                  @ <span className="num">{sha}</span>
+                </>
+              ) : null}
+              …
+            </>
+          )}
         </p>
       ) : detail.status === 'failed' ? (
-        <p role="alert" className="page-note err-text">
-          Session failed: {detail.status_reason ?? 'unknown error'}
-        </p>
+        isDocument ? (
+          <div className="page-note">
+            <PreparationFailure reason={detail.status_reason ?? 'internal_error'} />
+            <p>
+              <a className="link" href="/">
+                Back to sessions
+              </a>
+            </p>
+          </div>
+        ) : (
+          <p role="alert" className="page-note err-text">
+            Session failed: {preparationReason(detail.status_reason ?? 'unknown error')}
+          </p>
+        )
       ) : (
         <div className="session-body">
           <div className="session-main">
             <GraphView
               ref={graph}
               nodes={nodes}
-              selectedId={selectedId}
+              selectedId={currentId}
               activeSteps={activeSteps}
+              steps={detail.steps}
               onSelect={select}
               onHold={isOwner ? onHold : undefined}
               wheelOpen={wheel !== null}
             />
             <NodeList
               nodes={nodes}
-              selectedId={selectedId}
+              selectedId={currentId}
               onSelect={select}
               onSteer={isOwner ? onKeySteer : undefined}
               status={latest?.status ?? null}
@@ -510,13 +657,59 @@ export function SessionPage({ id }: { id: string }): ReactElement {
             <SidePanel
               sessionId={id}
               node={selected}
-              repo={detail.repo_full_name}
+              repo={sourceName}
               sha={sha}
               nodes={nodes}
               onSelect={select}
+              sourceKind={detail.source_kind}
+              intakeEditable={isOwner && !intakeSubmitted}
+              intakeSubmitted={intakeSubmitted}
+              onIntakeStarted={onIntakeStarted}
+              map={
+                mapOpen && mapNodeId ? (
+                  <KnowledgeMap
+                    key={mapNodeId}
+                    id={id}
+                    nodeId={mapNodeId}
+                    nodes={nodes}
+                    onSelect={select}
+                  />
+                ) : null
+              }
+              notices={
+                <>
+                  {notices
+                    .filter(({ step }) => step.wedge === 'intake' || step.wedge === 'overview')
+                    .map((failure) => (
+                      <IntakeFailure
+                        key={failure.step.id}
+                        id={id}
+                        failure={failure}
+                        owner={isOwner}
+                        onRetried={(stepId) => {
+                          follow(stepId, failure.step.parent_node_id ?? undefined)
+                          void load()
+                        }}
+                        onDismissed={() => onDismissed(failure.step.id)}
+                      />
+                    ))}
+                  <FailureNotices
+                    sessionId={id}
+                    failures={notices.filter(
+                      ({ step }) => step.wedge !== 'intake' && step.wedge !== 'overview',
+                    )}
+                    owner={isOwner}
+                    onRetried={onRetried}
+                    onDismissed={onDismissed}
+                    onRefetch={refetch}
+                  />
+                </>
+              }
               steering={
                 wheel && wheelNode ? { step: stepNumbers(nodes).get(wheelNode.id) ?? null } : null
               }
+              onSteer={isOwner ? onPanelSteer : undefined}
+              explainBackFor={isOwner ? explainBackFor : null}
             />
           </div>
         </div>
@@ -531,6 +724,8 @@ export function SessionPage({ id }: { id: string }): ReactElement {
           blockedCommands={blockedCommands}
           openedBy={wheel.openedBy}
           onChoose={onChoose}
+          onExplainBack={onExplainBack}
+          sourceKind={detail.source_kind}
           onCancel={closeWheel}
           nodeLabel={nodeTitle(wheelNode)}
           stepNumber={stepNumbers(nodes).get(wheelNode.id)}

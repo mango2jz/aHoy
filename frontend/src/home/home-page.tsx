@@ -3,7 +3,7 @@ import { ApiError, api } from '../api/client'
 import { AvatarMenu, type Me } from '../app/avatar-menu'
 import { navigate } from '../app/navigation'
 import { TopBar } from '../app/top-bar'
-import { RepoPicker } from './repo-picker'
+import { SourceTabs } from './source-tabs'
 import { SessionList, type SessionOut } from './session-list'
 
 export function HomePage(): ReactElement {
@@ -70,7 +70,7 @@ export function HomePage(): ReactElement {
           {sessions && <SessionList sessions={sessions} onOpen={(id) => navigate(`/s/${id}`)} />}
         </main>
         {picking && (
-          <RepoPicker
+          <SourceTabs
             onClose={() => setPicking(false)}
             onCreated={(id) => {
               setPicking(false)

@@ -340,3 +340,30 @@ def make_session(db: AsyncSession) -> MakeSession:
         return session
 
     return make
+
+
+MakeDocSession = Callable[[User], Awaitable[Session]]
+
+
+@pytest.fixture
+def make_doc_session(db: AsyncSession) -> MakeDocSession:
+    """Create a ready document session (web_url, no repo fields) owned by `owner`. No
+    documents row: authorization needs only the session."""
+
+    async def make(owner: User) -> Session:
+        session, _root = await repo.create_session(
+            db,
+            owner_id=owner.id,
+            installation_id=None,
+            repo_id=None,
+            repo_full_name=None,
+            ref=None,
+            commit_sha=None,
+            private=True,
+            model="mock",
+            source_kind="web_url",
+            status="ready",
+        )
+        return session
+
+    return make

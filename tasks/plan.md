@@ -63,7 +63,7 @@ Security-critical pieces (auth, authz, CSRF) come **before** the first end-to-en
 - **Refresh tokens** are single-use; refresh runs under a per-user `asyncio.Lock` with re-read and one-transaction save.
 - **Cytoscape node dragging is disabled** (`autoungrabify`). Press-and-hold always means "steer". Dragging the background pans.
 - **Flesch reading ease is a small in-house function** in the eval scorer, so we don't add `textstat`.
-- **v6 wire schemas (T39): to be recorded.** The `SourceRef` union, the intake answer, check targets and the flat-mode flattening are probed on real Gemini before T41 freezes them. Record the model id, Gemini's error text if any, and union or flat here.
+- **v6 wire schemas (T39), probed 2026-12-08 on `gemini-3.5-flash`.** Union wire: 3/3 pass (waypoint with a code and a doc ref, intake, quiz); union is the default. Flat wire: 0/3 at first, Gemini 400 "Unknown name additional_properties" in `response_schema`; after stripping it, 3/3. Recorded fixtures: `backend/tests/fixtures/gemini/recorded_v6_union_{waypoint,intake,quiz}.json`.
 - **The claims property test needs no new dependency.** T42 enumerates every event sequence up to length 6 instead of adding `hypothesis` (which would be Ask first).
 
 ## Dependency Graph
@@ -218,7 +218,7 @@ Each line: task, title, capability file. Checkboxes for tasks live only in the c
 - T10 Steering wheel component → [steering.md](steering.md)
 - T11 Steering wired + branching E2E → [steering.md](steering.md)
 
-**Checkpoint D:** first / second-a / second-b works in the browser; dots within 1 s; tree identical after restart and in a second browser context. **Human review of the wheel's feel.**
+**Checkpoint D:** first / second-a / second-b works in the browser. The pending mark appears on the parent within 1 s of step admission. The tree is identical after restart and in a second browser context. **Human review of the wheel's feel.**
 
 #### Checkpoint D
 - [ ] The E2E branching scenario is green in CI
@@ -260,6 +260,7 @@ Each line: task, title, capability file. Checkboxes for tasks live only in the c
 **Checkpoint G:** success criteria 2–11, 13 and 14 pass in CI; 1 and 12 were checked by hand (Checkpoint C and T17). Ready for review and a first deploy.
 
 #### Checkpoint G — Complete
+> **Status (2026-12-05):** Phase 7 built and reviewed locally; CI not run (nothing pushed). Criterion 12 waits for the T17 baseline (key) and tuning after T50.
 - [ ] Success criteria 2–11, 13 and 14 pass in CI; 1 (Checkpoint C) and 12 (T17) were checked by hand and are re-checked once on the release build
 - [ ] Human review before any further scope (Ollama, file edits, BYO key, workspaces)
 
@@ -289,6 +290,15 @@ Each line: task, title, capability file. Checkboxes for tasks live only in the c
 **Checkpoint H:** success criteria 15–18, 20 and the automated half of 21 pass in CI (SSRF tests and the extraction suite included). **Human:** a real Link session on an arXiv paper and a real upload reach an intake node; the intake reads as claims, not topics; real Gemini doc refs are ≥90% valid (criterion 19); Explore… directions meet criterion 21 on real Gemini and read as useful.
 
 #### Checkpoint H
+Phase 8 (T39–T58) built and reviewed 2026-12-08, uncommitted. Remaining human checks from the build:
+- [ ] Review the DESIGN.md "Component additions (v6, pending user review)" section; refresh `.impeccable/design.json` afterwards
+- [ ] Hand-judge the intake claims in the T57 real run (`.omc/plans/phase8-eval-real-2026-12-08.json`: 6 repo, 8 document claims)
+- [ ] Decide on repo facts 6/10 (target 8; prompt tuning?) and on the Explore fixed-verb overlaps (repo 2/5 compliant; labels are now in the report)
+- [ ] Decide whether the knowledge map should dedupe identical assumption texts
+- [ ] "Remote: Gemini" badge shows on mock sessions (pre-existing)
+- [ ] CI run of the sandbox and E2E jobs (only run locally so far)
+- [ ] Visual check of the wheel near the canvas top (second ring was clipped; fix round 8.17c)
+- [ ] T17 baseline with a real key
 - [ ] CI green, including the SSRF fetcher tests and the extraction suite on `runsc` (success criterion 18); success criteria 15–18, 20 and the `explore` 422 half of 21 pass in CI
 - [ ] **Real Link session:** a real arXiv paper URL (`abs` link) reaches an intake node with 5–12 claims; marking and submitting gives an Overview written for the marks
 - [ ] **Real upload:** a real PDF reaches an intake node

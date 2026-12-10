@@ -39,6 +39,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/document-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ack Document Notice
+         * @description The user has read the one-time document notice (US20): a Link or Upload session
+         *     sends the document's text to Google. Until then those routes answer 409.
+         */
+        post: operations["ack_document_notice_api_me_document_notice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/inaccessible-sessions": {
         parameters: {
             query?: never;
@@ -139,6 +160,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Upload Session
+         * @description One multipart PDF `file`. The notice and the limits are checked before the body is
+         *     read; the file streams into `.incoming/<random>/` within the 20 MB cap and becomes
+         *     `<session_id>/` after the session row commits. On any failure it is deleted.
+         */
+        post: operations["create_upload_session_api_sessions_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{id}": {
         parameters: {
             query?: never;
@@ -162,6 +205,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{id}/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Claims */
+        get: operations["get_claims_api_sessions__id__claims_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{id}/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Coverage
+         * @description Count only successful `read_file` and `read_section` calls, including partial reads.
+         */
+        get: operations["get_coverage_api_sessions__id__coverage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Document Text */
+        get: operations["get_document_text_api_sessions__id__document_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{id}/files": {
         parameters: {
             query?: never;
@@ -173,6 +270,57 @@ export interface paths {
         get: operations["get_file_api_sessions__id__files_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{id}/intake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_sessions__id__intake_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{id}/intake/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Intake */
+        post: operations["retry_intake_api_sessions__id__intake_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{id}/overview/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Overview */
+        post: operations["retry_overview_api_sessions__id__overview_retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -207,6 +355,47 @@ export interface paths {
         put?: never;
         /** Steer */
         post: operations["steer_api_sessions__id__steer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{id}/steps/{step_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss
+         * @description Dismiss a failed step: 204, also when it is already dismissed.
+         */
+        post: operations["dismiss_api_sessions__id__steps__step_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{id}/steps/{step_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry
+         * @description Admit a new step from a failed step's stored steer and dismiss the failed step, in one
+         *     transaction. The owner's current command mode applies.
+         */
+        post: operations["retry_api_sessions__id__steps__step_id__retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -302,6 +491,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddedClaimIn */
+        AddedClaimIn: {
+            /**
+             * Mark
+             * @enum {string}
+             */
+            mark: "known" | "unsure" | "unknown";
+            /** Text */
+            text: string;
+        };
         /** Blocked */
         Blocked: {
             /** Command */
@@ -322,10 +521,102 @@ export interface components {
              */
             type: "blocked";
         };
+        /** CandidateClaim */
+        CandidateClaim: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "prerequisite" | "core";
+            /** Load Bearing */
+            load_bearing: boolean;
+            /** Refs */
+            refs: (components["schemas"]["CodeRef"] | components["schemas"]["DocRef"])[];
+            /** Text */
+            text: string;
+        };
+        /**
+         * CheckTarget
+         * @description Exactly one of `key_point` / `claim_alias` is set.
+         */
+        CheckTarget: {
+            /** Claim Alias */
+            claim_alias?: string | null;
+            /** Key Point */
+            key_point?: number | null;
+        };
+        /** ClaimOut */
+        ClaimOut: {
+            /** Alias No */
+            alias_no: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Event Ids */
+            event_ids: string[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key Point Index */
+            key_point_index: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "prerequisite" | "core" | "key_point" | "captain";
+            /** Load Bearing */
+            load_bearing: boolean;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "intake_candidate" | "captain_added" | "key_point";
+            /**
+             * Origin Node Id
+             * Format: uuid
+             */
+            origin_node_id: string;
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unassessed" | "challenged" | "validated" | "passed_once" | "declared_known" | "declared_unsure" | "declared_unknown";
+            /** Text */
+            text: string;
+        };
+        /** ClaimVerdict */
+        ClaimVerdict: {
+            /** Claim Id */
+            claim_id?: string | null;
+            /** Explanation */
+            explanation: string;
+            /** Question Id */
+            question_id?: string | null;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "passed" | "partial" | "failed";
+            target?: components["schemas"]["CheckTarget"] | null;
+        };
         /** CodeRef */
         CodeRef: {
             /** End Line */
             end_line: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "code";
             /** Note */
             note: string;
             /** Path */
@@ -338,17 +629,83 @@ export interface components {
              */
             valid: boolean;
         };
-        /** CreateSession */
+        /** CoverageItem */
+        CoverageItem: {
+            /** Id */
+            id: string;
+            /** Node Id */
+            node_id: string | null;
+            /** Title */
+            title: string;
+        };
+        /** CoverageOut */
+        CoverageOut: {
+            /** Read */
+            read: components["schemas"]["CoverageItem"][];
+            /** Truncated */
+            truncated: boolean;
+            /** Unread */
+            unread: components["schemas"]["CoverageItem"][];
+        };
+        /**
+         * CreateSession
+         * @description `{source}` (spec/sources.md -> Session creation). The flat repo shape
+         *     `{repo_id, ref?}` is still accepted, as `{source: {kind: "github_repo", ...}}`.
+         */
         CreateSession: {
             /** Ref */
             ref?: string | null;
             /** Repo Id */
-            repo_id: number;
+            repo_id?: number | null;
+            /** Source */
+            source?: (components["schemas"]["RepoSource"] | components["schemas"]["LinkSource"]) | null;
         };
         /** DeleteAccount */
         DeleteAccount: {
             /** Confirm Login */
             confirm_login: string;
+        };
+        /** DocRef */
+        DocRef: {
+            /** End Par */
+            end_par: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "doc";
+            /** Note */
+            note: string;
+            /** Quote */
+            quote: string;
+            /** Section Id */
+            section_id: string;
+            /** Start Par */
+            start_par: number;
+            /**
+             * Valid
+             * @default true
+             */
+            valid: boolean;
+        };
+        /** DocumentOut */
+        DocumentOut: {
+            /** End Par */
+            end_par: number;
+            /** Final Url */
+            final_url?: string | null;
+            /** Paragraphs */
+            paragraphs: components["schemas"]["Paragraph"][];
+            /** Section */
+            section: string;
+            /** Start Par */
+            start_par: number;
+            /** Title */
+            title: string;
+            /** Total Paragraphs */
+            total_paragraphs: number;
+            /** Truncated */
+            truncated: boolean;
         };
         /** ErrorEvent */
         ErrorEvent: {
@@ -380,6 +737,39 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /**
+         * GradingWaypoint
+         * @description The answer of `explain_back` and `quiz_answer` steps.
+         */
+        GradingWaypoint: {
+            /**
+             * Assumptions
+             * @default []
+             */
+            assumptions: string[];
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "high" | "medium" | "low";
+            /** Key Points */
+            key_points: components["schemas"]["KeyPoint"][];
+            /** Next Moves */
+            next_moves: components["schemas"]["NextMove"][];
+            /**
+             * Open Questions
+             * @default []
+             */
+            open_questions: string[];
+            /** Refs */
+            refs: (components["schemas"]["CodeRef"] | components["schemas"]["DocRef"])[];
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            /** Verdicts */
+            verdicts: components["schemas"]["ClaimVerdict"][];
+        };
         /** GraphNode */
         GraphNode: {
             blocked?: components["schemas"]["Blocked"] | null;
@@ -395,11 +785,12 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            intake?: components["schemas"]["Intake"] | null;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "root" | "tool" | "blocked" | "waypoint" | "error";
+            kind: "root" | "tool" | "blocked" | "intake" | "waypoint" | "error";
             /** Mode */
             mode?: ("read_only" | "safe" | "auto") | null;
             /** Model */
@@ -415,7 +806,8 @@ export interface components {
             /** Step Id */
             step_id: string | null;
             tool?: components["schemas"]["ToolCall"] | null;
-            waypoint?: components["schemas"]["Waypoint"] | null;
+            /** Waypoint */
+            waypoint?: components["schemas"]["QuizWaypoint"] | components["schemas"]["GradingWaypoint"] | components["schemas"]["Waypoint"] | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -437,6 +829,89 @@ export interface components {
             /** Repo Full Name */
             repo_full_name: string;
         };
+        /** Intake */
+        Intake: {
+            /** Claims */
+            claims: components["schemas"]["CandidateClaim"][];
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * IntakeEvent
+         * @description An Intake step's final intake node (it ends the stream like `waypoint`).
+         */
+        IntakeEvent: {
+            node: components["schemas"]["GraphNode"];
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "intake";
+        };
+        /** IntakeIn */
+        IntakeIn: {
+            /** Added */
+            added?: components["schemas"]["AddedClaimIn"][];
+            /** Goal */
+            goal?: string | null;
+            /** Marks */
+            marks?: components["schemas"]["IntakeMarkIn"][];
+        };
+        /** IntakeMarkIn */
+        IntakeMarkIn: {
+            /**
+             * Claim Id
+             * Format: uuid
+             */
+            claim_id: string;
+            /**
+             * Mark
+             * @enum {string}
+             */
+            mark: "known" | "unsure" | "unknown";
+        };
+        /** IntakeStepOut */
+        IntakeStepOut: {
+            /**
+             * Step Id
+             * Format: uuid
+             */
+            step_id: string;
+        };
+        /** KeyPoint */
+        KeyPoint: {
+            /**
+             * Basis
+             * @default inference
+             * @enum {string}
+             */
+            basis: "source_verified" | "source_unverified" | "inference";
+            /**
+             * Ref Ids
+             * @default []
+             */
+            ref_ids: number[];
+            /** Text */
+            text: string;
+        };
+        /**
+         * LinkSource
+         * @description A Link source. The URL is held in memory until the document row is written: never
+         *     logged, never on the session row, never in model context.
+         */
+        LinkSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "web_url";
+            /** Url */
+            url: string;
+        };
         /** Me */
         Me: {
             /** Avatar Url */
@@ -452,12 +927,27 @@ export interface components {
             private_repo_notice_ack: boolean;
             quota: components["schemas"]["Quota"];
         };
-        /** NextMove */
+        /**
+         * NextMove
+         * @description An Explore... direction (D24).
+         */
         NextMove: {
             /** Instruction */
             instruction: string;
             /** Label */
             label: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "unknown_prerequisite" | "goal" | "assumption" | "tangent";
+        };
+        /** Paragraph */
+        Paragraph: {
+            /** N */
+            n: number;
+            /** Text */
+            text: string;
         };
         /** QueuedEvent */
         QueuedEvent: {
@@ -468,6 +958,59 @@ export interface components {
              * @enum {string}
              */
             type: "queued";
+        };
+        /**
+         * QuizAnswer
+         * @description The captain's answer to one quiz question (quiz_answer steps).
+         */
+        QuizAnswer: {
+            /** Question Id */
+            question_id: string;
+            /** Text */
+            text: string;
+        };
+        /** QuizQuestion */
+        QuizQuestion: {
+            /** Claim Id */
+            claim_id?: string | null;
+            /** Id */
+            id: string;
+            /** Question */
+            question: string;
+            target: components["schemas"]["CheckTarget"];
+        };
+        /**
+         * QuizWaypoint
+         * @description The answer of `quiz` steps.
+         */
+        QuizWaypoint: {
+            /**
+             * Assumptions
+             * @default []
+             */
+            assumptions: string[];
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "high" | "medium" | "low";
+            /** Key Points */
+            key_points: components["schemas"]["KeyPoint"][];
+            /** Next Moves */
+            next_moves: components["schemas"]["NextMove"][];
+            /**
+             * Open Questions
+             * @default []
+             */
+            open_questions: string[];
+            /** Quiz */
+            quiz: components["schemas"]["QuizQuestion"][];
+            /** Refs */
+            refs: (components["schemas"]["CodeRef"] | components["schemas"]["DocRef"])[];
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
         };
         /**
          * Quota
@@ -498,6 +1041,18 @@ export interface components {
             /** Private */
             private: boolean;
         };
+        /** RepoSource */
+        RepoSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "github_repo";
+            /** Ref */
+            ref?: string | null;
+            /** Repo Id */
+            repo_id: number;
+        };
         /** ReposOut */
         ReposOut: {
             /** Install Url */
@@ -511,12 +1066,18 @@ export interface components {
          */
         SessionDetail: {
             /** Commit Sha */
-            commit_sha: string;
+            commit_sha: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            /** Doc File Name */
+            doc_file_name: string | null;
+            /** Doc Host */
+            doc_host: string | null;
+            /** Doc Title */
+            doc_title: string | null;
             /**
              * Id
              * Format: uuid
@@ -529,13 +1090,18 @@ export interface components {
             /** Private */
             private: boolean;
             /** Ref */
-            ref: string;
+            ref: string | null;
             /** Repo Full Name */
-            repo_full_name: string;
+            repo_full_name: string | null;
             /** Repo Id */
-            repo_id: number;
+            repo_id: number | null;
             /** Shared */
             shared: boolean;
+            /**
+             * Source Kind
+             * @enum {string}
+             */
+            source_kind: "github_repo" | "web_url" | "upload_pdf";
             /**
              * Status
              * @enum {string}
@@ -549,12 +1115,18 @@ export interface components {
         /** SessionOut */
         SessionOut: {
             /** Commit Sha */
-            commit_sha: string;
+            commit_sha: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            /** Doc File Name */
+            doc_file_name: string | null;
+            /** Doc Host */
+            doc_host: string | null;
+            /** Doc Title */
+            doc_title: string | null;
             /**
              * Id
              * Format: uuid
@@ -565,13 +1137,18 @@ export interface components {
             /** Private */
             private: boolean;
             /** Ref */
-            ref: string;
+            ref: string | null;
             /** Repo Full Name */
-            repo_full_name: string;
+            repo_full_name: string | null;
             /** Repo Id */
-            repo_id: number;
+            repo_id: number | null;
             /** Shared */
             shared: boolean;
+            /**
+             * Source Kind
+             * @enum {string}
+             */
+            source_kind: "github_repo" | "web_url" | "upload_pdf";
             /**
              * Status
              * @enum {string}
@@ -621,11 +1198,13 @@ export interface components {
         };
         /**
          * Steer
-         * @description The steer recorded on a node: wedge, instruction, allow_command, steered_by.
+         * @description The steer recorded on a node: wedge, instruction, allow_command, answers, steered_by.
          */
         Steer: {
             /** Allow Command */
             allow_command?: string | null;
+            /** Answers */
+            answers?: components["schemas"]["QuizAnswer"][] | null;
             /** Instruction */
             instruction: string;
             /**
@@ -651,6 +1230,8 @@ export interface components {
         SteerRequest: {
             /** Allow Command */
             allow_command?: string | null;
+            /** Answers */
+            answers?: components["schemas"]["QuizAnswer"][] | null;
             /** Instruction */
             instruction: string;
             /**
@@ -665,9 +1246,13 @@ export interface components {
          * StepEventMessage
          * @description The JSON in one SSE `data:` line (documented in OpenAPI for generated types).
          */
-        StepEventMessage: components["schemas"]["StatusEvent"] | components["schemas"]["QueuedEvent"] | components["schemas"]["ToolStartedEvent"] | components["schemas"]["ToolDoneEvent"] | components["schemas"]["BlockedEvent"] | components["schemas"]["WaypointEvent"] | components["schemas"]["ErrorEvent"];
+        StepEventMessage: components["schemas"]["StatusEvent"] | components["schemas"]["QueuedEvent"] | components["schemas"]["ToolStartedEvent"] | components["schemas"]["ToolDoneEvent"] | components["schemas"]["BlockedEvent"] | components["schemas"]["WaypointEvent"] | components["schemas"]["IntakeEvent"] | components["schemas"]["ErrorEvent"];
         /** StepOut */
         StepOut: {
+            /** Dismissed */
+            dismissed: boolean;
+            /** Error */
+            error: string | null;
             /**
              * Id
              * Format: uuid
@@ -680,6 +1265,8 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "done" | "error" | "interrupted";
+            /** Wedge */
+            wedge: string;
         };
         /** ToolCall */
         ToolCall: {
@@ -695,7 +1282,7 @@ export interface components {
              * Name
              * @enum {string}
              */
-            name: "list_dir" | "read_file" | "search" | "shell";
+            name: "list_dir" | "read_file" | "search" | "shell" | "outline" | "read_section";
             /** Output */
             output: string;
         };
@@ -720,7 +1307,7 @@ export interface components {
              * Name
              * @enum {string}
              */
-            name: "list_dir" | "read_file" | "search" | "shell";
+            name: "list_dir" | "read_file" | "search" | "shell" | "outline" | "read_section";
             /** Seq */
             seq: number;
             /**
@@ -762,17 +1349,27 @@ export interface components {
         };
         /** Waypoint */
         Waypoint: {
-            /** Code Refs */
-            code_refs: components["schemas"]["CodeRef"][];
+            /**
+             * Assumptions
+             * @default []
+             */
+            assumptions: string[];
             /**
              * Confidence
              * @enum {string}
              */
             confidence: "high" | "medium" | "low";
             /** Key Points */
-            key_points: string[];
+            key_points: components["schemas"]["KeyPoint"][];
             /** Next Moves */
             next_moves: components["schemas"]["NextMove"][];
+            /**
+             * Open Questions
+             * @default []
+             */
+            open_questions: string[];
+            /** Refs */
+            refs: (components["schemas"]["CodeRef"] | components["schemas"]["DocRef"])[];
             /** Summary */
             summary: string;
             /** Title */
@@ -868,6 +1465,24 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    ack_document_notice_api_me_document_notice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -1035,6 +1650,26 @@ export interface operations {
             };
         };
     };
+    create_upload_session_api_sessions_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+        };
+    };
     get_session_api_sessions__id__get: {
         parameters: {
             query?: never;
@@ -1102,6 +1737,107 @@ export interface operations {
             };
         };
     };
+    get_claims_api_sessions__id__claims_get: {
+        parameters: {
+            query: {
+                node_id: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_coverage_api_sessions__id__coverage_get: {
+        parameters: {
+            query: {
+                node_id: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_document_text_api_sessions__id__document_get: {
+        parameters: {
+            query: {
+                section: string;
+                start?: number;
+                end?: number | null;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_file_api_sessions__id__files_get: {
         parameters: {
             query: {
@@ -1124,6 +1860,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_api_sessions__id__intake_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["IntakeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntakeStepOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_intake_api_sessions__id__intake_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntakeStepOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_overview_api_sessions__id__overview_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntakeStepOut"];
                 };
             };
             /** @description Validation Error */
@@ -1186,6 +2019,68 @@ export interface operations {
                 "application/json": components["schemas"]["SteerRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SteerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_api_sessions__id__steps__step_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                step_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_api_sessions__id__steps__step_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                step_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             201: {

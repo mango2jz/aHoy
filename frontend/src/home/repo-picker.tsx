@@ -71,11 +71,12 @@ export function RepoPicker({
 
   async function create(repo: RepoOut, refText: string): Promise<string | null> {
     const trimmed = refText.trim()
-    const body = {
+    const body: components['schemas']['RepoSource'] = {
+      kind: 'github_repo',
       repo_id: repo.id,
       ...(trimmed !== '' && trimmed !== repo.default_branch ? { ref: trimmed } : {}),
     }
-    const created = await api.post('/api/sessions', { body })
+    const created = await api.post('/api/sessions', { body: { source: body } })
     return created.id
   }
 
@@ -132,112 +133,108 @@ export function RepoPicker({
   )
 
   return (
-    <Dialog key="picker" title="New session" heading="Open a repo" onClose={onClose}>
-      <form
-        className="newform"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void submit()
-        }}
-      >
-        <p className="intro">
-          aHoy reads one commit of a repo and charts it, starting with an Overview. It never writes
-          to GitHub.
+    <form
+      className="newform"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}
+    >
+      <p className="intro">
+        aHoy reads one commit of a repo and charts it, starting with Intake. It never writes to
+        GitHub.
+      </p>
+      {loadError && (
+        <p role="alert" className="err-text">
+          Could not load your repositories. Try again.
         </p>
-        {loadError && (
-          <p role="alert" className="err-text">
-            Could not load your repositories. Try again.
-          </p>
-        )}
-        {repos === null && !loadError && <p className="quiet">Loading repositories...</p>}
-        {repos !== null && repos.length === 0 && (
-          <p className="help">
-            No repositories yet.{' '}
-            <a className="link" href={installUrl} rel="noopener noreferrer">
-              Install on GitHub
-            </a>{' '}
-            and choose the repos aHoy may read.
-          </p>
-        )}
-        {repos !== null && repos.length > 0 && (
-          <div className="field">
-            <label htmlFor="repo-search">Search repositories</label>
-            <div className="searchbox">
-              <svg className="ic" viewBox="0 0 16 16" aria-hidden="true">
-                <circle cx="7" cy="7" r="4.2" />
-                <path d="m10.2 10.2 3.3 3.3" />
-              </svg>
-              <input
-                id="repo-search"
-                className="input"
-                type="search"
-                placeholder="Search the repos aHoy can read"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              />
-            </div>
-            <ul className="repos">
-              {shown.map((r) => (
-                <li key={r.id}>
-                  <button
-                    type="button"
-                    className="repo-row"
-                    aria-pressed={picked?.id === r.id}
-                    onClick={() => {
-                      setPicked(r)
-                      setRef(r.default_branch)
-                      setError(null)
-                    }}
-                  >
-                    <span className="radio" aria-hidden="true" />
-                    <code>{r.full_name}</code>
-                    <span className="aside">{r.private ? 'Private' : 'Public'}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {shown.length === 0 && <p className="quiet">No repositories match.</p>}
-          </div>
-        )}
-        {picked && (
-          <div className="field">
-            <label htmlFor="repo-ref">Branch, tag or SHA</label>
+      )}
+      {repos === null && !loadError && <p className="quiet">Loading repositories...</p>}
+      {repos !== null && repos.length === 0 && (
+        <p className="help">
+          No repositories yet.{' '}
+          <a className="link" href={installUrl} rel="noopener noreferrer">
+            Install on GitHub
+          </a>{' '}
+          and choose the repos aHoy may read.
+        </p>
+      )}
+      {repos !== null && repos.length > 0 && (
+        <div className="field">
+          <label htmlFor="repo-search">Search repositories</label>
+          <div className="searchbox">
+            <svg className="ic" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.2" />
+              <path d="m10.2 10.2 3.3 3.3" />
+            </svg>
             <input
-              id="repo-ref"
-              className="input m"
-              type="text"
-              autoComplete="off"
-              value={ref}
-              onChange={(e) => setRef(e.target.value)}
+              id="repo-search"
+              className="input"
+              type="search"
+              placeholder="Search the repos aHoy can read"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
             />
-            <p className="help">
-              The session stays pinned to that commit, even if the branch moves.
-            </p>
           </div>
-        )}
-        {error && (
-          <p role="alert" className="err-text">
-            {error}
-          </p>
-        )}
-        {repos !== null && repos.length > 0 && installUrl && (
-          <p className="help">
-            Missing one?{' '}
-            <a className="link" href={installUrl} rel="noopener noreferrer">
-              Install on GitHub
-            </a>{' '}
-            to add more repositories.
-          </p>
-        )}
-        <div className="actions">
-          <button type="submit" className="btn" disabled={busy || !picked}>
-            Open repo
-          </button>
-          <button type="button" className="btn quiet" onClick={onClose}>
-            Cancel
-          </button>
+          <ul className="repos">
+            {shown.map((r) => (
+              <li key={r.id}>
+                <button
+                  type="button"
+                  className="repo-row"
+                  aria-pressed={picked?.id === r.id}
+                  onClick={() => {
+                    setPicked(r)
+                    setRef(r.default_branch)
+                    setError(null)
+                  }}
+                >
+                  <span className="radio" aria-hidden="true" />
+                  <code>{r.full_name}</code>
+                  <span className="aside">{r.private ? 'Private' : 'Public'}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {shown.length === 0 && <p className="quiet">No repositories match.</p>}
         </div>
-      </form>
-    </Dialog>
+      )}
+      {picked && (
+        <div className="field">
+          <label htmlFor="repo-ref">Branch, tag or SHA</label>
+          <input
+            id="repo-ref"
+            className="input m"
+            type="text"
+            autoComplete="off"
+            value={ref}
+            onChange={(e) => setRef(e.target.value)}
+          />
+          <p className="help">The session stays pinned to that commit, even if the branch moves.</p>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="err-text">
+          {error}
+        </p>
+      )}
+      {repos !== null && repos.length > 0 && installUrl && (
+        <p className="help">
+          Missing one?{' '}
+          <a className="link" href={installUrl} rel="noopener noreferrer">
+            Install on GitHub
+          </a>{' '}
+          to add more repositories.
+        </p>
+      )}
+      <div className="actions">
+        <button type="submit" className="btn" disabled={busy || !picked}>
+          Open repo
+        </button>
+        <button type="button" className="btn quiet" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
   )
 }

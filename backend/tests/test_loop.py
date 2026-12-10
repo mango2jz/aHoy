@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ahoy.epistemic.claims import alias
 from ahoy.harness import loop as loop_mod
 from ahoy.harness.context import BLOCKED_NOTICE
 from ahoy.harness.events import EventBus
@@ -31,10 +32,18 @@ from ahoy.harness.schemas import (
     DEFAULT_SAFE_ALLOWLIST,
     AnswerTurn,
     AnyTurn,
+    CheckTarget,
+    Claim,
     CodeRef,
     CommandMode,
+    GradingAnswerTurn,
+    GradingWaypoint,
     GraphNode,
+    KeyPoint,
     NextMove,
+    QuizAnswer,
+    QuizAnswerTurn,
+    QuizWaypoint,
     Session,
     Step,
     ToolCall,
@@ -43,7 +52,7 @@ from ahoy.harness.schemas import (
     Waypoint,
 )
 from ahoy.providers.base import Message, ProviderError
-from ahoy.providers.mock import MockProvider, demo_script
+from ahoy.providers.mock import MockProvider, demo_answer, demo_script
 from ahoy.sandbox.runner_client import RunnerError, RunnerTimeout, RunnerUnavailable
 from ahoy.store import repo
 from ahoy.store.models import StepRow
@@ -56,6 +65,7 @@ from ahoy.tools.shell import (
     NOTE_TIMED_OUT,
 )
 from conftest import SameSession
+from test_claims_store import overview_waypoint, with_intake
 from test_shell import FakeClient, result
 
 MakeUser = Callable[[], Awaitable[UUID]]
@@ -82,9 +92,9 @@ def waypoint(**over: Any) -> Waypoint:
     base: dict[str, Any] = {
         "title": "How the app starts",
         "summary": "The app prints ten lines.",
-        "key_points": ["It is small.", "It prints."],
-        "code_refs": [CodeRef(path="src/app.py", start_line=1, end_line=3, note="start")],
-        "next_moves": [NextMove(label="Deeper", instruction="Go deeper")],
+        "key_points": [KeyPoint(text="It is small.", ref_ids=[0]), KeyPoint(text="It prints.")],
+        "refs": [CodeRef(path="src/app.py", start_line=1, end_line=3, note="start")],
+        "next_moves": [NextMove(label="Deeper", instruction="Go deeper", target="goal")],
         "confidence": "high",
     }
     return Waypoint(**(base | over))
@@ -175,11 +185,14 @@ def test_validate_waypoint_accepts_a_good_answer() -> None:
         ({"title": "  "}, "title is empty"),
         ({"summary": ""}, "summary is empty"),
         ({"key_points": []}, "key_points is empty"),
-        ({"key_points": ["a", " "]}, "a key point is empty"),
-        ({"next_moves": [NextMove(label="", instruction="y")]}, "next move 1 needs"),
-        ({"next_moves": [NextMove(label="x", instruction=" ")]}, "next move 1 needs"),
-        ({"code_refs": [CodeRef(path=" ", start_line=1, end_line=1, note="n")]}, "code ref 1"),
-        ({"code_refs": [CodeRef(path="a.py", start_line=1, end_line=1, note="")]}, "code ref 1"),
+        ({"key_points": [KeyPoint(text="a"), KeyPoint(text=" ")]}, "a key point is empty"),
+        ({"next_moves": [NextMove(label="", instruction="y", target="goal")]}, "next move 1 needs"),
+        (
+            {"next_moves": [NextMove(label="x", instruction=" ", target="goal")]},
+            "next move 1 needs",
+        ),
+        ({"refs": [CodeRef(path=" ", start_line=1, end_line=1, note="n")]}, "code ref 1"),
+        ({"refs": [CodeRef(path="a.py", start_line=1, end_line=1, note="")]}, "code ref 1"),
     ],
 )
 def test_validate_waypoint_problems(over: dict[str, Any], needle: str) -> None:
@@ -187,24 +200,53 @@ def test_validate_waypoint_problems(over: dict[str, Any], needle: str) -> None:
     assert any(needle in p for p in problems), problems
 
 
+@pytest.mark.parametrize(
+    ("question_ids", "needle"),
+    [
+        (["q1"], None),
+        (["q1", "q2", None, " "], None),
+        (["q2"], "verdict for every answered question"),
+        ([], "verdict for every answered question"),
+        (["q1", "q1"], "exactly one verdict per answered question"),
+    ],
+)
+def test_quiz_answer_needs_one_verdict_per_answered_question(
+    question_ids: list[str | None], needle: str | None
+) -> None:
+    grading = GradingWaypoint.model_validate(
+        waypoint().model_dump()
+        | {
+            "verdicts": [
+                {"question_id": qid, "result": "passed", "explanation": "Right."}
+                for qid in question_ids
+            ]
+        }
+    )
+    problems = validate_waypoint(grading, answered_question_ids={"q1"})
+    if needle is None:
+        assert problems == []
+    else:
+        assert any(needle in p for p in problems), problems
+
+
 def test_limits_are_clamped_or_accepted(caplog: pytest.LogCaptureFixture) -> None:
     long_title = "one two three four five six seven eight nine"
     wp = waypoint(
         title=long_title,
         summary="w " * 151,
-        key_points=["only one"],
-        next_moves=[NextMove(label=f"m{i}", instruction="go") for i in range(6)],
+        key_points=[KeyPoint(text="only one")],
+        next_moves=[NextMove(label=f"m{i}", instruction="go", target="tangent") for i in range(7)],
     )
-    wp = wp.model_copy(update={"key_points": [f"k{i}" for i in range(7)]})
+    wp = wp.model_copy(update={"key_points": [KeyPoint(text=f"k{i}") for i in range(7)]})
     assert validate_waypoint(wp) == []
     with caplog.at_level("WARNING", logger="ahoy.loop"):
         out = normalize_waypoint(wp)
-    assert out.key_points == ["k0", "k1", "k2", "k3", "k4"]
-    assert [m.label for m in out.next_moves] == ["m0", "m1", "m2", "m3"]
+    assert [p.text for p in out.key_points] == ["k0", "k1", "k2", "k3", "k4"]
+    assert [m.label for m in out.next_moves] == ["m0", "m1", "m2", "m3", "m4"]
     assert out.title == long_title
     assert "title 9 words, summary 151 words" in caplog.text
     assert "one two" not in caplog.text
-    assert validate_waypoint(waypoint(key_points=["just one"])) == []
+    assert validate_waypoint(waypoint(key_points=[KeyPoint(text="just one")])) == []
 
 
 def test_model_facing_schemas_do_not_ask_for_valid() -> None:
@@ -340,6 +382,329 @@ async def test_invalid_twice_is_an_error_node(
     assert [(e.type, e.seq) for e in bus.published] == [("error", 2)]
 
 
+async def _checked_parent(db: AsyncSession, owner: UUID) -> tuple[Session, GraphNode]:
+    session, _intake, claims = await with_intake(db, owner)
+    parent, _known = await overview_waypoint(db, session, claims)
+    return session, parent
+
+
+async def _grading_step(
+    db: AsyncSession, session: Session, parent: GraphNode, instruction: str
+) -> Step:
+    return await repo.create_step(
+        db,
+        session_id=session.id,
+        parent_node_id=parent.id,
+        steered_by=session.owner_id,
+        wedge="explain_back",
+        instruction=instruction,
+        mode="safe",
+        provider="mock",
+        model="mock",
+    )
+
+
+async def _sibling_only_claim(
+    db: AsyncSession,
+    session: Session,
+    parent: GraphNode,
+    snapshot: Path,
+) -> Claim:
+    branch_a_waypoint_step = await repo.create_step(
+        db,
+        session_id=session.id,
+        parent_node_id=parent.id,
+        steered_by=session.owner_id,
+        wedge="deeper",
+        instruction="Create branch A.",
+        mode="safe",
+        provider="mock",
+        model="mock",
+    )
+    branch_a_waypoint = await run_step(
+        SameSession(db).maker(),
+        make_ctx(
+            session,
+            branch_a_waypoint_step,
+            MockProvider([demo_answer("deeper")]),
+            snapshot,
+        ),
+        EventBus(),
+    )
+    branch_a_check = await _grading_step(db, session, branch_a_waypoint, "Check branch A.")
+    checked = await run_step(
+        SameSession(db).maker(),
+        make_ctx(
+            session,
+            branch_a_check,
+            MockProvider([demo_answer("explain_back")]),
+            snapshot,
+        ),
+        EventBus(),
+    )
+    return next(
+        row.claim
+        for row in await repo.claims_on_path(db, session.id, checked.id)
+        if row.claim.origin_node_id == branch_a_waypoint.id and row.claim.key_point_index == 0
+    )
+
+
+async def _quiz_waypoint(
+    db: AsyncSession, session: Session, parent: GraphNode, snapshot: Path
+) -> GraphNode:
+    step = await repo.create_step(
+        db,
+        session_id=session.id,
+        parent_node_id=parent.id,
+        steered_by=session.owner_id,
+        wedge="quiz",
+        instruction="Quiz me.",
+        mode="safe",
+        provider="mock",
+        model="mock",
+    )
+    return await run_step(
+        SameSession(db).maker(),
+        make_ctx(session, step, MockProvider([demo_answer("quiz")]), snapshot),
+        EventBus(),
+    )
+
+
+async def test_sibling_alias_is_repaired_before_grading(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, parent = await _checked_parent(db, await make_user())
+    a_claim = await _sibling_only_claim(db, session, parent, snapshot)
+
+    invalid = demo_answer("explain_back")
+    assert isinstance(invalid, GradingAnswerTurn)
+    verdict = invalid.answer.verdicts[0].model_copy(
+        update={"target": CheckTarget(claim_alias=alias(a_claim.alias_no))}
+    )
+    invalid = invalid.model_copy(
+        update={"answer": invalid.answer.model_copy(update={"verdicts": [verdict]})}
+    )
+    branch_b = await _grading_step(db, session, parent, "Explain branch B.")
+    provider = MockProvider([invalid, demo_answer("explain_back")])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, branch_b, provider, snapshot), EventBus()
+    )
+
+    assert final.kind == "waypoint" and isinstance(final.waypoint, GradingWaypoint)
+    assert len(provider.calls) == 2
+    assert "claim alias is not in the step frame" in provider.calls[1][0][-1].text
+    b_claims = await repo.claims_on_path(db, session.id, final.id)
+    assert a_claim.id not in {row.claim.id for row in b_claims}
+    checked = final.waypoint.verdicts[0].claim_id
+    assert checked is not None and checked != a_claim.id
+
+
+async def test_sibling_alias_twice_ends_in_error_without_check_events(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, parent = await _checked_parent(db, await make_user())
+    a_claim = await _sibling_only_claim(db, session, parent, snapshot)
+    invalid = demo_answer("explain_back")
+    assert isinstance(invalid, GradingAnswerTurn)
+    verdict = invalid.answer.verdicts[0].model_copy(
+        update={"target": CheckTarget(claim_alias=alias(a_claim.alias_no))}
+    )
+    invalid = invalid.model_copy(
+        update={"answer": invalid.answer.model_copy(update={"verdicts": [verdict]})}
+    )
+    branch_b = await _grading_step(db, session, parent, "Try a sibling alias twice.")
+    provider = MockProvider([invalid, invalid])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, branch_b, provider, snapshot), EventBus()
+    )
+
+    assert final.kind == "error" and final.error == ERR_INVALID_TWICE
+    assert await step_status(db, branch_b.id) == "error"
+    rows = await repo.claims_on_path(db, session.id, final.id)
+    assert a_claim.id not in {row.claim.id for row in rows}
+    assert not any(event.kind.startswith("check_") for row in rows for event in row.events)
+
+
+async def test_duplicate_quiz_question_ids_are_repaired(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, parent = await _checked_parent(db, await make_user())
+    step = await repo.create_step(
+        db,
+        session_id=session.id,
+        parent_node_id=parent.id,
+        steered_by=session.owner_id,
+        wedge="quiz",
+        instruction="Quiz me.",
+        mode="safe",
+        provider="mock",
+        model="mock",
+    )
+    invalid = demo_answer("quiz")
+    assert isinstance(invalid, QuizAnswerTurn)
+    duplicate = invalid.answer.quiz[1].model_copy(update={"id": invalid.answer.quiz[0].id})
+    invalid = invalid.model_copy(
+        update={
+            "answer": invalid.answer.model_copy(
+                update={"quiz": [*invalid.answer.quiz[:1], duplicate]}
+            )
+        }
+    )
+    provider = MockProvider([invalid, demo_answer("quiz")])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
+    )
+
+    assert final.kind == "waypoint" and isinstance(final.waypoint, QuizWaypoint)
+    assert len(provider.calls) == 2
+    assert "quiz question ids must be unique" in provider.calls[1][0][-1].text
+    assert len({question.id for question in final.waypoint.quiz}) == len(final.waypoint.quiz)
+    assert all(question.claim_id is not None for question in final.waypoint.quiz)
+
+
+async def test_key_point_alias_and_index_duplicate_retries_without_events(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, parent = await _checked_parent(db, await make_user())
+    quiz = await _quiz_waypoint(db, session, parent, snapshot)
+    assert quiz.kind == "waypoint"
+    prior = await _grading_step(db, session, quiz, "Check the quiz waypoint.")
+    prior_node = await run_step(
+        SameSession(db).maker(),
+        make_ctx(session, prior, MockProvider([demo_answer("explain_back")]), snapshot),
+        EventBus(),
+    )
+    existing = next(
+        row.claim
+        for row in await repo.claims_on_path(db, session.id, prior_node.id)
+        if row.claim.origin_node_id == quiz.id and row.claim.key_point_index == 0
+    )
+
+    invalid = demo_answer("explain_back")
+    assert isinstance(invalid, GradingAnswerTurn)
+    alias_verdict = invalid.answer.verdicts[0].model_copy(
+        update={"target": CheckTarget(claim_alias=alias(existing.alias_no))}
+    )
+    index_verdict = invalid.answer.verdicts[0].model_copy(
+        update={"target": CheckTarget(key_point=0)}
+    )
+    invalid = invalid.model_copy(
+        update={
+            "answer": invalid.answer.model_copy(update={"verdicts": [alias_verdict, index_verdict]})
+        }
+    )
+    duplicate = await _grading_step(db, session, quiz, "Check the same claim twice.")
+    provider = MockProvider([invalid, invalid])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, duplicate, provider, snapshot), EventBus()
+    )
+
+    assert final.kind == "error" and final.error == ERR_INVALID_TWICE
+    assert len(provider.calls) == 2
+    assert "cannot check one claim twice" in provider.calls[1][0][-1].text
+    rows = await repo.claims_on_path(db, session.id, final.id)
+    assert existing.id in {row.claim.id for row in rows}
+    assert not any(event.kind.startswith("check_") for row in rows for event in row.events)
+
+
+async def test_unanswered_quiz_verdict_is_dropped_before_explanation_validation(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, parent = await _checked_parent(db, await make_user())
+    quiz = await _quiz_waypoint(db, session, parent, snapshot)
+    assert isinstance(quiz.waypoint, QuizWaypoint)
+    answered_id = quiz.waypoint.quiz[0].id
+    step = await repo.create_step(
+        db,
+        session_id=session.id,
+        parent_node_id=quiz.id,
+        steered_by=session.owner_id,
+        wedge="quiz_answer",
+        instruction="Grade the captain's answers.",
+        answers=[QuizAnswer(question_id=answered_id, text="Answered.")],
+        mode="safe",
+        provider="mock",
+        model="mock",
+    )
+    turn = demo_answer("quiz_answer")
+    assert isinstance(turn, GradingAnswerTurn)
+    unanswered = turn.answer.verdicts[1].model_copy(update={"explanation": "   "})
+    turn = turn.model_copy(
+        update={
+            "answer": turn.answer.model_copy(
+                update={"verdicts": [turn.answer.verdicts[0], unanswered]}
+            )
+        }
+    )
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, step, MockProvider([turn]), snapshot), EventBus()
+    )
+
+    assert final.kind == "waypoint" and isinstance(final.waypoint, GradingWaypoint)
+    assert [verdict.question_id for verdict in final.waypoint.verdicts] == [answered_id]
+    rows = await repo.claims_on_path(db, session.id, final.id)
+    assert sum(event.kind.startswith("check_") for row in rows for event in row.events) == 1
+
+
+@pytest.mark.parametrize("retry_with_corrected_answer", [True, False])
+async def test_every_answered_quiz_question_needs_a_verdict(
+    db: AsyncSession,
+    make_user: MakeUser,
+    snapshot: Path,
+    retry_with_corrected_answer: bool,
+) -> None:
+    session, parent = await _checked_parent(db, await make_user())
+    quiz = await _quiz_waypoint(db, session, parent, snapshot)
+    assert isinstance(quiz.waypoint, QuizWaypoint)
+    answered_id = quiz.waypoint.quiz[0].id
+    unanswered_id = quiz.waypoint.quiz[1].id
+    step = await repo.create_step(
+        db,
+        session_id=session.id,
+        parent_node_id=quiz.id,
+        steered_by=session.owner_id,
+        wedge="quiz_answer",
+        instruction="Grade the captain's answers.",
+        answers=[QuizAnswer(question_id=answered_id, text="Answered q1.")],
+        mode="safe",
+        provider="mock",
+        model="mock",
+    )
+    full = demo_answer("quiz_answer")
+    assert isinstance(full, GradingAnswerTurn)
+    only_unanswered = full.model_copy(
+        update={
+            "answer": full.answer.model_copy(
+                update={
+                    "verdicts": [
+                        verdict
+                        for verdict in full.answer.verdicts
+                        if verdict.question_id == unanswered_id
+                    ]
+                }
+            )
+        }
+    )
+    retry = full if retry_with_corrected_answer else only_unanswered
+    provider = MockProvider([only_unanswered, retry])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
+    )
+
+    assert len(provider.calls) == 2
+    assert "quiz-answer grading must include a verdict for every answered question" in (
+        provider.calls[1][0][-1].text
+    )
+    rows = await repo.claims_on_path(db, session.id, final.id)
+    if retry_with_corrected_answer:
+        assert final.kind == "waypoint" and isinstance(final.waypoint, GradingWaypoint)
+        assert [verdict.question_id for verdict in final.waypoint.verdicts] == [answered_id]
+        assert sum(event.kind.startswith("check_") for row in rows for event in row.events) == 1
+    else:
+        assert final.kind == "error" and final.error == ERR_INVALID_TWICE
+        assert not any(event.kind.startswith("check_") for row in rows for event in row.events)
+
+
 async def test_bad_code_refs_are_flagged(
     db: AsyncSession, make_user: MakeUser, snapshot: Path
 ) -> None:
@@ -355,12 +720,12 @@ async def test_bad_code_refs_are_flagged(
         CodeRef(path="bin.dat", start_line=1, end_line=1, note="binary"),
     ]
     session, step = await new_step(db, make_user)
-    provider = MockProvider([answer(code_refs=refs)])
+    provider = MockProvider([answer(refs=refs)])
     final = await run_step(
         SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
     )
     assert final.waypoint is not None
-    assert [r.valid for r in final.waypoint.code_refs] == [
+    assert [r.valid for r in final.waypoint.refs] == [
         True,
         False,
         False,
@@ -373,7 +738,7 @@ async def test_bad_code_refs_are_flagged(
     ]
     stored = (await repo.step_nodes(db, step.id))[-1]
     assert stored.waypoint is not None
-    assert [r.valid for r in stored.waypoint.code_refs][:2] == [True, False]
+    assert [r.valid for r in stored.waypoint.refs][:2] == [True, False]
 
 
 async def test_model_cannot_mark_its_own_ref_valid(
@@ -381,11 +746,11 @@ async def test_model_cannot_mark_its_own_ref_valid(
 ) -> None:
     ref = CodeRef(path="nope.py", start_line=1, end_line=1, note="x", valid=True)
     session, step = await new_step(db, make_user)
-    provider = MockProvider([answer(code_refs=[ref])])
+    provider = MockProvider([answer(refs=[ref])])
     final = await run_step(
         SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
     )
-    assert final.waypoint is not None and final.waypoint.code_refs[0].valid is False
+    assert final.waypoint is not None and final.waypoint.refs[0].valid is False
 
 
 @pytest.mark.parametrize(
@@ -528,7 +893,7 @@ async def root_id(db: AsyncSession, session: Session) -> UUID:
 async def test_start_db_error_on_overview_closes_with_one_error_node(
     db: AsyncSession, make_user: MakeUser, snapshot: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def broken(db_: AsyncSession, step_id: UUID) -> Step:
+    async def broken(db_: AsyncSession, step_id: UUID, **_kw: Any) -> Step:
         raise OperationalError("UPDATE steps", {}, Exception("connection lost"))
 
     monkeypatch.setattr(repo, "start_step", broken)
@@ -549,7 +914,7 @@ async def test_cancel_during_start_on_overview_closes_with_one_error_node(
 ) -> None:
     entered = asyncio.Event()
 
-    async def hanging(db_: AsyncSession, step_id: UUID) -> Step:
+    async def hanging(db_: AsyncSession, step_id: UUID, **_kw: Any) -> Step:
         entered.set()
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
@@ -1098,3 +1463,178 @@ async def test_tool_started_event_carries_cleaned_args_and_why(
     assert started.args == {"command": "ls ?\N{REPLACEMENT CHARACTER}"}
     assert started.why == "w?\N{REPLACEMENT CHARACTER}"
     started.model_dump_json()  # serialisable for SSE (a lone surrogate would raise)
+
+
+# --- repair of a malformed tool turn (row 7.6) ---------------------------------------
+
+TOOL_CALL_TAG = '{"action": "tool_call", "tool": "read_file", "args": {"path": "src/app.py"}}'
+SEARCH_TAG = '{"action": "search", "query": "main", "why": "find it"}'
+ANSWER_TAG_BROKEN = '{"action": "answer", "answer": {"title": "t"}}'
+
+
+class RawScript(MockProvider):
+    """A mock whose script may hold raw strings: each is returned as a malformed reply."""
+
+    def __init__(self, script: list[ToolTurn | AnswerTurn | str]) -> None:
+        super().__init__([])
+        self.script = list(script)
+
+    async def next_turn(self, messages: list[Message], schema: TurnSchema) -> Any:
+        item = self.script.pop(0)
+        if isinstance(item, str):
+            self.calls.append((list(messages), schema))
+            raise ProviderError("gemini output is not a valid turn: bad action tag", raw=item)
+        self._turns = [item]
+        return await super().next_turn(messages, schema)
+
+
+@pytest.mark.parametrize(
+    ("raw", "repairs"),
+    [
+        (TOOL_CALL_TAG, True),
+        (SEARCH_TAG, True),
+        ('{"action": "tool", "tool": "read_file", "args": {}}', True),  # no why
+        ("[1, 2]", True),  # JSON, but unclassifiable
+        ('"hello"', True),  # JSON scalars are unclassifiable too
+        ("null", True),
+        ("42", True),
+        ('```json\n{"action": "tool_call", "tool": "list_dir"}\n```', False),  # fenced
+        ("[" * 20_000, False),  # too deep for json.loads: RecursionError
+        (ANSWER_TAG_BROKEN, False),
+        ('{"action": "respond", "answer": {}}', False),  # answer body under a wrong tag
+        ('{"title": "t", "summary": "s"}', False),  # a bare waypoint
+        ('{"action": "tool_call"', False),  # not JSON
+    ],
+)
+def test_wants_tools_classifies_malformed_replies(raw: str, repairs: bool) -> None:
+    assert loop_mod.wants_tools(raw) is repairs
+
+
+async def test_malformed_tool_turn_is_repaired_with_tools_on(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    provider = RawScript([TOOL_CALL_TAG, tool("read_file", path="src/app.py"), answer()])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
+    )
+    assert final.kind == "waypoint"
+    assert [s for _m, s in provider.calls] == [AnyTurn, AnyTurn, AnyTurn]
+    repair = provider.calls[1][0]
+    assert repair[-2].role == "assistant" and repair[-2].text == TOOL_CALL_TAG
+    assert repair[-1].role == "user"
+    assert '"tool"' in repair[-1].text and '"answer"' in repair[-1].text
+    assert "bad action tag" in repair[-1].text
+    assert "Tools are still available" in repair[-1].text
+    # The malformed exchange is shown to the repair turn only, never again.
+    assert all(m.text != TOOL_CALL_TAG for m in provider.calls[2][0])
+    nodes = await repo.step_nodes(db, step.id)
+    assert [n.kind for n in nodes] == ["tool", "waypoint"]
+    assert nodes[0].tool is not None and nodes[0].tool.name == "read_file"
+    assert await step_status(db, step.id) == "done"
+
+
+async def test_repair_echo_is_capped(db: AsyncSession, make_user: MakeUser, snapshot: Path) -> None:
+    huge = json.dumps({"action": "tool_call", "blob": "x" * 20_000})
+    session, step = await new_step(db, make_user)
+    provider = RawScript([huge, answer()])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
+    )
+    assert final.kind == "waypoint"
+    assert provider.calls[1][0][-2].text == huge[: loop_mod.RAW_ECHO_CHARS]
+
+
+async def test_second_malformed_tool_turn_takes_the_answer_retry(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    provider = RawScript([TOOL_CALL_TAG, SEARCH_TAG, answer()])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
+    )
+    assert final.kind == "waypoint"
+    assert [s for _m, s in provider.calls] == [AnyTurn, AnyTurn, AnswerTurn]
+    retry = provider.calls[2][0]
+    assert retry[-2].text == SEARCH_TAG
+    assert "Tools are no longer available" in retry[-1].text
+
+
+async def test_one_repair_per_step(db: AsyncSession, make_user: MakeUser, snapshot: Path) -> None:
+    session, step = await new_step(db, make_user)
+    provider = RawScript([TOOL_CALL_TAG, tool("list_dir", path="."), SEARCH_TAG, answer()])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
+    )
+    assert final.kind == "waypoint"
+    # A later malformed tool turn in the same step goes straight to the answer retry.
+    assert [s for _m, s in provider.calls] == [AnyTurn, AnyTurn, AnyTurn, AnswerTurn]
+    assert "Tools are no longer available" in provider.calls[3][0][-1].text
+
+
+async def test_malformed_twice_after_repair_is_an_error_node(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    provider = RawScript([TOOL_CALL_TAG, SEARCH_TAG, SEARCH_TAG])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
+    )
+    assert final.kind == "error" and final.error == ERR_INVALID_TWICE
+    assert len(provider.calls) == 3
+    assert [n.kind for n in await repo.step_nodes(db, step.id)] == ["error"]
+
+
+async def test_malformed_answer_turn_keeps_the_answer_retry(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    provider = RawScript([ANSWER_TAG_BROKEN, answer()])
+    final = await run_step(
+        SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
+    )
+    assert final.kind == "waypoint"
+    assert [s for _m, s in provider.calls] == [AnyTurn, AnswerTurn]
+    assert provider.calls[1][0][-2].text == ANSWER_TAG_BROKEN
+    assert "Tools are no longer available" in provider.calls[1][0][-1].text
+
+
+@pytest.mark.parametrize("max_turns", [1, 3])
+async def test_a_step_at_its_limit_gets_no_repair(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path, max_turns: int
+) -> None:
+    """The repair counts as a tool turn: with only the last tool turn left, none is made."""
+    session, step = await new_step(db, make_user)
+    tools: list[ToolTurn | AnswerTurn | str] = [tool("list_dir", path=".")] * (max_turns - 1)
+    provider = RawScript([*tools, TOOL_CALL_TAG, answer()])
+    final = await run_step(
+        SameSession(db).maker(),
+        make_ctx(session, step, provider, snapshot, max_tool_turns=max_turns),
+        EventBus(),
+    )
+    assert final.kind == "waypoint"
+    schemas = [s for _m, s in provider.calls]
+    assert schemas == [AnyTurn] * max_turns + [AnswerTurn]
+    last = provider.calls[-1][0]
+    assert "Tools are no longer available" in last[-1].text
+    assert last[-2].text == TOOL_CALL_TAG
+    assert all("Tools are still available" not in m.text for m in last)
+
+
+async def test_repair_counts_against_the_tool_turn_budget(
+    db: AsyncSession, make_user: MakeUser, snapshot: Path
+) -> None:
+    session, step = await new_step(db, make_user)
+    # Budget 3: repair (1) + one real tool turn (2) + one more (3), then forced.
+    provider = RawScript(
+        [TOOL_CALL_TAG, tool("list_dir", path="."), tool("list_dir", path="."), answer()]
+    )
+    final = await run_step(
+        SameSession(db).maker(),
+        make_ctx(session, step, provider, snapshot, max_tool_turns=3),
+        EventBus(),
+    )
+    assert final.kind == "waypoint"
+    schemas = [s for _m, s in provider.calls]
+    assert schemas == [AnyTurn, AnyTurn, AnyTurn, AnswerTurn]
+    assert provider.calls[3][0][-1].text == FORCE_ANSWER_NOTE

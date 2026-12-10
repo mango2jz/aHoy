@@ -27,6 +27,7 @@ from ahoy.harness.schemas import (
     BlockedEvent,
     ErrorEvent,
     GraphNode,
+    IntakeEvent,
     QueuedEvent,
     StatusEvent,
     StepStatus,
@@ -42,13 +43,14 @@ AnyStepEvent = (
     | ToolDoneEvent
     | BlockedEvent
     | WaypointEvent
+    | IntakeEvent
     | ErrorEvent
 )
-NodeEvent = ToolDoneEvent | BlockedEvent | WaypointEvent | ErrorEvent
+NodeEvent = ToolDoneEvent | BlockedEvent | WaypointEvent | IntakeEvent | ErrorEvent
 
 DEFAULT_BACKLOG = 256  # events a subscriber may fall behind before it is dropped
 OPEN_STATUSES: Final = frozenset({"queued", "running"})
-FINAL_EVENT_TYPES: Final = frozenset({"waypoint", "error"})
+FINAL_EVENT_TYPES: Final = frozenset({"waypoint", "intake", "error"})
 
 
 def node_seq(k: int) -> int:
@@ -71,6 +73,8 @@ def node_event(node: GraphNode, seq: int) -> NodeEvent:
         return BlockedEvent(seq=seq, node=node)
     if node.kind == "waypoint":
         return WaypointEvent(seq=seq, node=node)
+    if node.kind == "intake":
+        return IntakeEvent(seq=seq, node=node)
     if node.kind == "error":
         return ErrorEvent(seq=seq, node=node)
     raise ValueError(f"no event for a {node.kind} node")
@@ -261,11 +265,11 @@ class EventBus:
            order) with seq > `last_seq`.
         4. Streams live events with seq > the highest seq already sent (so a node that was
            both replayed and published is sent once); seq-0 events (`queued`, `status`)
-           always pass, and so does the live final (waypoint/error) event, so a
+           always pass, and so does the live final (waypoint/intake/error) event, so a
            `last_seq` beyond the end (stale or bogus Last-Event-ID; clamped to >= 0)
            still ends the stream.
 
-        Ends after a waypoint or error event, right after replay if the step was already
+        Ends after a waypoint, intake or error event, right after replay if the step was already
         closed, or when the stream is dropped or closed (`close_session_streams`).
         `user_id` is the listener, so `close_session_streams(keep_user=...)` can spare it.
         `still_visible` is asked right after subscribing, and again before a backlog-dropped

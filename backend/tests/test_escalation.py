@@ -252,7 +252,7 @@ async def test_parent_must_be_a_waypoint(env: Env, fake: FakeClient) -> None:
 
     resp = await allow(alice, session.id, err_nodes[-1].id, CMD)
     assert resp.status_code == 422
-    assert resp.json()["detail"] == {"reason": "bad_allow_command"}
+    assert resp.json()["detail"] == {"reason": "bad_parent"}  # the parent check runs first
     resp = await allow(alice, session.id, root.id, CMD)
     assert resp.status_code == 422
     assert resp.json()["detail"] == {"reason": "bad_parent"}

@@ -22,6 +22,13 @@ OUTPUT_CAP_BYTES = 1024 * 1024
 # Largest response line the client reads: 1 MB of output may grow ~6x as JSON escapes.
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 MAX_TIMEOUT_S = 120
+# Extraction (T44): stdout of the extract container kept at most; more is an error.
+EXTRACT_OUTPUT_CAP_BYTES = 30 * 1024 * 1024
+MAX_EXTRACT_TIMEOUT_S = 300  # upper bound of EXTRACT_TIMEOUT_S
+# Extract containers one runner runs at once; more requests get `busy` at once.
+MAX_RUNNER_EXTRACTS = 4
+# The extract response carries stdout base64-encoded (4/3), plus the JSON envelope.
+MAX_EXTRACT_RESPONSE_BYTES = (EXTRACT_OUTPUT_CAP_BYTES * 4) // 3 + 64 * 1024
 
 SandboxMode = Literal["read_only", "safe", "auto"]
 
@@ -35,6 +42,9 @@ ErrorCode = Literal[
     "step_sandbox_ended",  # the step's container was killed (limits, timeout, 10 min)
     "denylisted",  # an argument names a denylisted path
     "sandbox_failed",  # docker or the container failed
+    "bad_document",  # extract: original_path refused (not a file in the session's store dir)
+    "extract_output_too_large",  # extract: the parser wrote more than the stdout cap
+    "busy",  # extract: the runner already runs MAX_RUNNER_EXTRACTS extractions
 ]
 
 
@@ -71,7 +81,16 @@ class EndStep(_Request):
     op: Literal["end_step"]
 
 
-Request = Annotated[StartStep | Run | EndStep, Field(discriminator="op")]
+class Extract(BaseModel):
+    """Run the `ahoy-extract` image on one original document (T44)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    op: Literal["extract"]
+    session_id: UUID
+    original_path: Annotated[str, Field(min_length=1, max_length=4096)]
+
+
+Request = Annotated[StartStep | Run | EndStep | Extract, Field(discriminator="op")]
 
 
 class RunResult(BaseModel):
@@ -85,6 +104,15 @@ class RunResult(BaseModel):
     duration_ms: int
 
 
+class ExtractResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    exit_code: int
+    stdout_b64: str  # the container's stdout (stderr is dropped), base64
+    timed_out: bool  # killed at the extraction wall-clock limit
+    duration_ms: int
+
+
 class ErrorBody(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     code: ErrorCode
@@ -95,4 +123,5 @@ class Response(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     ok: bool
     result: RunResult | None = None
+    extract: ExtractResult | None = None
     error: ErrorBody | None = None

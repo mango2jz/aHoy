@@ -24,7 +24,7 @@ from ahoy.github.http import GitHubHTTPError, GitHubRateLimitedError
 from ahoy.github.mock import INSTALLATION_ID, MockGitHub
 from ahoy.harness.schemas import Session, User
 from ahoy.store import auth as auth_store
-from conftest import MakeSession, SameSession, SignUp
+from conftest import MakeDocSession, MakeSession, SameSession, SignUp
 
 DEMO = 7001  # private, alice + bob
 PUBLIC = 7002
@@ -201,6 +201,90 @@ async def test_owner_losing_access_hides_but_can_delete(
     env.gh.restore_access("alice", DEMO)
     env.cache.invalidate_user(env.users["alice"].id)
     assert await env.status("alice", session) == 200  # reappears
+
+
+# --- document sessions (T46) ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("action", [a for a in Action if a is not Action.ALLOW_BLOCKED])
+async def test_document_owner_allowed_without_github(
+    env: Env, make_doc_session: MakeDocSession, action: Action
+) -> None:
+    session = await make_doc_session(env.users["alice"])
+    assert (await env.load("alice", session, action)).id == session.id
+    assert env.spy.calls == 0
+
+
+async def test_document_allow_blocked_422_for_owner(
+    env: Env, make_doc_session: MakeDocSession
+) -> None:
+    session = await make_doc_session(env.users["alice"])
+    with pytest.raises(HTTPException) as info:
+        await env.load("alice", session, Action.ALLOW_BLOCKED)
+    assert info.value.status_code == 422
+    assert info.value.detail == {"reason": "not_supported_for_documents"}
+    assert env.spy.calls == 0
+
+
+@pytest.mark.parametrize("action", list(Action))
+@pytest.mark.parametrize("name", ["bob", "mallory"])
+async def test_document_non_owner_404_without_github(
+    env: Env, make_doc_session: MakeDocSession, action: Action, name: str
+) -> None:
+    session = await make_doc_session(env.users["alice"])
+    assert await env.status(name, session, action) == 404
+    assert env.spy.calls == 0
+
+
+@pytest.mark.parametrize("action", list(Action))
+async def test_document_shared_flag_never_lets_others_in(
+    env: Env, make_doc_session: MakeDocSession, action: Action
+) -> None:
+    """The schema and the DB refuse a shared document session; authorize() must not rely
+    on that, so it is handed one built without validation."""
+    session = await make_doc_session(env.users["alice"])
+    forged = session.model_copy(update={"shared": True})
+    with pytest.raises(HTTPException) as info:
+        await authz.authorize(env.auth, env.db, env.users["bob"], forged, action)
+    assert info.value.status_code == 404
+    assert env.spy.calls == 0
+
+
+async def test_document_owner_never_loses_access_through_github(
+    env: Env, make_doc_session: MakeDocSession
+) -> None:
+    session = await make_doc_session(env.users["alice"])
+    env.spy.error = GitHubRateLimitedError("rate limited", status=403, retry_after=60)
+    for action in (*READS, Action.STEER, Action.TOGGLE_SHARE, Action.DELETE):
+        assert await env.status("alice", session, action) == 200
+    env.auth.access = None  # no cache needed either
+    assert await env.status("alice", session) == 200
+    assert env.spy.calls == 0
+
+
+async def test_document_sse_recheck_needs_no_github(
+    env: Env, make_doc_session: MakeDocSession
+) -> None:
+    """The SSE stream re-checks with `fresh=True`: the owner keeps the stream with no GitHub
+    call; anyone else is refused."""
+    session = await make_doc_session(env.users["alice"])
+    loaded = await env.load("alice", session, Action.SUBSCRIBE, fresh=True)
+    assert loaded.id == session.id
+    with pytest.raises(HTTPException) as info:
+        await env.load("bob", session, Action.SUBSCRIBE, fresh=True)
+    assert info.value.status_code == 404
+    assert env.spy.calls == 0
+
+
+async def test_document_has_repo_access_is_ownership(
+    env: Env, make_doc_session: MakeDocSession
+) -> None:
+    """Session lists (`GET /api/sessions`, inaccessible sessions) ask has_repo_access per
+    session: a document session is the owner's, with no GitHub call."""
+    session = await make_doc_session(env.users["alice"])
+    assert await authz.has_repo_access(env.auth, env.db, env.users["alice"], session)
+    assert not await authz.has_repo_access(env.auth, env.db, env.users["bob"], session)
+    assert env.spy.calls == 0
 
 
 async def test_load_session_accepts_request(env: Env, make_session: MakeSession) -> None:

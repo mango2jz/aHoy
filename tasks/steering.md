@@ -10,9 +10,9 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 
 - [x] **T34: Graph view + live SSE**
   - **Acceptance:**
-    - Session page renders nodes with Cytoscape + fcose (large waypoints, small tool dots, grey blocked, red error), node grab disabled.
-    - `useStep(stepId)` subscribes to SSE and adds dots live; a `queued` event or `status: queued` shows "Queued" on the steered node; a session in `preparing` shows "Preparing `owner/repo` @ `sha`…" and polls every second.
-  - **Verify:** `npm test` (graph data mapping). Manually: backend `--provider mock --github mock`, open `/auth/mock/login?user=alice` via 5173, create a session on `fixture/public` with `curl -X POST -b <cookie> -H 'Origin: http://127.0.0.1:5173' -H 'X-Ahoy-CSRF: 1' -H 'Content-Type: application/json' -d '{"repo_id": <id>}' http://127.0.0.1:5173/api/sessions`, open it; Overview appears with dots streaming.
+    - Session page uses Cytoscape + fcose to draw only the root, intake diamond and waypoints. Node grab is disabled.
+    - `useStep(stepId)` subscribes to SSE. A `queued` event or `status: queued` shows "Queued" on the parent, which pulses while running. The waypoint appears when the step completes. A session in `preparing` shows "Preparing `owner/repo` @ `sha`…" and polls every second.
+  - **Verify:** `npm test` (graph data mapping). Manually: backend `--provider mock --github mock`, open `/auth/mock/login?user=alice` via 5173, create a session on `fixture/public` with `curl -X POST -b <cookie> -H 'Origin: http://127.0.0.1:5173' -H 'X-Ahoy-CSRF: 1' -H 'Content-Type: application/json' -d '{"repo_id": <id>}' http://127.0.0.1:5173/api/sessions`, open it and check that the parent shows the pending mark during the step and the Overview appears when it completes.
   - **Files:** `F/graph/graph-view.tsx`, `F/graph/to-elements.ts`, `F/api/use-step.ts`, `frontend/tests/graph.test.ts`
   - **Deps:** T8 · **Size:** M
 
@@ -20,7 +20,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Acceptance:**
     - Clicking a waypoint shows title, summary (shared markdown component), key points, confidence, and code refs with ⚠ on invalid ones.
     - Clicking a ref opens a shiki-highlighted viewer fed by `GET /api/sessions/{id}/files` (authz + path resolution + denylist), plus "Open on GitHub" at the pinned SHA.
-    - Clicking a tool dot shows args and full output.
+    - Selecting a tool or blocked call in the route list shows its args and full output, keeping its nearest drawn ancestor current in the chart and path trail.
   - **Verify:** `uv run pytest BT/test_api_files.py` (escape, denylist, stranger 404; route in sweep) and `npm test` (panel render)
   - **Files:** `B/api/files.py`, `F/panel/waypoint-panel.tsx`, `F/panel/code-viewer.tsx`, `F/panel/tool-panel.tsx`, `BT/test_api_files.py`
   - **Deps:** T26 · **Size:** M
@@ -41,14 +41,15 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
 - [x] **T11: Steering wired + branching E2E** (built 2026-12-02; local E2E green 5×, CI not yet run: nothing pushed)
   - **Acceptance:**
     - Holding a waypoint opens the wheel; releasing on a wedge POSTs `/steer` and creates exactly one child, which streams in. Fixed verbs map to instruction templates. An Explore… direction is sent as `wedge: "explore"` with that direction's `instruction` (the server-side membership check comes in T51). Selecting a node highlights its root path and dims the rest. The steered node pulses while running.
-    - `FE/branching.spec.ts` (uses T38's fixtures): first / second-a / second-b; each route dot appears within 1 s of its `tool_done` timestamp (success criterion 6); after a reload, after `backend.restart()`, and in a second browser context signed in as the same user, the tree is identical (success criterion 13).
+    - `FE/branching.spec.ts` (uses T38's fixtures): first / second-a / second-b. The pending mark appears on the parent within 1 s of step admission, and the waypoint panel lists tool and blocked calls when the waypoint lands (success criterion 6). After a reload, after `backend.restart()`, and in a second browser context signed in as the same user, the tree is identical (success criterion 13).
   - **Verify:** `npm test` (path-highlight unit test) and `npm run test:e2e`; CI E2E job green.
   - **Files:** `F/graph/path-highlight.ts`, `F/app/session-page.tsx`, `frontend/tests/path-highlight.test.ts`, `FE/branching.spec.ts`
   - **Deps:** T9, T10 · **Size:** M
 
 ## Phase 8: v6: sources and known knowns
 
-- [ ] **T52: Wheel: Show source, Learn… and Explore… rings, direction order**
+- [x] **T52: Wheel: Show source, Learn… and Explore… rings, direction order**
+  - (deviation: Esc in an open second ring cancels the whole wheel))
   - **Acceptance:**
     - Six fixed wedges on the first ring (Deeper, Zoom out, Show source, Learn…, Explore…, Custom…), plus Allow blocked… only in repo sessions; no model moves on the first ring (SPEC v6.1).
     - The Explore… ring orders directions `unknown_prerequisite`, `goal`, `assumption`, `tangent`, clockwise from the top, at most 5.
@@ -57,7 +58,7 @@ Paths are relative to the repo root. `B` = `backend/src/ahoy`, `BT` = `backend/t
   - **Files:** `F/wheel/wedges.ts`, `F/wheel/wheel.tsx`, `frontend/tests/wheel.test.ts`
   - **Deps:** T11, T51 · **Size:** S
 
-- [ ] **T55: Waypoint panel v6 and the document top bar**
+- [x] **T55: Waypoint panel v6 and the document top bar**
   - **Acceptance:**
     - Key points show basis badges (*in source ✓*, *in source ⚠ not verified*, *model's inference*); assumptions and open questions are separate lists; doc refs open the text viewer.
     - Quiz waypoints show an answer box per question and Submit (steers `quiz_answer`); grading waypoints show each verdict as passed / partial / failed with "graded by the model" and its refs.

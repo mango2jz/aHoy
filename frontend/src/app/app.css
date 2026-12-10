@@ -77,6 +77,9 @@ pre,
     linear-gradient(90deg, var(--chart-grid) 1px, transparent 1px);
   background-size: 120px 120px;
 }
+.graph-step-number {
+  font-size: var(--fs-kbd);
+}
 .figure-key {
   position: absolute;
   left: var(--sp-lg);
@@ -119,40 +122,11 @@ pre,
 .figure-key .num {
   font-size: 12px;
 }
-.figure-key .err {
-  color: var(--red);
-}
 .figure-key .k-route {
   stroke: var(--route);
 }
-.figure-key .k-route-dot {
-  fill: var(--route);
-  stroke: var(--chart);
-}
 .figure-key .k-disc {
   fill: var(--ink-4);
-}
-.figure-key .k-hair {
-  stroke: var(--ink-5);
-}
-.figure-key .k-blocked {
-  fill: var(--chart);
-  stroke: var(--slate);
-}
-.figure-key .k-slash {
-  stroke: var(--slate);
-  stroke-linecap: round;
-}
-.figure-key .k-err {
-  fill: var(--red-tint);
-  stroke: var(--red);
-}
-.figure-key .k-bang {
-  stroke: var(--red);
-  stroke-linecap: round;
-}
-.figure-key .k-pip {
-  fill: var(--red);
 }
 .graph-tools {
   position: absolute;
@@ -948,6 +922,17 @@ kbd {
 .kp .markdown p {
   margin: 0;
 }
+.kp .basis {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-xxs);
+  font-size: var(--fs-caption);
+  color: var(--ink-2);
+}
+.kp .basis .ic {
+  width: 12px;
+  height: 12px;
+}
 .steerline {
   margin: var(--sp-md) 0 0;
   font-size: var(--fs-label);
@@ -971,16 +956,6 @@ kbd {
   stroke-width: 1.4;
   opacity: 0.45;
 }
-.trail-line circle {
-  fill: var(--route);
-  stroke: var(--paper);
-  stroke-width: 1;
-}
-.trail-line circle.bead-blocked {
-  fill: var(--paper);
-  stroke: var(--slate);
-  stroke-width: 1.3;
-}
 .trail li {
   position: relative;
   display: grid;
@@ -1000,6 +975,10 @@ kbd {
   margin-left: 1px;
   position: relative;
   z-index: 1;
+}
+.trail .pt.intake {
+  border-radius: 0;
+  transform: rotate(45deg) scale(0.8);
 }
 .trail .num {
   font-size: var(--fs-caption);
@@ -1245,13 +1224,6 @@ pre.tool-output {
 }
 .route-list li:first-child {
   border-top: 0;
-}
-.route-list .d {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--route);
-  margin-left: var(--sp-xxs);
 }
 .route-list code {
   font-size: var(--fs-mono);
@@ -1846,4 +1818,39 @@ details.flags code {
 }
 .sect > .lead.none {
   margin-top: calc(-1 * var(--sp-sm));
+}
+
+/* failure notice (DESIGN.md "Failure Notice"): flat, a red top rule, no box */
+.failure-notices {
+  margin-bottom: var(--sp-lg);
+}
+.failure-notice {
+  border-top: 1px solid var(--red);
+  padding: var(--sp-sm) 0 var(--sp-md);
+  color: var(--ink);
+  font-size: var(--fs-label);
+}
+.failure-notice p {
+  margin: 0;
+}
+.failure-notice .failure-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-xxs);
+  margin-bottom: var(--sp-xxs);
+  color: var(--red);
+}
+.failure-notice time {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: var(--fs-caption);
+}
+.failure-notice .err-text {
+  margin-top: var(--sp-xs);
+}
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-md);
+  margin-top: var(--sp-sm);
 }

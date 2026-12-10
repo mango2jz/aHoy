@@ -1,0 +1,26 @@
+[
+  {
+    "kind": "doc",
+    "section_id": "s4",
+    "start_par": 1,
+    "end_par": 1,
+    "quote": "The evening violet band continued for 7 hours.",
+    "note": "Fabricated schedule detail."
+  },
+  {
+    "kind": "doc",
+    "section_id": "s10",
+    "start_par": 1,
+    "end_par": 1,
+    "quote": "Every tile exceeded 95 percent coverage by week twelve.",
+    "note": "Fabricated universal result."
+  },
+  {
+    "kind": "doc",
+    "section_id": "s99",
+    "start_par": 1,
+    "end_par": 1,
+    "quote": "The invented appendix confirms the result.",
+    "note": "Fabricated section and quote."
+  }
+]

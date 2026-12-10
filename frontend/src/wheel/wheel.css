@@ -56,18 +56,34 @@
   stroke: var(--rule);
   stroke-width: 1;
 }
+/* The rule between the first ring and the second ring's sectors. */
+.wheel-ring-edge {
+  fill: none;
+}
 .wheel-label {
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: var(--fs-title);
+  font-weight: 650;
   fill: var(--ink);
   text-anchor: middle;
   user-select: none;
 }
-.wheel-ring .wheel-label {
-  font-size: var(--fs-caption);
+.wheel-outer-label {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  color: var(--ink);
+  font-size: var(--fs-label);
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+  text-align: center;
+  user-select: none;
+}
+.wheel-item.is-active .wheel-outer-label {
+  color: var(--route);
+  font-weight: 650;
 }
 .wheel-item[aria-disabled='true'] .wheel-label {
-  fill: var(--ink-4);
+  fill: var(--ink-3);
 }
 .wheel-item.is-active .wheel-label {
   fill: var(--route);
@@ -88,11 +104,6 @@
   font-size: var(--fs-caption);
   fill: var(--ink-3);
   text-anchor: middle;
-}
-.wheel-ring-caption {
-  font-size: var(--fs-caption);
-  fill: var(--ink-3);
-  letter-spacing: 0.01em;
 }
 .wheel-hint {
   position: absolute;
