@@ -19,6 +19,7 @@ const base = {
   commit_sha: 'abcdef1234567890',
   created_at: '2026-01-01T00:00:00Z',
   owner: 'alice',
+  is_owner: true,
   private: true,
   shared: false,
   status: 'ready',
@@ -44,7 +45,7 @@ function setup(login: string): void {
     if (u === '/api/me') return Promise.resolve(json({ id: 'u', login, avatar_url: '' }))
     if (u === '/api/me/settings') return Promise.resolve(json(settings))
     if (u === '/api/sessions/s1/sharing') return Promise.resolve(json({ ...base, shared: true }))
-    return Promise.resolve(json(base))
+    return Promise.resolve(json({ ...base, is_owner: login === 'alice' }))
   })
 }
 
@@ -126,7 +127,7 @@ describe('share control and viewer mode', () => {
           n += 1
           return Promise.resolve(
             n === 1
-              ? json(base)
+              ? json({ ...base, is_owner: false })
               : new Response(JSON.stringify({ detail: 'x' }), {
                   status,
                   headers: { 'Content-Type': 'application/json' },

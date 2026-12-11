@@ -22,13 +22,15 @@ from weakref import WeakValueDictionary
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import SecretStr
+from sqlalchemy import delete, func, insert, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ahoy.config import Settings
 from ahoy.github.user_client import GitHubUser, UserTokens
 from ahoy.harness.schemas import User
 from ahoy.store import auth as auth_store
-from ahoy.store.auth import ABSOLUTE_LIFETIME
+from ahoy.store.auth import ABSOLUTE_LIFETIME, USER_AGENT_MAX
+from ahoy.store.models import AuthSessionRow
 
 if TYPE_CHECKING:
     from ahoy.authz import AccessCache
@@ -38,6 +40,8 @@ SESSION_COOKIE_DEV = "ahoy_sid"
 # The signed pre-auth cookie (state + PKCE verifier) that T20's login route sets.
 PREAUTH_COOKIE_PROD = "__Host-ahoy_preauth"
 PREAUTH_COOKIE_DEV = "ahoy_preauth"
+LINK_COOKIE_PROD = "__Secure-ahoy_link"
+LINK_COOKIE_DEV = "ahoy_link"
 COOKIE_VALUE_BYTES = 32
 
 Clock = Callable[[], datetime]
@@ -59,6 +63,8 @@ class AuthState:
     )
     # Strong references to shielded token refreshes, so they finish if the request is cancelled.
     tasks: set[asyncio.Task[Any]] = field(default_factory=set, repr=False)
+    # Pending identity links are deliberately process-local and expire after ten minutes.
+    pending_links: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
 
     def now(self) -> datetime:
         return self.clock() if self.clock is not None else datetime.now(UTC)
@@ -110,8 +116,20 @@ def hash_cookie(value: str) -> bytes:
     return hashlib.sha256(value.encode()).digest()
 
 
-def _clear(response: Response, name: str, settings: Settings) -> None:
-    response.delete_cookie(name, path="/", secure=_secure(settings), httponly=True, samesite="lax")
+def _clear(response: Response, name: str, settings: Settings, path: str = "/") -> None:
+    response.delete_cookie(name, path=path, secure=_secure(settings), httponly=True, samesite="lax")
+
+
+def _set_session_cookie(response: Response, settings: Settings, value: str) -> None:
+    response.set_cookie(
+        session_cookie_name(settings),
+        value,
+        max_age=int(ABSOLUTE_LIFETIME.total_seconds()),
+        path="/",
+        secure=_secure(settings),
+        httponly=True,
+        samesite="lax",
+    )
 
 
 def clear_session_cookie(response: Response, settings: Settings) -> None:
@@ -125,12 +143,17 @@ def clear_session_cookie_header(settings: Settings) -> str:
     return response.headers["set-cookie"]
 
 
-async def start(request: Request, db: AsyncSession, user: User, tokens: UserTokens) -> Response:
-    """Sign `user` in: store the tokens, open a new login session, set its cookie, drop the
-    pre-auth cookie and redirect to `/`. Every call issues a new cookie value."""
+async def start(
+    request: Request, db: AsyncSession, user: User, github_tokens: UserTokens | None
+) -> Response:
+    """Sign `user` in, optionally save GitHub tokens, open a session and set its cookie.
+
+    Drop the pre-auth cookie and redirect to `/`. Every call issues a new cookie value.
+    """
     auth = get_auth(request)
     settings = auth.settings
-    await auth_store.save_tokens(db, auth.key, user.id, tokens)
+    if github_tokens is not None:
+        await auth_store.save_tokens(db, auth.key, user.id, github_tokens)
     # A cookie the browser already carried is replaced, so its row goes too.
     old = request.cookies.get(session_cookie_name(settings))
     if old:
@@ -144,17 +167,60 @@ async def start(request: Request, db: AsyncSession, user: User, tokens: UserToke
         now=auth.db_now(),
     )
     response = RedirectResponse("/", status_code=303)
-    response.set_cookie(
-        session_cookie_name(settings),
-        value,
-        max_age=int(ABSOLUTE_LIFETIME.total_seconds()),
-        path="/",
-        secure=_secure(settings),
-        httponly=True,
-        samesite="lax",
-    )
+    _set_session_cookie(response, settings, value)
     _clear(response, preauth_cookie_name(settings), settings)
     return response
+
+
+async def rotate(request: Request, db: AsyncSession, user: User) -> Response:
+    """Replace the current browser session atomically after an account link commits."""
+    auth = get_auth(request)
+    settings = auth.settings
+    old = request.cookies.get(session_cookie_name(settings))
+    value = secrets.token_urlsafe(COOKIE_VALUE_BYTES)
+    at = func.clock_timestamp() if auth.clock is None else literal(auth.now())
+    try:
+        if old:
+            await db.execute(
+                delete(AuthSessionRow).where(AuthSessionRow.id_hash == hash_cookie(old))
+            )
+        await db.execute(
+            insert(AuthSessionRow).values(
+                id_hash=hash_cookie(value),
+                user_id=user.id,
+                created_at=at,
+                last_seen_at=at,
+                user_agent=request.headers.get("user-agent", "")[:USER_AGENT_MAX],
+            )
+        )
+        await db.commit()
+    except BaseException:
+        await db.rollback()
+        raise
+    response = RedirectResponse("/settings", status_code=303)
+    _set_session_cookie(response, settings, value)
+    return response
+
+
+async def read_session_user(auth: AuthState, db: AsyncSession, value: str | None) -> User | None:
+    """Read the signed-in user without refreshing tokens, touching, or deleting a session."""
+    if not value:
+        return None
+    checked_at = func.clock_timestamp() if auth.clock is None else literal(auth.now())
+    row = (
+        await db.execute(
+            select(*AuthSessionRow.__table__.c, checked_at.label("checked_at")).where(
+                AuthSessionRow.id_hash == hash_cookie(value)
+            )
+        )
+    ).one_or_none()
+    await db.commit()
+    if row is None:
+        return None
+    session = auth_store.AuthSession.model_validate(dict(row._mapping))
+    if session.expired:
+        return None
+    return await auth_store.get_user(db, session.user_id)
 
 
 router = APIRouter()

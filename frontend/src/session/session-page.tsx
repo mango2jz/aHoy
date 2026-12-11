@@ -3,7 +3,7 @@ import { api, ApiError, getIfChanged, limitMessage, type ResponseBody } from '..
 import { useStep, type StepState } from '../api/use-step'
 import { GraphView, type GraphHandle } from '../graph/graph-view'
 import { NodeList } from '../graph/node-list'
-import { AvatarMenu } from '../app/avatar-menu'
+import { AvatarMenu, type Me } from '../app/avatar-menu'
 import { useMediaQuery } from '../app/use-media-query'
 import { ModeSwitch, nextMode } from '../app/mode-switch'
 import { RemoteBadge, RepoCrumb, TopBar } from '../app/top-bar'
@@ -114,7 +114,7 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   const [failed, setFailed] = useState<'notfound' | 'unavailable' | null>(null)
   const retried = useRef(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [me, setMe] = useState<string | null>(null)
+  const [me, setMe] = useState<Me | null>(null)
   // Steps being followed now (one StepFollower each), in the order they were first seen.
   const [following, setFollowing] = useState<string[]>([])
   // Every step id ever followed: a step is never followed twice, whoever saw it first.
@@ -193,9 +193,9 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     api
       .get('/api/me')
       .then((m) => {
-        if (alive) setMe(m.login)
+        if (alive) setMe(m)
       })
-      .catch(() => undefined) // 401 redirects inside the client; no login means no wheel
+      .catch(() => undefined) // 401 redirects inside the client
     return () => {
       alive = false
     }
@@ -295,7 +295,7 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     return s
   }, [order, live, detail])
 
-  const isOwner = me !== null && detail !== null && detail.owner.toLowerCase() === me.toLowerCase()
+  const isOwner = detail?.is_owner === true
   const isDocument = detail !== null && detail.source_kind !== 'github_repo'
   const { settings, error: settingsError, save } = useSettings(isOwner && !isDocument)
   const mode = settings?.mode
@@ -576,9 +576,9 @@ export function SessionPage({ id }: { id: string }): ReactElement {
             </svg>
           </button>
         ) : null}
-        <span className="owner">{me !== null ? <AvatarMenu me={{ login: me }} /> : null}</span>
+        <span className="owner">{me ? <AvatarMenu me={me} /> : null}</span>
       </TopBar>
-      {me !== null && !isOwner ? <ViewerBar owner={detail.owner} /> : null}
+      {!isOwner ? <ViewerBar owner={detail.owner} /> : null}
       {detail.status === 'preparing' ? (
         <p role="status" className="page-note">
           {isDocument ? (

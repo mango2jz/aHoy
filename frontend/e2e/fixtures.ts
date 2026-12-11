@@ -8,11 +8,15 @@ import {
 import { crashBackend, restartBackend, startBackend } from './backend.ts'
 import { headerText, record, recordJar, recordSetCookies } from './scan.ts'
 
-export type MockUser = 'alice' | 'bob' | 'mallory'
+export type MockUser = 'alice' | 'bob' | 'mallory' | 'carol' | 'dave' | 'erin'
 
-/** Sign in through the mock GitHub login route; the session cookie lands in the page's context. */
-export async function signIn(page: Page, user: MockUser): Promise<void> {
-  const res = await page.request.get(`/auth/mock/login?user=${user}`)
+/** Sign in through the mock login route; the session cookie lands in the page's context. */
+export async function signIn(
+  page: Page,
+  user: MockUser,
+  provider: 'github' | 'google' = 'github',
+): Promise<void> {
+  const res = await page.request.get(`/auth/mock/login?user=${user}&provider=${provider}`)
   expect(res.ok(), `mock login for ${user}`).toBe(true)
 }
 

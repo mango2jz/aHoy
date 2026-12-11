@@ -21,7 +21,6 @@ without a rule fails with "add a fill rule". A route added without an entry fail
 with dummy routes prove that mechanism and that entries are really exercised.
 """
 
-import inspect
 import re
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import AsyncExitStack
@@ -49,7 +48,7 @@ from ahoy.harness.schemas import GraphNode, KeyPoint, Session, Waypoint
 from ahoy.store import auth as auth_store
 from ahoy.store import repo
 from ahoy.store.models import GraphNodeRow, StepRow
-from conftest import MakeDocSession, MakeSession, SameSession, SignUp
+from conftest import GitHubCalls, MakeDocSession, MakeSession, SameSession, SignUp
 
 ORIGIN = "http://127.0.0.1:5173"
 CSRF = {"Origin": ORIGIN, "X-Ahoy-CSRF": "1"}
@@ -75,6 +74,7 @@ class Expect:
     shared_viewer: int
     stranger: int
     not_shared_viewer: int
+    google_only: int = 404
     query: Mapping[str, str] | None = None  # query parameters the route needs
     # JSON body the route needs; a "{name}" string value is filled like a path parameter.
     json: Mapping[str, Any] | None = None
@@ -245,12 +245,15 @@ def _settings(cache_dir: Path) -> Settings:
         app_origin=ORIGIN,
         token_encryption_key=crypto.generate_key(),
         repo_cache_dir=str(cache_dir),
+        google_client_id="mock-google-client",
+        google_client_secret="mock-google-secret",
+        doc_store_dir=str(cache_dir / "docs"),
     )
 
 
 def make_app(db: AsyncSession, cache_dir: Path) -> FastAPI:
     """The real app (mock provider + mock GitHub), bound to the test's DB session."""
-    app = create_app(_settings(cache_dir), "mock", "mock")
+    app = create_app(_settings(cache_dir), "mock", "mock", "mock")
 
     async def override() -> AsyncIterator[AsyncSession]:
         yield db
@@ -265,9 +268,11 @@ def _client(app: FastAPI) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
 
 
-async def _signed_in(stack: AsyncExitStack, app: FastAPI, name: str) -> httpx.AsyncClient:
+async def _signed_in(
+    stack: AsyncExitStack, app: FastAPI, name: str, provider: str = "github"
+) -> httpx.AsyncClient:
     client = await stack.enter_async_context(_client(app))
-    resp = await client.get("/auth/mock/login", params={"user": name})
+    resp = await client.get("/auth/mock/login", params={"user": name, "provider": provider})
     assert resp.status_code == 303, resp.text
     return client
 
@@ -374,13 +379,14 @@ async def run_sweep(
     make_session: MakeSession,
     table: Mapping[tuple[str, str], Expect],
 ) -> int:
-    """Exercise every entry for all four callers; returns the number of requests made."""
+    """Exercise every entry for repo viewers and a Google-only caller."""
     sent = 0
     made: dict[UUID, dict[str, str]] = {}
     async with AsyncExitStack() as stack:
         alice, bob, mallory = [
             await _signed_in(stack, app, name) for name in ("alice", "bob", "mallory")
         ]
+        carol = await _signed_in(stack, app, "carol", "google")
         me = (await alice.get("/api/me")).json()
         owner = await auth_store.get_user(db, UUID(me["id"]))
         assert owner is not None
@@ -388,14 +394,21 @@ async def run_sweep(
             # Fresh sessions per entry: an entry may change or delete its session.
             shared = await make_session(owner, shared=True)
             unshared = await make_session(owner)
+            public_shared = await make_session(owner, repo_id=7002, shared=True)
+            public_unshared = await make_session(owner, repo_id=7002)
             # The owner goes last, so an owner-only effect cannot hide the others' answers.
             cases = (
                 ("shared_viewer", bob, shared, expect.shared_viewer),
                 ("not_shared_viewer", bob, unshared, expect.not_shared_viewer),
                 ("stranger", mallory, unshared, expect.stranger),
+                ("google_only_shared_private", carol, shared, expect.google_only),
+                ("google_only_unshared_private", carol, unshared, expect.google_only),
+                ("google_only_shared_public", carol, public_shared, expect.google_only),
+                ("google_only_unshared_public", carol, public_unshared, expect.google_only),
                 ("owner", alice, shared, expect.owner),
             )
             await seed_snapshot(app, shared)
+            await seed_snapshot(app, public_shared)
             for role, client, session, want in cases:
                 url = await _fill(db, path, session, made)
                 extra: dict[str, Any] = {}
@@ -473,7 +486,7 @@ async def test_sweep_table_entries_hold(
     app: FastAPI, db: AsyncSession, make_session: MakeSession
 ) -> None:
     sent = await run_sweep(app, db, make_session, SWEEP_TABLE)
-    assert sent == 4 * len(SWEEP_TABLE)
+    assert sent == 8 * len(SWEEP_TABLE)
 
 
 @pytest.mark.db
@@ -533,27 +546,6 @@ async def test_failed_step_actions_refused_without_mutation(
 # --- document sessions (T46) ---------------------------------------------------------
 
 
-class GitHubCalls:
-    """Counts every call to the app's mock GitHub (one object is user and app client)."""
-
-    def __init__(self, app: FastAPI) -> None:
-        self.names: list[str] = []
-        gh = app.state.github_user
-        assert gh is app.state.github_app
-        for name in dir(gh):
-            method = getattr(gh, name)
-            if name.startswith("_") or not inspect.iscoroutinefunction(method):
-                continue
-            setattr(gh, name, self._counted(name, method))
-
-    def _counted(self, name: str, method: Any) -> Any:
-        async def call(*args: Any, **kw: Any) -> Any:
-            self.names.append(name)
-            return await method(*args, **kw)
-
-        return call
-
-
 @pytest.mark.db
 async def test_document_session_404_on_every_route_without_github(
     app: FastAPI, db: AsyncSession, make_doc_session: MakeDocSession
@@ -564,6 +556,7 @@ async def test_document_session_404_on_every_route_without_github(
         alice, bob, mallory = [
             await _signed_in(stack, app, name) for name in ("alice", "bob", "mallory")
         ]
+        carol = await _signed_in(stack, app, "carol", "google")
         owner = await auth_store.get_user(db, UUID((await alice.get("/api/me")).json()["id"]))
         assert owner is not None
         calls = GitHubCalls(app)
@@ -578,7 +571,7 @@ async def test_document_session_404_on_every_route_without_github(
             extra: dict[str, Any] = {}
             if expect.json is not None:
                 extra["json"] = await _fill_json(db, expect.json, session, made)
-            for role, client in (("bob", bob), ("mallory", mallory)):
+            for role, client in (("bob", bob), ("mallory", mallory), ("carol", carol)):
                 resp = await _send(client, method, url, headers=CSRF, params=params, **extra)
                 sent += 1
                 assert resp.status_code == 404, f"{method} {path} as {role}: {resp.status_code}"
@@ -587,7 +580,7 @@ async def test_document_session_404_on_every_route_without_github(
                 resp = await _send(alice, method, url, headers=CSRF, params=params)
                 assert resp.status_code != 404, f"{method} {path} as owner: 404"
         assert calls.names == []
-    assert sent == 2 * len(SWEEP_TABLE)
+    assert sent == 3 * len(SWEEP_TABLE)
     assert owner_gets == sum(method == "GET" for _path, method in SWEEP_TABLE)
 
 
@@ -748,7 +741,7 @@ async def test_dummy_entries_are_exercised(
     app: FastAPI, db: AsyncSession, make_session: MakeSession
 ) -> None:
     _add_dummy_routes(app)
-    assert await run_sweep(app, db, make_session, DUMMY_TABLE) == 4 * len(DUMMY_TABLE)
+    assert await run_sweep(app, db, make_session, DUMMY_TABLE) == 8 * len(DUMMY_TABLE)
 
 
 @pytest.mark.db

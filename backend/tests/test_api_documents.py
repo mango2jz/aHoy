@@ -614,6 +614,7 @@ async def test_list_and_detail_carry_document_label_never_a_url(
             None,
             None,
         )  # nothing is known before extraction
+        assert created["owner"] == "You" and created["is_owner"] is True
         link_id = created["id"]
         await settle(app)  # one preparation at a time: the test shares one DB session
         upload_id = (await post_upload(alice, multipart(PDF, filename="notes.pdf"))).json()["id"]
@@ -624,12 +625,14 @@ async def test_list_and_detail_carry_document_label_never_a_url(
 
     rows = {row["id"]: row for row in listed.json()}
     for row in (rows[link_id], link_detail.json()):
+        assert row["owner"] == "You" and row["is_owner"] is True
         assert (row["doc_title"], row["doc_host"], row["doc_file_name"]) == (
             "A page",
             "example.com",
             None,
         )
     for row in (rows[upload_id], upload_detail.json()):
+        assert row["owner"] == "You" and row["is_owner"] is True
         assert (row["doc_title"], row["doc_host"], row["doc_file_name"]) == (
             "A paper",
             None,

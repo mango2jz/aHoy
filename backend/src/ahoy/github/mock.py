@@ -51,7 +51,7 @@ MOCK_ENVS = ("dev", "test")
 INSTALLATION_ID = 5001
 INSTALLATION_ACCOUNT = ("fixture", 9001)
 
-USERS: dict[str, int] = {"alice": 1001, "bob": 1002, "mallory": 1003}
+USERS: dict[str, int] = {"alice": 1001, "bob": 1002, "mallory": 1003, "dave": 1004}
 
 # Fixed on purpose: user tokens must verify across processes. Mock only (see the env guard).
 _USER_TOKEN_KEY = b"ahoy-mock-github-user-tokens"
@@ -69,7 +69,7 @@ class MockRepo:
 
 REPOS: tuple[MockRepo, ...] = (
     MockRepo(7001, "fixture/demo", private=True, members=frozenset({"alice", "bob"})),
-    MockRepo(7002, "fixture/public", private=False, members=frozenset({"alice", "bob"})),
+    MockRepo(7002, "fixture/public", private=False, members=frozenset({"alice", "bob", "dave"})),
 )
 
 _MAKE_FIXTURE = Path(__file__).resolve().parents[3] / "evals" / "make_fixture_git.py"

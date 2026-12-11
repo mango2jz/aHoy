@@ -14,6 +14,7 @@ from ahoy.runner import MAX_EXTRACT_TIMEOUT_S
 
 ProviderName = Literal["gemini", "mock"]
 GithubName = Literal["real", "mock"]
+GoogleName = Literal["real", "mock"]
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 # The one .env file lives at the repo root. A missing file is fine.
@@ -44,6 +45,7 @@ class Settings(BaseSettings):
     # Path to the PEM (alternative to GITHUB_APP_PRIVATE_KEY). The path is not secret.
     github_app_private_key_file: Path | None = None
     github_client_secret: SecretStr | None = None
+    google_client_secret: SecretStr | None = None
     github_webhook_secret: SecretStr | None = None
     token_encryption_key: SecretStr | None = None
     database_url: SecretStr | None = None
@@ -58,6 +60,7 @@ class Settings(BaseSettings):
     github_app_id: str | None = None
     github_app_slug: str | None = None
     github_client_id: str | None = None
+    google_client_id: str | None = None
     gemini_model: str = "gemini-3.5-flash"  # 2.5-flash is closed to new keys (probe 2026-11-25)
     allowed_models: str | None = None
     trusted_proxy_ips: str | None = None
@@ -139,8 +142,20 @@ class Settings(BaseSettings):
         self._key_from_file = SecretStr(text)
         return self._key_from_file
 
-    def validate_for(self, provider: ProviderName, github: GithubName) -> None:
+    def validate_for(
+        self, provider: ProviderName, github: GithubName, google: GoogleName = "real"
+    ) -> None:
         """Fail with the missing variable's name; mock+mock needs no secrets."""
+        google_set = (
+            bool((self.google_client_id or "").strip()),
+            bool(
+                self.google_client_secret and self.google_client_secret.get_secret_value().strip()
+            ),
+        )
+        if self.ahoy_env == "prod" and google_set[0] != google_set[1]:
+            raise ConfigError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set together")
+        if google == "mock" and self.ahoy_env not in ("dev", "test"):
+            raise ConfigError("--google mock is only allowed when AHOY_ENV is dev or test")
         required: dict[str, SecretStr | None] = {}
         if provider == "gemini":
             required["GEMINI_API_KEY"] = self.gemini_api_key

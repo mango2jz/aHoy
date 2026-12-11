@@ -4,6 +4,7 @@ import { AvatarMenu, type Me } from '../app/avatar-menu'
 import { AutoGlyph } from '../app/mode-switch'
 import { RemoteBadge, TopBar } from '../app/top-bar'
 import { DeleteAccount, LostSessions } from './danger-zone'
+import { ConnectedAccounts, LinkFailure } from './identity'
 import { useSettings, type CommandMode } from './use-settings'
 
 const MODES: { id: CommandMode; name: string; when: string; desc: ReactElement | string }[] = [
@@ -61,6 +62,7 @@ const WHAT: Record<string, string> = {
 }
 
 const SECTIONS = [
+  ['connected', 'Connected accounts'],
   ['model', 'Provider and model'],
   ['mode', 'Command mode'],
   ['allowlist', 'Safe-mode allowlist'],
@@ -80,6 +82,8 @@ export function SettingsPage(): ReactElement {
   const [me, setMe] = useState<Me | null>(null)
   const { settings, error, savedAt, save } = useSettings()
   const [adding, setAdding] = useState('')
+  const query = new URLSearchParams(window.location.search)
+  const linkError = query.get('link_error')
 
   useEffect(() => {
     api
@@ -122,6 +126,8 @@ export function SettingsPage(): ReactElement {
             ) : null}
             .
           </p>
+          {linkError && <LinkFailure reason={linkError} />}
+          {me && <ConnectedAccounts me={me} focusGithub={query.get('connect') === 'github'} />}
           {error ? (
             <p role="alert" className="err-text">
               Couldn&apos;t save that change. The saved settings are shown.
@@ -357,7 +363,7 @@ export function SettingsPage(): ReactElement {
                 </details>
               </section>
               <LostSessions />
-              {me ? <DeleteAccount login={me.login} /> : null}
+              {me ? <DeleteAccount me={me} /> : null}
             </>
           )}
         </main>

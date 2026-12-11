@@ -9,12 +9,12 @@ is processed again. `webhook_deliveries` is insert-only (no UPDATE grant for aho
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import func
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ahoy.store.auth import delete_user_auth_rows, user_by_github_id
-from ahoy.store.models import WebhookDeliveryRow
+from ahoy.store.auth import delete_user_auth_rows
+from ahoy.store.models import GitHubTokensRow, UserRow, WebhookDeliveryRow
 from ahoy.store.repo import _write
 
 
@@ -41,16 +41,27 @@ class Revocation:
 
 
 async def record_revocation(db: AsyncSession, delivery_id: str, github_id: int) -> Revocation:
-    """Record the delivery and, if new, delete the tokens and login sessions of the user with
-    this numeric GitHub id, in one transaction."""
+    """Record delivery and revoke the matching user's GitHub authorization atomically."""
 
     async def work() -> Revocation:
         if not await _claim(db, delivery_id):
             return Revocation(new=False, user_id=None)
-        user = await user_by_github_id(db, github_id)
+        user = (
+            await db.execute(
+                select(UserRow.id, UserRow.google_sub)
+                .where(UserRow.github_id == github_id)
+                .with_for_update()
+            )
+        ).one_or_none()
         if user is None:
             return Revocation(new=True, user_id=None)
-        await delete_user_auth_rows(db, user.id)
-        return Revocation(new=True, user_id=user.id)
+        # Serialize against identity linking, which also locks this user row. A user who
+        # linked Google before this transaction obtains the lock keeps their login sessions.
+        user_id, google_sub = user
+        if google_sub is None:
+            await delete_user_auth_rows(db, user_id)
+        else:
+            await db.execute(delete(GitHubTokensRow).where(GitHubTokensRow.user_id == user_id))
+        return Revocation(new=True, user_id=user_id)
 
     return await _write(db, work)

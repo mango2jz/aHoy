@@ -56,6 +56,7 @@ const detail = (steps: Step[] = [], owner = 'alice') => ({
   commit_sha: 'abcdef1234567890',
   created_at: '2026-01-01T00:00:00Z',
   owner,
+  is_owner: true,
   private: false,
   shared: false,
   status: 'ready',
@@ -190,6 +191,7 @@ describe('steering from the session page', () => {
 
   it('a viewer gets no wheel, and the avatar shows the viewer, not the owner', async () => {
     me = 'bob'
+    current = { ...current, is_owner: false }
     const btn = await overviewButton()
     const avatar = document.querySelector('.avatar-btn')!
     expect(avatar.textContent).toContain('bob')
@@ -471,6 +473,7 @@ describe('Allow blocked… on the session page', () => {
   it('a viewer gets no wheel at all', async () => {
     me = 'bob'
     setNodes([blk('b1', 'st1', 'rm a')])
+    current = { ...current, is_owner: false }
     await open()
     expect(screen.queryByRole('menu')).toBeNull()
     expect(posts()).toHaveLength(0)
@@ -499,8 +502,8 @@ const wq = {
   },
 }
 
-async function quizButton(): Promise<HTMLElement> {
-  current = { ...detail(), nodes: [root, wq] } as unknown as typeof current
+async function quizButton(isOwner = true): Promise<HTMLElement> {
+  current = { ...detail(), is_owner: isOwner, nodes: [root, wq] } as unknown as typeof current
   render(<SessionPage id="s1" />)
   await screen.findByTestId('graph')
   await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/me')).toBe(true))
@@ -533,7 +536,7 @@ describe('steering from the reading panel', () => {
 
   it('a viewer sees the quiz questions but no answer boxes', async () => {
     me = 'bob'
-    fireEvent.click(await quizButton())
+    fireEvent.click(await quizButton(false))
     const panel = screen.getByRole('complementary', { name: 'Selected node' })
     await within(panel).findByText('How does it start?')
     expect(within(panel).queryByRole('textbox')).toBeNull()
@@ -588,12 +591,14 @@ describe('document session top bar', () => {
   it('Link: crumb is title · host, disabled Read-only, one map toggle with aria-expanded', async () => {
     current = docDetail({
       source_kind: 'web_url',
+      owner: 'You',
       doc_title: 'Field notes',
       doc_host: 'example.com',
     })
     render(<SessionPage id="s1" />)
     await screen.findByTestId('graph')
     const bar = screen.getByRole('banner')
+    expect(screen.queryByText('Shared by You')).toBeNull()
     expect(within(bar).getByText('Field notes')).toBeTruthy()
     expect(within(bar).getByText('· example.com')).toBeTruthy()
     expect(bar.textContent).not.toContain('Link')

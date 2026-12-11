@@ -15,15 +15,18 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 from typing import Any
 from urllib.parse import urlencode
+from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahoy.auth import crypto, sessions
+from ahoy.auth.crypto import CryptoError
 from ahoy.auth.sessions import Auth, AuthState, preauth_cookie_name
 from ahoy.config import Settings
 from ahoy.github.http import GitHubAuthError, GitHubError
@@ -39,6 +42,7 @@ STATE_BYTES = 32
 VERIFIER_BYTES = 48  # token_urlsafe(48) is 64 characters (PKCE allows 43-128)
 
 router = APIRouter()
+_log = logging.getLogger("ahoy.auth")
 
 
 def _b64(data: bytes) -> str:
@@ -68,14 +72,38 @@ def _mac(auth: AuthState, payload: str) -> bytes:
     return hmac.new(key, payload.encode(), hashlib.sha256).digest()
 
 
-def encode_preauth(auth: AuthState, state: str, verifier: str, exp: int) -> str:
-    body = json.dumps({"state": state, "verifier": verifier, "exp": exp}, separators=(",", ":"))
+def encode_preauth(
+    auth: AuthState,
+    state: str,
+    verifier: str,
+    exp: int,
+    *,
+    provider: str = "github",
+    nonce: str | None = None,
+    intent: str = "login",
+    link_user_id: str | None = None,
+) -> str:
+    data: dict[str, Any] = {
+        "v": 1,
+        "provider": provider,
+        "state": state,
+        "verifier": verifier,
+        "intent": intent,
+        "exp": exp,
+    }
+    if nonce is not None:
+        data["nonce"] = nonce
+    if link_user_id is not None:
+        data["link_user_id"] = link_user_id
+    body = json.dumps(data, separators=(",", ":"))
     payload = _b64(body.encode())
     return f"{payload}.{_b64(_mac(auth, payload))}"
 
 
-def decode_preauth(auth: AuthState, value: str | None) -> tuple[str, str] | None:
-    """(state, verifier) from a valid, unexpired cookie value; None otherwise."""
+def decode_preauth(
+    auth: AuthState, value: str | None, expected_provider: str
+) -> dict[str, Any] | None:
+    """Validated, unexpired pre-auth payload; None for invalid or cross-provider cookies."""
     if not value or value.count(".") != 1:
         return None
     payload, sig = value.split(".")
@@ -91,12 +119,36 @@ def decode_preauth(auth: AuthState, value: str | None) -> tuple[str, str] | None
         return None
     if not isinstance(data, dict):
         return None
+    if type(data.get("v")) is not int or data["v"] != 1:
+        return None
+    if data.get("provider") != expected_provider:
+        return None
     state, verifier, exp = data.get("state"), data.get("verifier"), data.get("exp")
     if not (isinstance(state, str) and state and isinstance(verifier, str) and verifier):
         return None
     if not isinstance(exp, int) or isinstance(exp, bool) or exp <= auth.now().timestamp():
         return None
-    return state, verifier
+    intent = data.get("intent", "login")
+    if intent not in ("login", "link"):
+        return None
+    nonce = data.get("nonce")
+    if nonce is not None and (not isinstance(nonce, str) or not nonce):
+        return None
+    if expected_provider == "google" and nonce is None:
+        return None
+    link_user_id = data.get("link_user_id")
+    if intent == "link" and (not isinstance(link_user_id, str) or not link_user_id):
+        return None
+    return {
+        "v": 1,
+        "provider": expected_provider,
+        "state": state,
+        "verifier": verifier,
+        "nonce": nonce,
+        "intent": intent,
+        "link_user_id": link_user_id,
+        "exp": exp,
+    }
 
 
 def _secure(settings: Settings) -> bool:
@@ -139,8 +191,23 @@ async def complete_sign_in(request: Request, db: AsyncSession, tokens: UserToken
 
 
 @router.get(LOGIN_PATH)
-async def login(auth: Auth) -> Response:
+async def login(request: Request, auth: Auth) -> Response:
+    from ahoy.auth import linking
+    from ahoy.auth.deps import github_status
+
     settings = auth.settings
+    cookie = request.cookies.get(sessions.session_cookie_name(settings))
+    if cookie and auth.sessionmaker is not None:
+        async with auth.sessionmaker() as db:
+            user = await linking.session_user(auth, db, cookie)
+            if user is not None:
+                try:
+                    tokens = await auth_store.get_tokens(db, auth.key, user.id)
+                except CryptoError:
+                    tokens = None
+                status = github_status(user, tokens, auth.now())
+                if status in ("none", "reconnect"):
+                    return RedirectResponse("/settings?connect=github", status_code=302)
     state = secrets.token_urlsafe(STATE_BYTES)
     verifier = secrets.token_urlsafe(VERIFIER_BYTES)
     exp = int(auth.now().timestamp()) + PREAUTH_TTL_S
@@ -174,23 +241,78 @@ async def callback(
     state: str | None = None,
     setup_action: str | None = None,
 ) -> Response:
+    from ahoy.auth import linking
+
     settings = auth.settings
     if setup_action is not None and state is None:
-        # Straight from the install page: we issued no state, so the code is untrusted and
-        # never exchanged. A fresh login completes silently (the App was just authorized).
+        # The state-less install return cannot link an identity. Signed-in users continue to
+        # Settings so they can explicitly start the GitHub link flow.
+        cookie = request.cookies.get(sessions.session_cookie_name(settings))
+        if cookie and auth.sessionmaker is not None:
+            async with auth.sessionmaker() as db:
+                user = await linking.session_user(auth, db, cookie)
+            if user is not None:
+                return RedirectResponse("/settings?connect=github", status_code=302)
         return RedirectResponse(LOGIN_PATH, status_code=302)
-    preauth = decode_preauth(auth, request.cookies.get(preauth_cookie_name(settings)))
+    preauth = decode_preauth(auth, request.cookies.get(preauth_cookie_name(settings)), "github")
     if preauth is None or not state or not code:
         return _failed(settings)
-    expected, verifier = preauth
-    if not hmac.compare_digest(state.encode(), expected.encode()):
+    expected, verifier = preauth["state"], preauth["verifier"]
+    try:
+        matches = hmac.compare_digest(state.encode("utf-8"), expected.encode("utf-8"))
+    except UnicodeError:
+        matches = False
+    if not matches:
         return _failed(settings)
     if auth.sessionmaker is None:
         return _failed(settings, 503)
-    # The DB is opened only here: the install bounce and rejected requests never touch it.
+    link_user = None
+    if preauth["intent"] == "link":
+        cookie = request.cookies.get(sessions.session_cookie_name(settings))
+        try:
+            link_user_id = UUID(preauth["link_user_id"])
+        except (TypeError, ValueError):
+            link_user_id = None
+        async with auth.sessionmaker() as db:
+            link_user = await linking.session_user(auth, db, cookie) if cookie else None
+        if link_user is None or link_user.id != link_user_id:
+            _log.info("link_refused reason=session_mismatch")
+            return _failed(settings)
+    # Provider exchange happens only after the link cookie is bound to its signed-in user.
     try:
         tokens = await auth.github.exchange_code(code, verifier, redirect_uri(settings))
         async with auth.sessionmaker() as db:
+            if preauth["intent"] == "link":
+                user = link_user
+                if user is None:
+                    _log.info("link_refused reason=session_mismatch")
+                    return _failed(settings)
+                info = await auth.github.get_user(tokens.access_token)
+                if user.github_id == info.id:
+                    await auth_store.save_tokens(db, auth.key, user.id, tokens)
+                    if auth.access is not None:
+                        auth.access.invalidate_user(user.id)
+                    listings = getattr(request.app.state, "repo_list", None)
+                    if listings is not None:
+                        listings.invalidate_user(user.id)
+                    response = RedirectResponse("/settings", status_code=303)
+                    _clear_preauth(response, settings)
+                    return response
+                link_id = linking.create_pending_link(
+                    auth,
+                    provider="github",
+                    subject=str(info.id),
+                    login_or_email=info.login,
+                    avatar=info.avatar_url,
+                    user_id=user.id,
+                    github_tokens=tokens,
+                )
+                response = RedirectResponse("/settings/link", status_code=303)
+                linking.set_link_cookie(response, auth, link_id)
+                _clear_preauth(response, settings)
+                return response
+            if preauth["intent"] != "login":
+                return _failed(settings)
             return await complete_sign_in(request, db, tokens)
     except GitHubAuthError:
         return _failed(settings)

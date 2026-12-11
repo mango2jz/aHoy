@@ -69,11 +69,19 @@ class Base(DeclarativeBase):
 
 class UserRow(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "github_id IS NOT NULL OR google_sub IS NOT NULL",
+            name="has_identity",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=_UUID_DEFAULT)
-    github_id: Mapped[int] = mapped_column(BigInteger, unique=True)
-    github_login: Mapped[str] = mapped_column(Text)
-    avatar_url: Mapped[str] = mapped_column(Text)
+    github_id: Mapped[int | None] = mapped_column(BigInteger, unique=True, nullable=True)
+    github_login: Mapped[str | None] = mapped_column(Text, nullable=True)
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    google_sub: Mapped[str | None] = mapped_column(Text, unique=True, nullable=True)
+    google_email: Mapped[str | None] = mapped_column(Text, nullable=True)
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB)
     private_repo_notice_ack_at: Mapped[datetime | None] = _tz(nullable=True)
     document_notice_ack_at: Mapped[datetime | None] = _tz(nullable=True)

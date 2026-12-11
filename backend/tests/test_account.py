@@ -7,6 +7,7 @@ GitHub throughout.
 
 import asyncio
 import logging
+import secrets
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import test_api_steer
 from ahoy.api import me as me_api
+from ahoy.auth.sessions import hash_cookie
 from ahoy.github.http import GitHubError
 from ahoy.github.mock import INSTALLATION_ID
 from ahoy.harness.schemas import Session, Step, User
@@ -369,11 +371,29 @@ async def user_rows(env: Env, user_id: UUID) -> dict[str, int]:
     }
 
 
-async def test_account_delete_leaves_no_rows(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("linked", [False, True], ids=["github-only", "linked"])
+async def test_account_delete_leaves_no_rows(
+    env: Env, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
     env.app.state.sse_recheck_s = WAIT * 10
     alice, bob = await env.client("alice"), await env.client("bob")
     second_login = await env.client("alice")  # another login session of alice's
     owner = await env.user(alice)
+    if linked:
+        async with env.sm() as db:
+            await auth_store.link_identity(
+                db,
+                owner.id,
+                "google",
+                "google-linked-account-delete",
+                "captain@example.test",
+                None,
+            )
+            await db.commit()
+        me = await alice.get("/api/me")
+        assert me.status_code == 200
+        assert me.json()["google"] is True
+        assert me.json()["github"] == "linked"
     sessions = [await env.session(owner, shared=True), await env.session(owner, repo_id=PUBLIC)]
     await env.overview(sessions[1], owner)  # drains: before the held step
     step_id, _gate = await held_step(env, alice, sessions[0], owner)
@@ -424,6 +444,42 @@ async def test_account_delete_leaves_no_rows(env: Env, monkeypatch: pytest.Monke
     assert (await session_rows(env, bob_session.id))[0] == 1
 
 
+async def test_google_only_account_delete_purges_without_revoking_grant(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with env.sm() as db:
+        owner = await auth_store.upsert_google_user(
+            db, "google-account-delete", "captain@example.test", default_model="mock"
+        )
+        session, _root = await repo.create_document_session(
+            db, owner_id=owner.id, source_kind="web_url", model="mock"
+        )
+        cookie = secrets.token_urlsafe(32)
+        await auth_store.create_auth_session(db, hash_cookie(cookie), owner.id)
+
+    client = await env.stack.enter_async_context(
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=env.app), base_url="http://testserver")
+    )
+    client.cookies.set("ahoy_sid", cookie)
+    revoke_calls: list[UUID] = []
+
+    async def revoke(auth: Any, db: AsyncSession, user: User) -> None:
+        revoke_calls.append(user.id)
+
+    monkeypatch.setattr(me_api, "_revoke_grant", revoke)
+    resp = await delete_account(client, "captain@example.test")
+    assert resp.status_code == 204, resp.text
+    assert revoke_calls == []
+    assert await user_rows(env, owner.id) == {
+        "users": 0,
+        "sessions": 0,
+        "steps": 0,
+        "tokens": 0,
+        "auth_sessions": 0,
+    }
+    assert await session_rows(env, session.id) == (0, 0, 0)
+
+
 async def test_revoke_failure_still_204_and_logs_no_token(
     env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -463,10 +519,10 @@ async def test_revoke_refreshes_an_expired_token_first(
 
     monkeypatch.setattr(env.gh, "revoke_grant", revoke)
     # The token expires between the request's own check and the revoke.
-    real = me_api.user_token
+    real = me_api.github_token
     calls: list[int] = []
 
-    async def expired_then_real(auth: Any, db: AsyncSession, user: User) -> SecretStr:
+    async def expired_then_real(auth: Any, db: AsyncSession, user: User) -> SecretStr | None:
         calls.append(1)
         await db.execute(
             GitHubTokensRow.__table__.update()
@@ -476,7 +532,7 @@ async def test_revoke_refreshes_an_expired_token_first(
         await db.commit()
         return await real(auth, db, user)
 
-    monkeypatch.setattr(me_api, "user_token", expired_then_real)
+    monkeypatch.setattr(me_api, "github_token", expired_then_real)
     assert (await delete_account(alice, "alice")).status_code == 204
     assert calls == [1]
     assert len(revoked) == 1 and revoked[0] != old.access_token.get_secret_value()

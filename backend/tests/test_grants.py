@@ -27,6 +27,19 @@ async def denied(db: AsyncSession, sql: str, **params: Any) -> None:
             await db.execute(text(sql), params)
 
 
+async def refused(db: AsyncSession, sql: str, **params: Any) -> None:
+    """`sql` fails a constraint or trigger; the savepoint keeps the test usable."""
+    with pytest.raises(DBAPIError):
+        async with db.begin_nested():
+            await db.execute(text(sql), params)
+
+
+async def identity_update_refused(db: AsyncSession, sql: str, identity: str, **params: Any) -> None:
+    with pytest.raises(DBAPIError, match=f"{identity} is set once"):
+        async with db.begin_nested():
+            await db.execute(text(sql), params)
+
+
 async def graph(db: AsyncSession, owner: UUID) -> tuple[UUID, UUID, UUID]:
     """A session with a root, one closed step and its waypoint. Returns (session, step, node)."""
     session, root = await repo.create_session(
@@ -98,7 +111,9 @@ async def test_keys_and_owners_cannot_be_updated(db: AsyncSession, make_user: Ma
     await denied(db, "UPDATE sessions SET owner_id = :o WHERE id = :id", o=other, id=session_id)
     await denied(db, "UPDATE sessions SET repo_id = 3 WHERE id = :id", id=session_id)
     await denied(db, "UPDATE sessions SET commit_sha = 'c' WHERE id = :id", id=session_id)
-    await denied(db, "UPDATE users SET github_id = 5 WHERE id = :id", id=other)
+    await identity_update_refused(
+        db, "UPDATE users SET github_id = 5 WHERE id = :id", "github_id", id=other
+    )
 
 
 async def test_allowed_column_updates(db: AsyncSession, make_user: MakeUser) -> None:
@@ -122,12 +137,61 @@ async def test_allowed_column_updates(db: AsyncSession, make_user: MakeUser) -> 
     await db.execute(
         text(
             "UPDATE users SET github_login = 'n', avatar_url = 'a', settings = '{}'::jsonb,"
-            " private_repo_notice_ack_at = now() WHERE id = :id"
+            " private_repo_notice_ack_at = now(), google_sub = 'google-n',"
+            " google_email = 'n@example.test' WHERE id = :id"
         ),
         {"id": user},
     )
     assert await scalar(db, "SELECT status FROM steps WHERE id = :id", id=step_id) == "done"
     assert await scalar(db, "SELECT shared FROM sessions WHERE id = :id", id=session_id) is True
+
+
+async def test_identity_keys_are_set_once(db: AsyncSession, make_user: MakeUser) -> None:
+    github_user = await make_user()
+    await db.execute(
+        text("UPDATE users SET google_sub = 'google-linked' WHERE id = :id"),
+        {"id": github_user},
+    )
+    await identity_update_refused(
+        db, "UPDATE users SET github_id = 9 WHERE id = :id", "github_id", id=github_user
+    )
+    await identity_update_refused(
+        db,
+        "UPDATE users SET google_sub = 'google-replaced' WHERE id = :id",
+        "google_sub",
+        id=github_user,
+    )
+
+    google_user = uuid4()
+    await db.execute(
+        text(
+            "INSERT INTO users (id, github_id, github_login, avatar_url, google_sub, settings)"
+            " VALUES (:id, NULL, NULL, NULL, 'google-only', '{}'::jsonb)"
+        ),
+        {"id": google_user},
+    )
+    await db.execute(
+        text(
+            "UPDATE users SET github_id = 2, github_login = 'linked', avatar_url = ''"
+            " WHERE id = :id"
+        ),
+        {"id": google_user},
+    )
+    assert await scalar(db, "SELECT github_id FROM users WHERE id = :id", id=google_user) == 2
+
+    await refused(
+        db,
+        "INSERT INTO users (github_id, github_login, avatar_url, settings)"
+        " VALUES (NULL, NULL, NULL, '{}'::jsonb)",
+    )
+    with pytest.raises(DBAPIError, match="uq_users_google_sub"):
+        async with db.begin_nested():
+            await db.execute(
+                text(
+                    "INSERT INTO users (github_id, github_login, avatar_url, google_sub, settings)"
+                    " VALUES (NULL, NULL, NULL, 'google-linked', '{}'::jsonb)"
+                )
+            )
 
 
 async def test_purge_removes_whole_sessions(db: AsyncSession, make_user: MakeUser) -> None:

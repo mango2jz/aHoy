@@ -9,7 +9,7 @@ import uvicorn
 from pydantic import ValidationError
 
 from ahoy.app import create_app
-from ahoy.config import ConfigError, GithubName, ProviderName, Settings
+from ahoy.config import ConfigError, GithubName, GoogleName, ProviderName, Settings
 from ahoy.static import with_default_dist
 
 
@@ -20,6 +20,7 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=4317)
     serve.add_argument("--provider", choices=["gemini", "mock"], default="gemini")
     serve.add_argument("--github", choices=["real", "mock"], default="real")
+    serve.add_argument("--google", choices=["real", "mock"], default="real")
     serve.add_argument(
         "--host",
         default="127.0.0.1",
@@ -33,9 +34,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     provider: ProviderName = args.provider
     github: GithubName = args.github
+    google: GoogleName = args.google
     try:
         settings = with_default_dist(Settings())
-        settings.validate_for(provider, github)
+        settings.validate_for(provider, github, google)
     except (ConfigError, ValidationError) as exc:
         print(f"ahoy: {exc}", file=sys.stderr)
         if "AHOY_ENV" not in os.environ:
@@ -51,6 +53,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.reload:
         os.environ["AHOY_PROVIDER"] = provider
         os.environ["AHOY_GITHUB"] = github
+        os.environ["AHOY_GOOGLE"] = google
         uvicorn.run(
             "ahoy.app:create_app_from_env",
             factory=True,
@@ -62,7 +65,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     else:
         uvicorn.run(
-            create_app(settings, provider, github),
+            create_app(settings, provider, github, google),
             host=host,
             port=args.port,
             proxy_headers=False,

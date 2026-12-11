@@ -45,4 +45,4 @@ async def put_sharing(
     if not body.shared:
         bus: EventBus = request.app.state.bus
         bus.close_session_streams(session.id, keep_user=session.owner_id)
-    return session_out(updated, user.github_login)
+    return session_out(updated, user.github_login, True)

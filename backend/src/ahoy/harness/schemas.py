@@ -641,13 +641,19 @@ class UserSettings(BaseModel):
 
 class User(BaseModel):
     id: UUID
-    github_id: int
-    github_login: str
-    avatar_url: str
+    github_id: int | None
+    github_login: str | None
+    avatar_url: str | None
+    google_sub: str | None = None
+    google_email: str | None = None
     settings: UserSettings
     private_repo_notice_ack_at: AwareDatetime | None
     document_notice_ack_at: AwareDatetime | None
     created_at: AwareDatetime
+
+    @property
+    def handle(self) -> str | None:
+        return self.github_login or self.google_email
 
 
 class Session(BaseModel):

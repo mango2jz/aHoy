@@ -44,6 +44,7 @@ export function RepoPicker({
 }): ReactElement {
   const [repos, setRepos] = useState<RepoOut[] | null>(null)
   const [installUrl, setInstallUrl] = useState('')
+  const [needsGithub, setNeedsGithub] = useState(false)
   const [loadError, setLoadError] = useState(false)
   const [filter, setFilter] = useState('')
   const [picked, setPicked] = useState<RepoOut | null>(null)
@@ -58,6 +59,7 @@ export function RepoPicker({
       .get('/api/repos')
       .then((r) => {
         if (!live) return
+        setNeedsGithub(r.github !== 'linked')
         setRepos(r.repos)
         setInstallUrl(r.install_url)
       })
@@ -68,6 +70,12 @@ export function RepoPicker({
       live = false
     }
   }, [])
+
+  function showCreateError(err: unknown): void {
+    if (err instanceof ApiError && err.status === 409 && err.reason === 'github_not_linked') {
+      setNeedsGithub(true)
+    } else setError(createErrorMessage(err))
+  }
 
   async function create(repo: RepoOut, refText: string): Promise<string | null> {
     const trimmed = refText.trim()
@@ -88,7 +96,7 @@ export function RepoPicker({
       onCreated((await create(picked, ref))!)
     } catch (err) {
       if (isNoticeRequired(err)) setNotice(true)
-      else setError(createErrorMessage(err))
+      else showCreateError(err)
     } finally {
       setBusy(false)
     }
@@ -103,10 +111,27 @@ export function RepoPicker({
       onCreated((await create(picked, ref))!)
     } catch (err) {
       setNotice(false)
-      setError(createErrorMessage(err))
+      showCreateError(err)
     } finally {
       setBusy(false)
     }
+  }
+
+  if (needsGithub) {
+    return (
+      <>
+        <p className="help" role="status">
+          <a className="link" href="/settings?connect=github">
+            Connect GitHub to open repos
+          </a>
+        </p>
+        <div className="actions">
+          <button type="button" className="btn quiet" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </>
+    )
   }
 
   if (notice && picked) {

@@ -2,6 +2,14 @@
 
 What changed in each approved version of [SPEC.md](../SPEC.md). History only; the slices hold the current design.
 
+## What changed in v6.3 (2026-12-10)
+
+**Sign in with Google (D7, D13):** Google OIDC is a second sign-in provider. Google-only users can open Link and Upload sessions. GitHub still grants all repo access. Accounts can link the other identity after explicit confirmation. Each provider id is set once.
+
+**GitHub token loss:** GitHub-only users are signed out. Linked users stay signed in and can reconnect GitHub from Settings. Google tokens are discarded after verification.
+
+**Phase 9:** T59–T64 cover the spec, identity schema, GitHub token gating, Google OIDC, linking and UI. Checkpoint I covers CI, real providers, the sketches and readability.
+
 ## v6.2 clarifications from Phase 8 (2026-12-08)
 
 Behaviour clarified while building T39–T58; no new version, no new decision number.

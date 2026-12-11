@@ -37,9 +37,15 @@ _STANDARD_ATTRS = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None)
 
 _EXTRA_REDACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"github_pat_[A-Za-z0-9_]+"), "github_pat_[REDACTED]"),
+    (re.compile(r"GOCSPX-[\w-]+"), "GOCSPX-[REDACTED]"),
+    (re.compile(r"ya29\.[\w.-]+"), "ya29.[REDACTED]"),
+    (re.compile(r"1//[\w-]+"), "1//[REDACTED]"),
+    (re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]*"), "[REDACTED_JWT]"),
     # Login / pre-auth cookie values: Cookie and Set-Cookie strings, dict reprs and JSON.
     (
-        re.compile(r"((?:__Host-)?ahoy_(?:sid|preauth))(['\"]?\s*[:=]\s*['\"]?)[^;,\s\"']+"),
+        re.compile(
+            r"((?:__Host-|__Secure-)?ahoy_(?:sid|preauth|link))(['\"]?\s*[:=]\s*['\"]?)[^;,\s\"']+"
+        ),
         r"\1\2[REDACTED]",
     ),
     # Authorization as a dict repr / JSON key, with or without a scheme.

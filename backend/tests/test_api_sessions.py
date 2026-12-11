@@ -16,7 +16,7 @@ from uuid import UUID
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahoy.api import sessions as api_sessions
@@ -530,12 +530,19 @@ async def test_get_session_owner_shared_stranger(
         bob = await signed_in(stack, app, "bob")
         mallory = await signed_in(stack, app, "mallory")
         owner = await user_of(db, alice)
+        await db.execute(
+            text("UPDATE users SET google_email = 'private-owner@example.com' WHERE id = :id"),
+            {"id": owner.id},
+        )
         shared = await make_session(owner, shared=True)
         unshared = await make_session(owner)
         got = await alice.get(f"/api/sessions/{shared.id}")
         assert got.status_code == 200 and got.json()["owner"] == "alice"
+        assert got.json()["is_owner"] is True
         got = await bob.get(f"/api/sessions/{shared.id}")
         assert got.status_code == 200 and got.json()["owner"] == "alice"
+        assert got.json()["is_owner"] is False
+        assert "private-owner@example.com" not in got.text
         assert got.json()["shared"] is True
         assert (await bob.get(f"/api/sessions/{unshared.id}")).status_code == 404
         assert (await mallory.get(f"/api/sessions/{shared.id}")).status_code == 404

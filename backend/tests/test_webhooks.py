@@ -8,23 +8,27 @@ import hashlib
 import hmac
 import json
 import logging
+import secrets
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
+from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahoy import authz
 from ahoy.app import create_app
 from ahoy.auth import crypto, sessions
-from ahoy.auth.sessions import AuthState
+from ahoy.auth.sessions import AuthState, hash_cookie
 from ahoy.authz import AccessCache, Action
 from ahoy.config import Settings
 from ahoy.github.mock import INSTALLATION_ID, MockGitHub
+from ahoy.github.user_client import UserTokens
 from ahoy.github.webhooks import MAX_BODY_BYTES
 from ahoy.harness.schemas import Session, User
 from ahoy.store import auth as auth_store
@@ -457,6 +461,43 @@ async def test_app_authorization_revoked_unknown_user(hook: Hook) -> None:
     resp = await hook.send("github_app_authorization", payload, delivery=delivery)
     assert resp.json() == {"status": "ok"}
     assert await hook.seen(delivery) == 1
+
+
+async def test_app_authorization_revoked_keeps_linked_google_sessions(hook: Hook) -> None:
+    user = await auth_store.upsert_google_user(
+        hook.db, "google-sub", "captain@example.test", default_model=hook.auth.default_model
+    )
+    github_id = 987_654_320
+    await auth_store.link_identity(hook.db, user.id, "github", str(github_id), "captain", None)
+    now = datetime.now(UTC)
+    await auth_store.save_tokens(
+        hook.db,
+        hook.auth.key,
+        user.id,
+        UserTokens(
+            access_token=SecretStr("access"),
+            refresh_token=SecretStr("refresh"),
+            expires_at=now + timedelta(hours=1),
+            refresh_token_expires_at=now + timedelta(days=30),
+        ),
+    )
+    cookie = secrets.token_urlsafe(32)
+    await auth_store.create_auth_session(hook.db, hash_cookie(cookie), user.id)
+    client = _client(hook.app)
+    hook.clients.append(client)
+    client.cookies.set("ahoy_sid", cookie)
+
+    key = (user.id, DEMO, INSTALLATION_ID)
+    hook.cache._store(key, True)
+    payload = {"action": "revoked", "sender": {"id": github_id}}
+    assert (await hook.send("github_app_authorization", payload)).json() == {"status": "ok"}
+
+    assert await hook.login_sessions(user) == 1
+    assert await auth_store.get_tokens(hook.db, hook.auth.key, user.id) is None
+    assert hook.cache.cached(key) is None
+    me = await client.get("/api/me")
+    assert me.status_code == 200
+    assert me.json()["github"] == "reconnect"
 
 
 async def test_get_user_by_github_id(hook: Hook) -> None:

@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { api, ApiError, limitMessage, type ResponseBody } from '../api/client'
 import { Dialog } from '../app/dialog'
 import { RepoPicker } from './repo-picker'
@@ -38,14 +38,16 @@ export async function submitDocument(input: DocumentInput, acknowledge = false):
 }
 
 export function SourceTabs({
+  repoEnabled,
   onClose,
   onCreated,
 }: {
+  repoEnabled: boolean
   onClose: () => void
   onCreated: (id: string) => void
 }): ReactElement {
   const tabList = useRef<HTMLDivElement>(null)
-  const [source, setSource] = useState<Source>('Repo')
+  const [source, setSource] = useState<Source>(repoEnabled ? 'Repo' : 'Link')
   const [url, setUrl] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [notice, setNotice] = useState<DocumentInput | null>(null)
@@ -58,6 +60,11 @@ export function SourceTabs({
   const setError = (text: string, reason: string | null = null): void =>
     setErrorState({ text, reason })
   const busy = status !== ''
+
+  useEffect(() => {
+    // The dialog's first button is disabled when the active tab starts on Link.
+    if (!repoEnabled) tabList.current?.querySelector<HTMLElement>('#source-tab-Link')?.focus()
+  }, [repoEnabled])
 
   function chooseFile(files: FileList | null): void {
     const picked = files?.item(0) ?? null
@@ -116,18 +123,19 @@ export function SourceTabs({
         role="tablist"
         aria-label="Source type"
         onKeyDown={(event) => {
-          const index = SOURCES.indexOf(source)
+          const enabled: readonly Source[] = repoEnabled ? SOURCES : ['Link', 'Upload']
+          const index = enabled.indexOf(source)
           const next =
             event.key === 'ArrowRight'
-              ? (index + 1) % SOURCES.length
+              ? (index + 1) % enabled.length
               : event.key === 'ArrowLeft'
-                ? (index + SOURCES.length - 1) % SOURCES.length
+                ? (index + enabled.length - 1) % enabled.length
                 : event.key === 'Home'
                   ? 0
                   : event.key === 'End'
-                    ? SOURCES.length - 1
+                    ? enabled.length - 1
                     : -1
-          const tab = SOURCES[next]
+          const tab = enabled[next]
           if (!tab || busy) return
           event.preventDefault()
           choose(tab)
@@ -142,13 +150,21 @@ export function SourceTabs({
             aria-selected={source === tab}
             aria-controls={`source-panel-${tab}`}
             tabIndex={source === tab ? 0 : -1}
-            disabled={busy}
+            disabled={busy || (!repoEnabled && tab === 'Repo')}
+            aria-describedby={!repoEnabled && tab === 'Repo' ? 'repo-unavailable' : undefined}
             onClick={() => choose(tab)}
           >
             {tab}
           </button>
         ))}
       </div>
+      {!repoEnabled && (
+        <p className="help">
+          <a className="link" id="repo-unavailable" href="/settings?connect=github">
+            Connect GitHub to open repos
+          </a>
+        </p>
+      )}
       {SOURCES.map((tab) =>
         tab !== source ? <div key={tab} id={`source-panel-${tab}`} hidden /> : null,
       )}

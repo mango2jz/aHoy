@@ -23,6 +23,8 @@ const me = {
   id: 'u1',
   login: 'alice',
   avatar_url: 'https://a/x.png',
+  github: 'linked',
+  google: false,
   private_repo_notice_ack: false,
 }
 const repo = {
@@ -41,6 +43,7 @@ const session = {
   commit_sha: 'abcdef1234567890',
   created_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
   owner: 'alice',
+  is_owner: true,
   private: true,
   shared: true,
   status: 'ready',
@@ -77,7 +80,11 @@ beforeEach(() => {
   route('GET', '/api/me', () => json(200, me))
   route('GET', '/api/sessions', () => json(200, [session]))
   route('GET', '/api/repos', () =>
-    json(200, { install_url: 'https://github.com/apps/x/installations/new', repos: [repo] }),
+    json(200, {
+      github: 'linked',
+      install_url: 'https://github.com/apps/x/installations/new',
+      repos: [repo],
+    }),
   )
 })
 
@@ -90,6 +97,7 @@ afterEach(() => {
 async function openPicker(): Promise<void> {
   render(<App pathname="/" />)
   const btn = await screen.findByRole('button', { name: 'New session' })
+  await waitFor(() => expect(btn).toHaveProperty('disabled', false))
   btn.focus() // a real click focuses the button; fireEvent.click does not
   fireEvent.click(btn)
   await screen.findByRole('dialog')
@@ -102,6 +110,22 @@ async function pickRepo(): Promise<void> {
 }
 
 describe('session list', () => {
+  it('waits for account data and retries it after a load failure', async () => {
+    route('GET', '/api/me', [() => apiError(500, 'failed'), () => json(200, me)])
+    render(<App pathname="/" />)
+    const button = screen.getByRole('button', { name: 'New session' })
+    expect(button).toHaveProperty('disabled', true)
+    fireEvent.click(button)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not load your account.')
+    expect(button).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(button).toHaveProperty('disabled', false))
+    fireEvent.click(button)
+    expect(screen.getByRole('dialog', { name: 'New session' })).toBeTruthy()
+    expect(calls('GET', '/api/me')).toHaveLength(2)
+  })
+
   it('shows repo, ref, short SHA, status, relative time and Shared', async () => {
     render(<App pathname="/" />)
     const row = await screen.findByRole('button', { name: /fixture\/demo/ })
@@ -127,9 +151,38 @@ describe('session list', () => {
 })
 
 describe('repo picker', () => {
+  it('starts on Link and skips the disabled Repo tab when reconnect is needed', async () => {
+    route('GET', '/api/me', () => json(200, { ...me, github: 'reconnect', google: true }))
+    await openPicker()
+    expect(screen.getByText('Reconnect GitHub to see your repo sessions.')).toBeTruthy()
+    const repoTab = screen.getByRole('tab', { name: 'Repo' })
+    const linkTab = screen.getByRole('tab', { name: 'Link' })
+    const uploadTab = screen.getByRole('tab', { name: 'Upload' })
+    expect(repoTab).toHaveProperty('disabled', true)
+    expect(linkTab.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(linkTab)
+    fireEvent.keyDown(linkTab, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(uploadTab)
+    fireEvent.keyDown(uploadTab, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(linkTab)
+    expect(calls('GET', '/api/repos')).toHaveLength(0)
+  })
+
+  it('offers to connect GitHub when a repo create returns github_not_linked', async () => {
+    route('POST', '/api/sessions', () => apiError(409, 'github_not_linked'))
+    await openPicker()
+    await pickRepo()
+    const connect = await screen.findByRole('link', { name: 'Connect GitHub to open repos' })
+    expect(connect.getAttribute('href')).toBe('/settings?connect=github')
+  })
+
   it('shows Install on GitHub when there are no repos', async () => {
     route('GET', '/api/repos', () =>
-      json(200, { install_url: 'https://github.com/apps/x/installations/new', repos: [] }),
+      json(200, {
+        github: 'linked',
+        install_url: 'https://github.com/apps/x/installations/new',
+        repos: [],
+      }),
     )
     await openPicker()
     const link = await screen.findByRole('link', { name: 'Install on GitHub' })
@@ -236,12 +289,36 @@ describe('repo picker', () => {
 })
 
 describe('sign-in and sign-out', () => {
+  it('shows Google only when enabled and navigates to the Google login route', async () => {
+    vi.stubGlobal('location', { assign, pathname: '/signin' })
+    route('GET', '/api/me', () => apiError(401, 'unauthenticated'))
+    route('GET', '/auth/providers', () => json(200, { github: true, google: true }))
+    render(<App pathname="/signin" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Google' }))
+    expect(assign).toHaveBeenCalledWith('/auth/google/login')
+  })
+
+  it('keeps GitHub sign-in available without an error when discovery is rate-limited', async () => {
+    vi.stubGlobal('location', { assign, pathname: '/signin' })
+    route('GET', '/api/me', () => apiError(401, 'unauthenticated'))
+    route('GET', '/auth/providers', () => apiError(429, 'rate limited'))
+    render(<App pathname="/signin" />)
+    await waitFor(() => expect(calls('GET', '/auth/providers')).toHaveLength(1))
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('sign-in button navigates to the GitHub login route', async () => {
     window.history.replaceState(null, '', '/signin')
     vi.stubGlobal('location', { assign, pathname: '/signin' })
     route('GET', '/api/me', () => apiError(401, 'unauthenticated'))
     render(<App pathname="/signin" />)
-    expect(screen.getByText(/sends it to Google Gemini/)).toBeTruthy()
+    expect(
+      screen.getByText(
+        'aHoy reads the repos, pages and PDFs you choose and sends context to Google Gemini.',
+      ),
+    ).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with GitHub' }))
     expect(assign).toHaveBeenCalledWith('/auth/github/login')
   })
@@ -256,6 +333,17 @@ describe('sign-in and sign-out', () => {
   })
 
   describe('avatar menu keyboard and dismissal', () => {
+    it.each([null, '', me.avatar_url])(
+      'shows only initials for an avatar URL of %j',
+      async (avatar_url) => {
+        route('GET', '/api/me', () => json(200, { ...me, avatar_url }))
+        render(<App pathname="/" />)
+        const button = await screen.findByRole('button', { name: 'alice' })
+        expect(button.querySelector('.avatar')?.textContent).toBe('A')
+        expect(button.querySelector('img')).toBeNull()
+      },
+    )
+
     async function openMenu(): Promise<HTMLElement> {
       render(<App pathname="/" />)
       const btn = await screen.findByRole('button', { name: /alice/ })
@@ -303,6 +391,7 @@ describe('session list document names', () => {
     status_reason: null,
     created_at: '2026-01-01T00:00:00Z',
     owner: 'alice',
+    is_owner: true,
     doc_title: null,
     doc_host: null,
     doc_file_name: null,

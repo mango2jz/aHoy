@@ -46,6 +46,7 @@ export function makeSecrets(): Record<string, string> {
     GEMINI_API_KEY: `AIzaCanaryGemini${hex(16)}`,
     GITHUB_APP_PRIVATE_KEY: privateKey,
     GITHUB_CLIENT_SECRET: `canary_client_secret_${hex(20)}`,
+    GOOGLE_CLIENT_SECRET: `canary_google_client_secret_${hex(20)}`,
     GITHUB_WEBHOOK_SECRET: `canary_webhook_secret_${hex(20)}`,
     TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('base64url'),
     // The roles' real passwords (bootstrap.sh sets them); they are secrets too.
@@ -70,6 +71,7 @@ export function backendEnv(): Record<string, string> {
     AHOY_NO_ENV_FILE: '1', // never read the repo-root .env
     APP_ORIGIN,
     ...secrets(),
+    GOOGLE_CLIENT_ID: 'ahoy-e2e.apps.googleusercontent.com',
     DATABASE_URL: dbUrl('ahoy_app', APP_PASSWORD),
     MIGRATION_DATABASE_URL: dbUrl('ahoy_owner', OWNER_PASSWORD),
     // Shared with ahoy-runner: the runner bind-mounts snapshots from the same absolute path.
@@ -123,7 +125,9 @@ export function readPid(): number | null {
 function isOurBackend(pid: number): boolean {
   try {
     const cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
-    return cmd.trim().endsWith(`ahoy serve --port ${BACKEND_PORT} --provider mock --github mock`)
+    return cmd
+      .trim()
+      .endsWith(`ahoy serve --port ${BACKEND_PORT} --provider mock --github mock --google mock`)
   } catch {
     return false // no such process
   }
@@ -169,6 +173,8 @@ export async function startBackend(): Promise<void> {
       '--provider',
       'mock',
       '--github',
+      'mock',
+      '--google',
       'mock',
     ],
     {

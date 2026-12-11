@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahoy.api.repos import repo_list
-from ahoy.auth.deps import CurrentUser
+from ahoy.auth.deps import CurrentUser, get_github_status
 from ahoy.auth.sessions import DB, Auth, AuthState
 from ahoy.authz import Action, check_repo_access, has_repo_access, load_session
 from ahoy.github.app_client import GitHubApp, RepoTarget, SnapshotError, Tree, check_ref
@@ -154,7 +154,8 @@ class SessionOut(BaseModel):
     status_reason: str | None
     shared: bool
     created_at: datetime
-    owner: str  # the owner's GitHub login
+    owner: str  # the owner's GitHub login, or "You" for a document session
+    is_owner: bool
     # Document fields: set once a document session is ready, null for repos. The host is
     # the final URL's hostname only; neither URL is ever sent.
     doc_title: str | None
@@ -185,7 +186,10 @@ def document_label(document: Document | None) -> repo.DocumentLabel | None:
 
 
 def session_out(
-    session: Session, owner_login: str, label: repo.DocumentLabel | None = None
+    session: Session,
+    owner_login: str | None,
+    is_owner: bool,
+    label: repo.DocumentLabel | None = None,
 ) -> SessionOut:
     host = urlsplit(label.final_url).hostname if label and label.final_url else None
     return SessionOut(
@@ -200,7 +204,8 @@ def session_out(
         status_reason=session.status_reason,
         shared=session.shared,
         created_at=session.created_at,
-        owner=owner_login,
+        owner="You" if session.source_kind != "github_repo" else owner_login or "",
+        is_owner=is_owner,
         doc_title=label.title if label else None,
         doc_host=host,
         doc_file_name=label.file_name if label else None,
@@ -575,6 +580,8 @@ async def create_session(
     # 1. The repo must be in the user's listing (it gives the installation), then both
     #    parts of repo access.
     listed = await repo_list(request).repos(auth, db, user)
+    if listed is None:
+        raise HTTPException(409, {"reason": "github_not_linked"})
     found = next((r for r in listed if r.id == source.repo_id), None)
     if found is None or not await check_repo_access(
         auth, db, user, found.id, found.installation_id
@@ -635,7 +642,7 @@ async def create_session(
         await repo.purge(db, user.id, [session.id])
         raise HTTPException(409, {"reason": "account_deleting"})
     preparer(request).start(session)
-    return session_out(session, user.github_login)
+    return session_out(session, user.github_login, True)
 
 
 def _refuse_if_deleting(runner: StepRunner, user: User) -> None:
@@ -698,7 +705,7 @@ async def _create_link(
         raise refusal
     session = await _insert_document_session(runner, user, db, "web_url")
     preparer(request).start_link(session, url.strip())
-    return session_out(session, user.github_login)
+    return session_out(session, user.github_login, True)
 
 
 @router.post("/sessions/upload", status_code=201)
@@ -734,20 +741,29 @@ async def create_upload_session(request: Request, user: CurrentUser, db: DB) -> 
         sha256=received.sha256,
     )
     prep.start_upload(session, received)
-    return session_out(session, user.github_login)
+    return session_out(session, user.github_login, True)
 
 
 @router.get("/sessions")
 async def list_sessions(user: CurrentUser, auth: Auth, db: DB) -> list[SessionOut]:
     """The user's own sessions that they can still access, newest first."""
+    github = await get_github_status(auth, db, user)
     out: list[SessionOut] = []
     for session, label in await repo.list_owned_sessions_with_labels(db, user.id):
+        if session.source_kind == "github_repo" and github != "linked":
+            continue
         if await has_repo_access(auth, db, user, session):
-            out.append(session_out(session, user.github_login, label))
+            out.append(session_out(session, user.github_login, True, label))
+    if (
+        github == "linked"
+        and any(item.source_kind == "github_repo" for item in out)
+        and await get_github_status(auth, db, user) != "linked"
+    ):
+        return [item for item in out if item.source_kind != "github_repo"]
     return out
 
 
-async def _owner_login(db: DB, user: User, session: Session) -> str:
+async def _owner_login(db: DB, user: User, session: Session) -> str | None:
     if session.owner_id == user.id:
         return user.github_login
     owner = await auth_store.get_user(db, session.owner_id)
@@ -806,7 +822,12 @@ async def get_session(id: UUID, request: Request, user: CurrentUser, db: DB) -> 
         if session.source_kind == "github_repo"
         else document_label(await repo.get_document(db, session.id))
     )
-    out = session_out(session, await _owner_login(db, user, session), label)
+    out = session_out(
+        session,
+        await _owner_login(db, user, session),
+        session.owner_id == user.id,
+        label,
+    )
     nodes = await repo.load_nodes(db, session.id)
     errors = {n.step_id: n.error for n in nodes if n.kind == "error"}
     dismissed = await repo.dismissed_step_ids(db, session.id)

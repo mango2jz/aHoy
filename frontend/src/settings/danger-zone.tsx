@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { api, ApiError, SIGNIN_PATH, type ResponseBody } from '../api/client'
+import type { Me } from '../app/avatar-menu'
 
 type Lost = ResponseBody<'/api/me/inaccessible-sessions', 'get'>
 
@@ -91,12 +92,16 @@ export function LostSessions(): ReactElement {
   )
 }
 
-/** "Delete my account": the button stays disabled until the login is typed. */
-export function DeleteAccount({ login }: { login: string }): ReactElement {
+/** "Delete my account": the button stays disabled until the handle is typed. */
+export function DeleteAccount({
+  me: { login, github },
+}: {
+  me: Pick<Me, 'login' | 'github'>
+}): ReactElement {
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const ready = typed.trim().toLowerCase() === login.toLowerCase() && !busy
+  const ready = login !== '' && typed.trim().toLowerCase() === login.toLowerCase() && !busy
 
   function remove(): void {
     setBusy(true)
@@ -108,7 +113,7 @@ export function DeleteAccount({ login }: { login: string }): ReactElement {
         setBusy(false)
         setError(
           e instanceof ApiError && e.reason === 'confirm_login_mismatch'
-            ? "That doesn't match your login. Nothing was deleted."
+            ? "That doesn't match your account handle. Nothing was deleted."
             : "Couldn't delete the account. Nothing was deleted.",
         )
       })
@@ -118,8 +123,10 @@ export function DeleteAccount({ login }: { login: string }): ReactElement {
     <section className="sect" id="account" aria-labelledby="h-acct">
       <h2 id="h-acct">Delete my account</h2>
       <p className="lead">
-        Removes all your sessions, waypoints, settings and GitHub tokens from aHoy, and revokes its
-        access on GitHub. This cannot be undone.
+        {github === 'none'
+          ? 'Removes all your sessions, waypoints and settings from aHoy.'
+          : 'Removes all your sessions, waypoints, settings and GitHub tokens from aHoy, and revokes its access on GitHub.'}{' '}
+        This cannot be undone.
       </p>
       <div className="addrow">
         <label className="lab" htmlFor="confirm">

@@ -213,10 +213,39 @@ async def test_sign_in_sets_dev_cookie_and_me_works(
     me = await client.get("/api/me")
     assert me.status_code == 200
     body = me.json()
-    assert set(body) == {"id", "login", "avatar_url", "private_repo_notice_ack", "quota"}
+    assert set(body) == {
+        "id",
+        "login",
+        "avatar_url",
+        "google_email",
+        "private_repo_notice_ack",
+        "quota",
+        "github",
+        "google",
+    }
+    assert body["github"] == "linked"
+    assert body["google"] is False
+    assert body["google_email"] is None
     assert body["private_repo_notice_ack"] is False
     assert body["login"] == "alice"
     assert body["id"] == str(harness.users[0])
+
+
+@pytest.mark.db
+async def test_me_shows_own_linked_google_email(
+    harness: Harness, client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    await harness.sign_in(client)
+    await auth_store.link_identity(
+        db, harness.users[0], "google", "google-subject", "alice@example.test", None
+    )
+
+    response = await client.get("/api/me")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["google"] is True
+    assert body["google_email"] == "alice@example.test"
 
 
 @pytest.mark.db

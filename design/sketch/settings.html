@@ -8,6 +8,10 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@200..800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="sketch.css">
+<style>
+#link-confirm, body:has(#link-confirm:target) #settings { display: none }
+#link-confirm:target { display: grid }
+</style>
 </head>
 <body>
 <!-- Static design sketch. All data is synthetic. Not shipped. -->
@@ -23,10 +27,11 @@
     </span>
   </header>
 
-  <div class="settings">
+  <div class="settings" id="settings">
     <nav class="snav" aria-label="Settings sections">
       <ul>
-        <li><a href="#model" aria-current="true">Provider and model</a></li>
+        <li><a href="#connected">Connected accounts</a></li>
+        <li><a href="#model">Provider and model</a></li>
         <li><a href="#mode">Command mode</a></li>
         <li><a href="#allowlist">Safe-mode allowlist</a></li>
         <li><a href="#lost">Sessions I can no longer open</a></li>
@@ -37,6 +42,26 @@
     <main class="sheet">
       <h1>Settings</h1>
       <p class="saved">These apply to your own next steps only. Changes save as you make them; last saved <span class="num">14:32</span>.</p>
+
+      <section class="sect" id="connected" aria-labelledby="h-connected">
+        <h2 id="h-connected">Connected accounts</h2>
+        <div class="addrow">
+          <b>GitHub</b> <span>@amara-l</span>
+          <span class="spacer"></span>
+          <button class="btn quiet" type="button">Reconnect GitHub</button>
+        </div>
+        <p class="lead">Reconnect GitHub to see your repo sessions.</p>
+        <div class="addrow">
+          <b>Google</b> <span>amara@example.com</span>
+          <span class="spacer"></span><span>Linked</span>
+        </div>
+        <details class="flags">
+          <summary>Other connection states</summary>
+          <p class="addrow"><b>GitHub</b> <span>@amara-l</span><span class="spacer"></span><span>Linked</span></p>
+          <p class="addrow"><b>GitHub</b><span class="spacer"></span><a class="btn quiet" href="#link-confirm">Connect GitHub</a></p>
+          <p class="addrow"><b>Google</b><span class="spacer"></span><button class="btn quiet" type="button">Connect Google</button></p>
+        </details>
+      </section>
 
       <section class="sect" id="model" aria-labelledby="h-model">
         <h2 id="h-model">Provider and model</h2>
@@ -117,9 +142,9 @@
 
       <section class="sect" id="account" aria-labelledby="h-acct">
         <h2 id="h-acct">Delete my account</h2>
-        <p class="lead">Removes all your sessions, waypoints, settings and GitHub tokens from aHoy, and revokes its access on GitHub. This cannot be undone.</p>
+        <p class="lead">Removes your account, sessions, waypoints, settings and tokens from aHoy. It also revokes access on GitHub if you have GitHub tokens. This cannot be undone.</p>
         <div class="addrow">
-          <label class="lab" for="confirm" style="font-size:12.5px;font-weight:650">Type <code style="font-size:12px">amara-l</code> to confirm</label>
+          <label class="lab" for="confirm" style="font-size:12.5px;font-weight:650">Type your login or email to confirm</label>
           <input class="input m" id="confirm" autocomplete="off" style="max-width:200px">
           <button class="btn danger" disabled aria-disabled="true" style="color:var(--ink-3);border-color:var(--rule);background:var(--tint)">Delete account</button>
         </div>
@@ -135,6 +160,19 @@
         <li>Git history is not filtered. A secret committed in the past is still in it; Auto mode can reach it.</li>
       </ul>
     </aside>
+  </div>
+
+  <div class="settings" id="link-confirm">
+    <div></div>
+    <main class="sheet" aria-labelledby="h-link">
+      <h1 id="h-link">Link GitHub @amara-l to this aHoy account?</h1>
+      <div class="sect">
+        <div class="addrow">
+          <a class="btn" href="#connected">Confirm</a>
+          <a class="btn quiet" href="#connected">Cancel</a>
+        </div>
+      </div>
+    </main>
   </div>
 </div>
 </body>
