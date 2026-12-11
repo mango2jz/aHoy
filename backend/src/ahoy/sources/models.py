@@ -1,10 +1,3 @@
-"""The extracted document (`extracted.json`, spec/sources.md -> Sources (D18)).
-
-Written once by `ahoy.sources.extract` from the `ahoy-extract` container's output and
-never changed. Refs cite `section.id` and `Paragraph.n` ("p. 12 ¶3"), so the validators
-keep those anchors well-formed: ids unique and `s<k>`/`p<k>`, paragraphs numbered 1..n.
-"""
-
 from __future__ import annotations
 
 import re
@@ -15,21 +8,21 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 _SECTION_ID = re.compile(r"^[sp](0|[1-9][0-9]{0,5})$")
 _EXTRACTOR = r"^(trafilatura|pypdf)/[0-9][0-9.]*$"
 MAX_TITLE_CHARS = 1000
-MAX_HTML_SECTIONS = 5000  # PDF sections (pages) are capped at 300 by the extraction limits
+MAX_HTML_SECTIONS = 5000
 
 
 class Paragraph(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    n: int = Field(ge=1)  # 1-based within its section; the anchor "¶n"
+    n: int = Field(ge=1)
     text: str = Field(min_length=1)
 
 
 class Section(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    id: str  # "s1", "s2", ... for HTML ("s0" before the first heading); "p1", ... for PDF
-    title: str = Field(max_length=MAX_TITLE_CHARS)  # heading text (HTML); "Page 12" (PDF)
+    id: str
+    title: str = Field(max_length=MAX_TITLE_CHARS)
     paragraphs: list[Paragraph]
 
     @model_validator(mode="after")
@@ -44,7 +37,7 @@ class Section(BaseModel):
 class ExtractedDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    extractor: str = Field(pattern=_EXTRACTOR)  # "trafilatura/<version>" or "pypdf/<version>"
+    extractor: str = Field(pattern=_EXTRACTOR)
     title: str = Field(max_length=MAX_TITLE_CHARS)
     sections: list[Section]
     char_count: int = Field(ge=0)

@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react'
 
-/** True while the media query matches; false where matchMedia is missing (tests, SSR). */
 export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(
     (onChange) => {

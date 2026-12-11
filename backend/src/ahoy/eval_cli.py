@@ -1,10 +1,3 @@
-"""`ahoy-eval` console script: runs `backend/evals/run.py`.
-
-The eval harness lives in `backend/evals/` (outside the installed package, like the
-fixture it ships with), so this shim puts `backend/` on the path and delegates. It only
-works from a source checkout.
-"""
-
 import importlib
 import sys
 from collections.abc import Sequence

@@ -25,7 +25,6 @@ const BASIS_LABEL: Record<Basis, string> = {
   inference: "model's inference",
 }
 
-// A check, a warning triangle and an open diamond (DESIGN.md "Key-point basis badges").
 const BASIS_GLYPH: Record<Basis, ReactElement> = {
   source_verified: <path d="M3.5 8.4 6.6 11.4 12.5 4.8" />,
   source_unverified: (
@@ -38,7 +37,6 @@ const BASIS_GLYPH: Record<Basis, ReactElement> = {
   inference: <path d="M8 2.5 13.5 8 8 13.5 2.5 8Z" />,
 }
 
-/** The key point's basis: glyph and label in the same ink-2 caption. */
 function BasisBadge({ basis }: { basis: Basis }): ReactElement {
   return (
     <span className="basis">
@@ -52,7 +50,6 @@ function BasisBadge({ basis }: { basis: Basis }): ReactElement {
 
 const isCode = (r: CodeRef | DocRef): r is CodeRef => r.kind === 'code'
 
-/** The ⚠ mark of a reference the harness could not find in the source. */
 function Flag({ title }: { title: string }): ReactElement {
   return (
     <span className="warn" title={title} role="img" aria-label="Reference not found">
@@ -72,7 +69,6 @@ const FileIcon = (): ReactElement => (
   </svg>
 )
 
-/** Titles may carry `code` spans; they render as inline code in the headline. */
 function headline(title: string): ReactNode[] {
   return title
     .split(/`([^`]+)`/)

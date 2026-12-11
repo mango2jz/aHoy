@@ -1,15 +1,3 @@
-"""Gemini provider (google-genai) with JSON-constrained output.
-
-Two wire shapes sit behind one switch (`DEFAULT_WIRE`; the live T39 probe settles it):
-- "union": ask for the step's turn union itself via `response_json_schema` (JSON Schema
-  with `oneOf`). The SDK's `response_schema` cannot carry it: it rejects
-  `oneOf`/`discriminator` and `additionalProperties` client-side in Developer API mode.
-- "flat": ask for its flat twin (`FLAT_OF`: `FlatTurn`, `FlatSourceRef`, ...) via
-  `response_schema` and convert it to the union models in Python.
-
-Run `python -m ahoy.providers.gemini --probe [--wire flat] [--record DIR]` to check.
-"""
-
 import argparse
 import asyncio
 import json
@@ -44,12 +32,6 @@ GEMINI_TIMEOUT_S = 60
 
 
 def _with_enums(node: Any) -> Any:
-    """Copy a JSON Schema, giving every `const` a matching one-value `enum`.
-
-    Pydantic writes Literal tags (each turn arm's `action`, each ref's `kind`) as `const`;
-    Gemini's `response_json_schema` documents `enum`, not `const`, so each also gets the
-    `enum` form to pin its tag.
-    """
     if isinstance(node, list):
         return [_with_enums(v) for v in node]
     if not isinstance(node, dict):
@@ -61,11 +43,6 @@ def _with_enums(node: Any) -> Any:
 
 
 def _require_tags(node: Any) -> Any:
-    """Make every defaulted `const` property required (the `kind` tag of CodeRef/DocRef).
-
-    A defaulted discriminator is optional in Pydantic's schema; on the wire the model must
-    always write it, or the reply cannot be routed to its union arm.
-    """
     if isinstance(node, list):
         return [_require_tags(v) for v in node]
     if not isinstance(node, dict):
@@ -82,18 +59,15 @@ def _require_tags(node: Any) -> Any:
 
 
 def flat_model(schema: type[BaseModel]) -> type[BaseModel]:
-    """The flat wire twin of a request model (itself if it holds no union)."""
     return FLAT_OF.get(schema, schema)
 
 
 def wire_json_schema(schema: type[BaseModel]) -> dict[str, Any]:
-    """The JSON Schema sent on the union wire (harness-set fields left out)."""
     result: dict[str, Any] = _with_enums(_require_tags(schema.model_json_schema()))
     return result
 
 
 def _flat_response_schema(schema: type[BaseModel]) -> types.Schema:
-    """Convert the flat model's JSON Schema to Gemini's response_schema subset."""
     raw = _with_enums(flat_model(schema).model_json_schema())
 
     def drop_consts(node: Any) -> Any:
@@ -108,7 +82,6 @@ def _flat_response_schema(schema: type[BaseModel]) -> types.Schema:
 
 
 def wire_schema(schema: type[BaseModel], wire: WireMode) -> dict[str, Any]:
-    """The JSON Schema the model is asked for: the union wire's, or the flat twin's."""
     if wire == "union":
         return wire_json_schema(schema)
     return _flat_response_schema(schema).model_dump(mode="json", by_alias=True, exclude_unset=True)
@@ -131,12 +104,6 @@ def build_config(
 
 
 def parse_wire[M: BaseModel](text: str, schema: type[M], wire: WireMode) -> M:
-    """Validate JSON text as `schema`, via its flat twin on the flat wire.
-
-    Harness-set fields the model wrote are ignored on both wires: dropped before the flat
-    wire validates, reset to their defaults after either wire (`scrub_harness_set`).
-    Raises `ValidationError` (or `TurnConversionError` for an inconsistent flat turn).
-    """
     if wire == "union":
         return scrub_harness_set(schema.model_validate_json(text))
     try:
@@ -145,7 +112,7 @@ def parse_wire[M: BaseModel](text: str, schema: type[M], wire: WireMode) -> M:
         data = None
     model = flat_model(schema)
     flat = (
-        model.model_validate_json(text)  # not JSON: raises the usual ValidationError
+        model.model_validate_json(text)
         if data is None
         else model.model_validate(strip_harness_set_keys(data))
     )
@@ -169,7 +136,6 @@ def to_contents(messages: list[Message]) -> tuple[str | None, list[types.Content
 def parse_turn_text(
     text: str | None, schema: TurnSchema, wire: WireMode
 ) -> ToolTurn | AnyAnswerTurn:
-    """Parse the model's JSON text into a turn; any problem becomes a `ProviderError`."""
     if not text or not text.strip():
         raise ProviderError("gemini returned no text", raw=text)
     try:
@@ -194,7 +160,7 @@ class GeminiProvider:
             raise ProviderError("GEMINI_API_KEY is not set")
         self._client = genai.Client(
             api_key=settings.gemini_api_key.get_secret_value(),
-            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_S * 1000),  # milliseconds
+            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_S * 1000),
         )
         self.model = settings.gemini_model
         self.wire = wire
@@ -214,9 +180,9 @@ class GeminiProvider:
             raise ProviderError(
                 f"gemini API error {exc.code} {exc.status}: {exc.message}"
             ) from None
-        except ValueError as exc:  # SDK-side schema rejection
+        except ValueError as exc:
             raise ProviderError(f"gemini request rejected: {exc}") from None
-        except httpx.HTTPError as exc:  # transport: connect, timeout, protocol
+        except httpx.HTTPError as exc:
             raise ProviderError(f"gemini transport error: {type(exc).__name__}: {exc}") from None
         self.last_response = response
         return parse_response(response, schema, self.wire)

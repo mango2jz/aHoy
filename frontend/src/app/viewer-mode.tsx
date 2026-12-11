@@ -1,6 +1,5 @@
 import type { ReactElement } from 'react'
 
-/** The view-only bar a non-owner sees (main.html `.vbar`). */
 export function ViewerBar({ owner }: { owner: string }): ReactElement {
   return (
     <div className="vbar" role="status">

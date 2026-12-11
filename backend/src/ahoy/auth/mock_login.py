@@ -1,10 +1,3 @@
-"""`GET /auth/mock/login?user=<alice|bob|mallory>&provider=github|google`.
-
-`create_app` includes this router only with a mock identity provider in dev or test. GitHub
-sign-in uses the regular callback completion path. Google sign-in creates only a Google
-identity and an aHoy session, and discards the mock token response.
-"""
-
 import hmac
 import logging
 import secrets
@@ -51,7 +44,7 @@ async def mock_login(
     if provider != "github":
         raise HTTPException(400, "unknown mock provider")
     github = auth.github
-    if not isinstance(github, MockGitHub):  # create_app never registers it otherwise
+    if not isinstance(github, MockGitHub):
         raise HTTPException(404)
     if user not in github.users:
         raise HTTPException(400, "unknown mock user")

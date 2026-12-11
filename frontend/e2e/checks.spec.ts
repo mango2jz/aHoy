@@ -1,6 +1,3 @@
-// T58: the check loop end to end. Quiz me -> answer -> grading waypoint -> the knowledge map
-// shows the claim moving (declared unsure -> challenged: the mock grades "partial", and a
-// partial is not a pass); a sibling branch still shows the claim as declared.
 import { resolve } from 'node:path'
 import type { Page } from '@playwright/test'
 import type { components } from '../src/api/schema.d.ts'
@@ -13,7 +10,7 @@ type Detail = {
 }
 const EVIDENCE = resolve(import.meta.dirname, '../e2e-evidence')
 const headers = { Origin: APP_ORIGIN, 'X-Ahoy-CSRF': '1' }
-const CLAIM = 'A README describes what a repository is.' // the mock's first intake claim (c1)
+const CLAIM = 'A README describes what a repository is.'
 
 test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -45,7 +42,6 @@ async function selectNode(page: Page, nodeId: string): Promise<void> {
 
 const side = (page: Page) => page.getByRole('complementary', { name: 'Selected node' })
 
-/** The claim's row in the open knowledge map, with its status text. */
 function mapRow(page: Page) {
   return page
     .getByRole('region', { name: 'Knowledge map' })
@@ -68,7 +64,6 @@ test('Quiz me, answer, grading waypoint: the map moves the claim; a sibling stil
   expect(created.status(), await created.text()).toBe(201)
   const { id } = (await created.json()) as { id: string }
 
-  // Intake: mark the first claim Unsure (declared), Start -> Overview.
   await page.goto(`/s/${id}`)
   const intake = page.getByRole('region', { name: 'Intake' })
   await expect(intake.getByRole('button', { name: 'Start' })).toBeEnabled({ timeout: 30_000 })
@@ -77,7 +72,6 @@ test('Quiz me, answer, grading waypoint: the map moves the claim; a sibling stil
   const d1 = await settledDetail(page, id, 2)
   const overview = d1.nodes.find((n) => n.kind === 'waypoint')!.id
 
-  // Sibling branch: Deeper from the Overview, before any check.
   const deeper = await page.request.post(`/api/sessions/${id}/steer`, {
     headers,
     data: { parent_id: overview, wedge: 'deeper', instruction: 'Go one level deeper.' },
@@ -86,7 +80,6 @@ test('Quiz me, answer, grading waypoint: the map moves the claim; a sibling stil
   const d2 = await settledDetail(page, id, 3)
   const sibling = d2.nodes.find((n) => n.kind === 'waypoint' && n.id !== overview)!.id
 
-  // Quiz me: the wheel (hold on the Overview, rest on Learn..., drag to the outer ring item).
   await page.reload()
   await selectNode(page, overview)
   await holdOnNode(page, overview)
@@ -106,7 +99,6 @@ test('Quiz me, answer, grading waypoint: the map moves the claim; a sibling stil
   expect(quizStep.parent_node_id).toBe(overview)
   const quiz = d3.nodes.find((n) => n.kind === 'waypoint' && n.step_id === quizStep.id)!.id
 
-  // Answer both questions in the quiz form; Submit grades them.
   await selectNode(page, quiz)
   const form = side(page).getByRole('region', { name: 'Quiz' })
   await expect(form).toBeVisible()
@@ -119,28 +111,23 @@ test('Quiz me, answer, grading waypoint: the map moves the claim; a sibling stil
   expect(gradeStep.parent_node_id).toBe(quiz)
   const grading = d4.nodes.find((n) => n.kind === 'waypoint' && n.step_id === gradeStep.id)!.id
 
-  // The grading waypoint shows its verdicts.
   await selectNode(page, grading)
   await expect(side(page).getByText('Mostly right.').first()).toBeVisible()
   await page.screenshot({ path: `${EVIDENCE}/v6-grading.png` })
 
-  // The map on the grading waypoint: the claim moved off "Declared unsure".
   await openMap(page)
   await expect(mapRow(page)).toContainText('Challenged')
   await page.screenshot({ path: `${EVIDENCE}/v6-map.png` })
 
-  // The sibling branch (never graded): still declared, the check did not reach it.
   await selectNode(page, sibling)
   await openMap(page)
   await expect(mapRow(page)).toContainText('Declared unsure')
   await expect(mapRow(page)).not.toContainText('Challenged')
 
-  // And back on the Overview (before the check): declared too.
   await selectNode(page, overview)
   await openMap(page)
   await expect(mapRow(page)).toContainText('Declared unsure')
 
-  // The API says the same: claim status is derived per node path.
   const claimsAt = async (nodeId: string) =>
     (await (await page.request.get(`/api/sessions/${id}/claims?node_id=${nodeId}`)).json()) as {
       text: string

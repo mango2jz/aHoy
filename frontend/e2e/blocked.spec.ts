@@ -1,8 +1,5 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
-// Phase 5: the command gate end to end (blocked dots, real sandbox output, modes, Allow blocked…).
-// The mock provider runs `[[shell: <command>]]` from a Custom… steer; an Allow blocked… step runs
-// exactly the allowed command. Set AHOY_E2E_SHOTS=<dir> to also save screenshots.
 import type { BrowserContext, Page } from '@playwright/test'
 import { APP_ORIGIN } from './env.ts'
 import { expect, openOverview, signIn, test } from './fixtures.ts'
@@ -64,7 +61,6 @@ async function settled(page: Page, id: string, steps: number): Promise<Detail> {
   return detail(page, id)
 }
 
-/** Open the wheel on the k-th waypoint row with Space, move to `label`, Enter (and type `text`). */
 async function steer(page: Page, k: number, label: string, text?: string): Promise<void> {
   const list = await openNodes(page)
   await list.locator('li[data-kind="waypoint"] button').nth(k).focus()
@@ -88,11 +84,10 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
   let page: Page
   let ctx: BrowserContext
   let sessionId = ''
-  let steps = 2 // Intake and the seeded Overview
+  let steps = 2
   let aliceId = ''
-  let blockedWp = -1 // waypoint index of the `echo hi | cat` step (C4)
+  let blockedWp = -1
 
-  /** Steer Custom… from the Overview with `[[shell: cmd]]`; returns the new step's nodes. */
   async function shellStep(cmd: string, parentIdx = 0): Promise<Node[]> {
     const before = await detail(page, sessionId)
     await steer(page, parentIdx, 'Custom…', `[[shell: ${cmd}]]`)
@@ -111,7 +106,7 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
     await setMode(page, 'safe')
     const created = await page.request.post('/api/sessions', {
       headers: HEADERS,
-      data: { repo_id: 7002 }, // fixture/public (mock GitHub)
+      data: { repo_id: 7002 },
     })
     expect(created.ok(), await created.text()).toBe(true)
     sessionId = ((await created.json()) as { id: string }).id
@@ -131,9 +126,8 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
     await expect(list.locator('li[data-kind="blocked"]')).toHaveCount(0)
     await list.locator('li[data-kind="waypoint"] button').last().click()
     await expect(page.locator('.badge-blocked')).toContainText('1 blocked')
-    await expect(page.locator('.badge-blocked svg line')).toBeVisible() // the slash
+    await expect(page.locator('.badge-blocked svg line')).toBeVisible()
     await shot(page, 'c-blocked-waypoint')
-    // The blocked call is listed on its waypoint, while the graph contains only knowledge nodes.
     await page
       .getByRole('complementary', { name: 'Selected node' })
       .locator('.route-list li.blk button')
@@ -171,7 +165,7 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
     const group = page.getByRole('radiogroup', { name: 'Commands' })
     await expect(group.getByRole('radio', { name: 'Auto' })).toHaveAttribute('aria-checked', 'true')
     await expect(page.locator('.seg.is-auto')).toBeVisible()
-    await expect(group.locator('svg')).toBeVisible() // the triangle
+    await expect(group.locator('svg')).toBeVisible()
     await shot(page, 'b-topbar-auto')
     added = await shellStep('cat .env')
     expect(added.map((n) => n.kind)).toEqual(['tool', 'blocked', 'waypoint'])
@@ -194,7 +188,6 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
       .count()
       .then((n) => n - 1)
 
-    // The wedge is present in Safe.
     await list.locator('li[data-kind="waypoint"] button').nth(blockedWp).click()
     await list.locator('li[data-kind="waypoint"] button').nth(blockedWp).focus()
     await page.keyboard.press('Space')
@@ -219,7 +212,6 @@ test.describe.serial('Phase 5: blocked commands and modes', () => {
     expect(run.tool?.name).toBe('shell')
     expect(run.tool?.output.trim()).toBe('hi')
     expect(run.tool?.approved_by).toBe(aliceId)
-    // Nothing else in the step ran with an approval.
     expect(fresh[0]!.tool?.approved_by ?? null).toBeNull()
     const waypoint = fresh.find((node) => node.kind === 'waypoint')!
     await list.locator(`li[data-node-id="${waypoint.id}"] button`).click()

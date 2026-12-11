@@ -1,20 +1,3 @@
-"""`GET /api/steps/{step_id}/events`: a step's events as SSE (SPEC -> API).
-
-Authorized through the step's session (`Action.SUBSCRIBE`); a missing step and an
-unseeable one are the same 404. The stream is `EventBus.replay_then_live`: a `status`
-event, the persisted node events after `Last-Event-ID`, then live events, ending after the
-final waypoint, intake or error event.
-
-Each SSE message is `id: <seq>`, `event: <type>`, `data: <the event as JSON>`. `status` and
-`queued` events have seq 0 in their JSON; their SSE `id` is the stream's resume cursor (the
-highest seq sent so far, or `Last-Event-ID`) instead, so they never rewind the browser's
-`lastEventId` and a reconnect resumes where the client really is.
-
-While the stream is open, access is re-checked with `fresh=True` every
-`app.state.sse_recheck_s` seconds (60); losing access (404/403/401) ends the stream.
-GitHub being unavailable (503) does not: the next re-check tries again.
-"""
-
 import asyncio
 import contextlib
 import logging
@@ -43,11 +26,10 @@ router = APIRouter(prefix="/api")
 
 
 class StepEventMessage(RootModel[StepEvent]):
-    """The JSON in one SSE `data:` line (documented in OpenAPI for generated types)."""
+    pass
 
 
 def parse_last_event_id(raw: str | None) -> int:
-    """`Last-Event-ID` as an int in [0, 10**9]; anything unparsable is 0."""
     try:
         value = int((raw or "").strip())
     except ValueError:
@@ -60,11 +42,6 @@ async def guarded(
     still_allowed: Callable[[], Awaitable[bool]],
     interval: float,
 ) -> AsyncGenerator[AnyStepEvent]:
-    """`events`, ended as soon as `still_allowed()` (asked every `interval` s) is False.
-
-    A due re-check runs before the next event is sent, also when that event is already
-    waiting: a steady flow of events must not postpone it (nothing is sent past the
-    deadline without a passing check)."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + interval
     pending: asyncio.Future[AnyStepEvent] | None = None
@@ -91,7 +68,7 @@ async def guarded(
             with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
                 await pending
         elif pending is not None and not pending.cancelled():
-            pending.exception()  # mark seen: an unsent outcome must not log "never retrieved"
+            pending.exception()
 
 
 def _sse(event: AnyStepEvent, cursor: int) -> ServerSentEvent:
@@ -114,7 +91,7 @@ async def step_events(
 ) -> EventSourceResponse:
     step = await repo.get_step(db, step_id)
     if step is None:
-        raise HTTPException(404, "not found")  # the same answer as an unseeable session
+        raise HTTPException(404, "not found")
     session = await load_session(request, db, user, step.session_id, Action.SUBSCRIBE)
 
     auth = get_auth(request)
@@ -139,11 +116,10 @@ async def _stream(
     interval: float,
     request: Request,
 ) -> AsyncIterator[ServerSentEvent]:
-    # The stream outlives the request's DB session: every read uses its own.
     async def load_status() -> StepStatus:
         async with maker() as db:
             step = await repo.get_step(db, step_id)
-        if step is None:  # purged meanwhile: nothing more will come
+        if step is None:
             return "interrupted"
         return step.status
 
@@ -159,14 +135,12 @@ async def _stream(
                 )
         except HTTPException as exc:
             if exc.status_code == 503:
-                return True  # GitHub is down: not a revocation, ask again next time
+                return True
             log.info("step %s stream closed: access re-check %d", step_id, exc.status_code)
             return False
         return True
 
     async def still_visible() -> bool:
-        # Asked after subscribing: an unshare commits before it closes the streams, so a
-        # subscriber it missed reads `shared = false` here.
         async with maker() as db:
             session = await repo.get_session(db, session_id)
         return session is not None and (session.shared or session.owner_id == user.id)

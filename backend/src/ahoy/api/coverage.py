@@ -1,5 +1,3 @@
-"""`GET /api/sessions/{id}/coverage`: source sections or files read on a node's path."""
-
 import asyncio
 import sys
 from contextlib import AsyncExitStack
@@ -77,7 +75,6 @@ def _read_repo(path: list[GraphNode], snapshot_root: Path) -> CoverageOut:
             canonical = relative(snapshot, resolve(snapshot, file_path))
         except (PathError, ValueError):
             continue
-        # Successful output starts with the path, which can itself look like an error.
         if tool.output.startswith("error:") and not tool.output.startswith(f"{canonical}: lines "):
             continue
         if canonical in file_set:

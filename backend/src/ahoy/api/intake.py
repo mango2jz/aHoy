@@ -1,5 +1,3 @@
-"""Intake submission and the dedicated Intake and Overview retry routes."""
-
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
@@ -109,7 +107,6 @@ def _retry_state_check(session_id: UUID, wedge: str, target: Step | None) -> Quo
         ).all()
         if any(row.status in ("queued", "running", "done") for row in rows):
             raise StoreError(f"{wedge} is not retryable")
-        # A competing retry can fail before this transaction acquires the session lock.
         if (
             target is None
             or not rows

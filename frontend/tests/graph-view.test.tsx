@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphView } from '../src/graph/graph-view'
 import type { ActiveStep, GraphNode } from '../src/graph/to-elements'
 
-// A stand-in for Cytoscape (jsdom has no canvas) that records what the view does to it.
 const fake = vi.hoisted(() => {
   type Box = { x1: number; y1: number; x2: number; y2: number; w: number; h: number }
   const state = {
@@ -145,10 +144,8 @@ describe('GraphView', () => {
     expect(fake.state.animates.get('a')).toBe(1)
     rerender(<GraphView {...props} nodes={nodes} activeSteps={running} />)
     expect(fake.state.batches).toBe(1)
-    // a new array with the same content (and a new activeSteps with the same running set)
     rerender(<GraphView {...props} nodes={[...nodes]} activeSteps={[...running]} />)
     expect(fake.state.animates.get('a')).toBe(1)
-    // a different running set restarts it
     rerender(
       <GraphView
         {...props}
@@ -214,7 +211,6 @@ describe('GraphView', () => {
     fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 10, clientY: 10 })
     const ring = container.querySelector('.hold-ring')!
     expect(ring).not.toBeNull()
-    // disc radius 10 + 7 px gap at zoom 1
     expect(ring.getAttribute('r')).toBe('17')
     expect((ring as SVGCircleElement).style.strokeDashoffset).toBe('0')
     act(() => void vi.advanceTimersByTime(300))

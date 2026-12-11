@@ -16,7 +16,6 @@ function quoteRange(text: string, quote: string): [number, number] | null {
   const exact = text.indexOf(quote)
   if (exact >= 0) return [exact, exact + quote.length]
 
-  // Match the extractor's normalized spacing while keeping offsets into the original text.
   const starts: number[] = []
   const ends: number[] = []
   let normalized = ''
@@ -139,9 +138,6 @@ export function TextViewer({
   const [failed, setFailed] = useState(false)
   const back = useRef<HTMLButtonElement>(null)
 
-  // Focus Back on open, and again when the loaded passage replaces the loading view (its
-  // Back button is a new element; focus would otherwise fall to the body). Focus the user
-  // moved elsewhere meanwhile is left alone.
   useEffect(() => {
     const active = globalThis.document.activeElement
     if (!document || active === null || active === globalThis.document.body) back.current?.focus()

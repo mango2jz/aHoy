@@ -1,13 +1,9 @@
-// Cytoscape styles for the session chart, built from the DESIGN.md tokens.
-// Cytoscape cannot read CSS variables and cannot parse oklch(), so the tokens are read once from
-// :root and converted to rgb() here.
 import type { StylesheetJsonBlock } from 'cytoscape'
 
 export const TOKEN_NAMES = ['chart', 'ink', 'ink-3', 'ink-4', 'ink-5', 'route', 'slate'] as const
 export type TokenName = (typeof TOKEN_NAMES)[number]
 export type ChartTokens = Record<TokenName, string> & { sans: string; mono: string }
 
-/** Fallback used when :root has no token (tests, SSR). Mirrors src/app/tokens.css; keep in sync. */
 export const FALLBACK: ChartTokens = {
   chart: 'oklch(97.2% 0.006 232)',
   ink: 'oklch(24% 0.028 258)',
@@ -20,7 +16,6 @@ export const FALLBACK: ChartTokens = {
   mono: "'Atkinson Hyperlegible Mono', ui-monospace, Menlo, monospace",
 }
 
-/** Read the tokens once from :root. */
 export function readTokens(): ChartTokens {
   const out: ChartTokens = { ...FALLBACK }
   if (typeof document === 'undefined') return out
@@ -34,7 +29,6 @@ export function readTokens(): ChartTokens {
 
 const OKLCH = /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)\s*\)$/
 
-/** oklch(...) to rgb(...); anything else (rgb, hex, names) passes through. */
 export function toRgb(css: string): string {
   const m = OKLCH.exec(css.trim())
   if (!m) return css
@@ -78,7 +72,6 @@ export function buildStyle(tokens: ChartTokens = readTokens()): StylesheetJsonBl
         width: 'data(size)',
         height: 'data(size)',
         label: 'data(canvasLabel)',
-        // Cytoscape accepts double quotes around font family names.
         'font-family': tokens.sans.replaceAll("'", '"'),
         'font-size': LABEL_FONT_SIZE,
         'line-height': LABEL_LINE_HEIGHT / LABEL_FONT_SIZE,
@@ -100,23 +93,18 @@ export function buildStyle(tokens: ChartTokens = readTokens()): StylesheetJsonBl
       selector: 'node.root',
       style: {
         'outline-width': 1.2,
-        // Cytoscape adds the 2px border and 1.2px outline to the ring's diameter.
         'outline-offset': 6.8,
         'outline-color': c.route,
         'outline-opacity': 0.55,
       },
     },
-    // On route.
     {
       selector: 'node.route',
       style: { 'background-color': c.route, color: c.ink, 'font-weight': 600 },
     },
-    // The current node and the one being dragged draw (with their labels) above the rest.
     { selector: 'node.current', style: { 'font-weight': 700, 'z-index': 20 } },
     { selector: 'node:grabbed', style: { 'z-index': 30 } },
-    // No Cytoscape press box: the hold ring is the only press feedback (DESIGN.md "Hold ring").
     { selector: 'node:active', style: { 'overlay-opacity': 0 } },
-    // Running or queued step.
     {
       selector: 'node.pulse',
       style: {
@@ -135,7 +123,6 @@ export function buildStyle(tokens: ChartTokens = readTokens()): StylesheetJsonBl
         'outline-opacity': 1,
       },
     },
-    // Branches.
     {
       selector: 'edge',
       style: { width: 1, 'line-color': c['ink-5'], 'curve-style': 'straight' },

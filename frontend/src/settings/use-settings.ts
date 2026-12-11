@@ -9,18 +9,11 @@ export const MODE_ORDER: readonly CommandMode[] = ['read_only', 'safe', 'auto']
 
 export interface UseSettings {
   settings: SettingsView | null
-  /** Set when the last save failed (the change was rolled back); cleared by the next save. */
   error: boolean
-  /** Time of the last successful save, or null. */
   savedAt: Date | null
   save: (patch: SettingsPatch) => void
 }
 
-/**
- * The signed-in user's settings. `save` is optimistic: the change shows at once and is
- * rolled back to the last server-confirmed value if the PUT fails. Only the newest save
- * decides the final state, so a slow older response never overwrites a newer choice.
- */
 export function useSettings(enabled = true): UseSettings {
   const [settings, setSettings] = useState<SettingsView | null>(null)
   const [error, setError] = useState(false)
@@ -40,7 +33,7 @@ export function useSettings(enabled = true): UseSettings {
         confirmed.current = s
         setSettings(s)
       })
-      .catch(() => undefined) // 401 redirects inside the client
+      .catch(() => undefined)
     return () => {
       alive = false
     }

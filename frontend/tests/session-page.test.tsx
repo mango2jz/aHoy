@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app/app'
 
-// Every GraphView render's props, so a test can tell whether a poll re-rendered the graph.
 const graphProps = vi.hoisted(() => [] as { nodes: unknown; onSelect?: (id: string) => void }[])
 vi.mock('../src/graph/graph-view', () => ({
   GraphView: (p: { nodes: unknown; onSelect?: (id: string) => void }) => {
@@ -61,8 +60,6 @@ const base = {
   steps: [],
 }
 
-// /api/me (fetched once per session page, for the owner check) is answered separately, so
-// fetchMock sees, and its call counts count, only the session requests.
 const meFetch = vi.fn(() => Promise.resolve(json({ id: 'u1', login: 'alice', avatar_url: '' })))
 
 const settingsBody = {
@@ -161,7 +158,7 @@ describe('session page', () => {
     expect(screen.getByText('Mock answer')).toBeTruthy()
     const calls = fetchMock.mock.calls.length
     await new Promise((r) => setTimeout(r, 1500))
-    expect(fetchMock.mock.calls.length).toBe(calls) // polling stopped
+    expect(fetchMock.mock.calls.length).toBe(calls)
   })
 
   it('shows the failure reason', async () => {
@@ -295,7 +292,6 @@ describe('session page', () => {
     const sent = (i: number): string | null =>
       new Headers(fetchMock.mock.calls[i]![1]?.headers).get('If-None-Match')
 
-    // Hidden then visible: the ready poll re-fetches at once instead of after 3 s.
     let visibility: DocumentVisibilityState = 'visible'
     beforeEach(() => {
       visibility = 'visible'
@@ -340,7 +336,7 @@ describe('session page', () => {
       const nodes = graphProps.at(-1)!.nodes
       await poll()
       expect(sent(1)).toBe('"e1"')
-      expect(graphProps.length).toBe(renders) // a 304 re-renders nothing
+      expect(graphProps.length).toBe(renders)
       expect(graphProps.at(-1)!.nodes).toBe(nodes)
 
       await poll()
@@ -388,7 +384,7 @@ describe('session page', () => {
       expect(detailCalls()).toEqual([
         ['/api/sessions/a', null],
         ['/api/sessions/a', '"ea"'],
-        ['/api/sessions/b', null], // never a's tag
+        ['/api/sessions/b', null],
       ])
       await poll()
       expect(detailCalls()[3]).toEqual(['/api/sessions/b', '"eb"'])

@@ -49,8 +49,8 @@ describe('useSettings ordering', () => {
     act(() => h.result.current.save({ mode: 'read_only' }))
     act(() => h.result.current.save({ mode: 'auto' }))
     expect(h.result.current.settings!.mode).toBe('auto')
-    await act(async () => puts[1]!.resolve(ok('auto'))) // newer first
-    await act(async () => puts[0]!.resolve(ok('read_only'))) // older last
+    await act(async () => puts[1]!.resolve(ok('auto')))
+    await act(async () => puts[0]!.resolve(ok('read_only')))
     expect(h.result.current.settings!.mode).toBe('auto')
   })
 
@@ -58,13 +58,12 @@ describe('useSettings ordering', () => {
     const h = await loaded()
     act(() => h.result.current.save({ mode: 'read_only' }))
     act(() => h.result.current.save({ mode: 'auto' }))
-    await act(async () => puts[0]!.resolve(ok('read_only'))) // older confirms late
+    await act(async () => puts[0]!.resolve(ok('read_only')))
     await act(async () =>
       puts[1]!.resolve(
         new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } }),
       ),
     )
-    // The older response is superseded (ignored), so the rollback target is the loaded value.
     expect(h.result.current.settings!.mode).toBe('safe')
     expect(h.result.current.error).toBe(true)
   })

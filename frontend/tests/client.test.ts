@@ -47,7 +47,6 @@ describe('api client', () => {
 
   it('types path, body and response from the generated schema', async () => {
     fetchMock.mockImplementation(() => Promise.resolve(json(200, { id: 's1' })))
-    // Type-only: never invoked, tsc must reject each call.
     const _rejected = async () => {
       // @ts-expect-error unknown path
       await api.get('/api/nope')
@@ -101,7 +100,6 @@ describe('api client', () => {
 
   it.each(['put', 'patch', 'delete'] as const)('sends the CSRF header on %s', async (m) => {
     fetchMock.mockImplementation(() => Promise.resolve(json(200, {})))
-    // Methods without generated operations: exercise the verb directly.
     const call = api[m] as unknown as (p: string) => Promise<unknown>
     await call('/api/me')
     const [, init] = fetchMock.mock.calls[0]!

@@ -1,10 +1,3 @@
-"""Turn and Waypoint models (SPEC -> Agent step), and the domain and API models.
-
-A step's turn union is `ToolTurn` plus the answer turn its wedge picks (`any_turn_for`).
-Providers ask the model for it directly (union wire) or for its flat twin (`FLAT_OF`) and
-convert; see plan.md (T2 spike) and T39.
-"""
-
 from typing import Annotated, Any, Literal, NamedTuple
 from uuid import UUID
 
@@ -33,13 +26,6 @@ class ToolTurn(BaseModel):
 
 
 class _HarnessSet:
-    """Field marker: left out of the validation-mode JSON Schema, kept in serialization mode.
-
-    The model is asked for turns with the validation-mode schema (`model_json_schema()`,
-    which the Gemini provider uses for both wires), so it never sees a harness-set field;
-    API responses (serialization mode) still carry it.
-    """
-
     def __get_pydantic_json_schema__(
         self, core_schema: CoreSchema, handler: GetJsonSchemaHandler
     ) -> JsonSchemaValue:
@@ -47,12 +33,6 @@ class _HarnessSet:
             raise PydanticOmit
         return handler(core_schema)
 
-
-# --- v6 wire models (SPEC -> spec/harness.md -> Agent step) ----------------------------
-# Every model the model writes forbids extra fields, so an answer of the wrong kind (a
-# `deeper` step returning `quiz`, an intake answer in a waypoint schema, ...) fails
-# validation and takes the normal retry. Harness-set fields (`valid`, `basis`, `claim_id`)
-# are `_HarnessSet`: never in the schema sent to the model.
 
 _WIRE = ConfigDict(extra="forbid")
 
@@ -67,8 +47,6 @@ class CodeRef(BaseModel):
     start_line: int
     end_line: int
     note: str
-    # Set by the harness after checking the ref against the snapshot (T6); never asked of
-    # the model. False shows a warning badge.
     valid: Annotated[bool, _HarnessSet()] = True
 
 
@@ -76,10 +54,10 @@ class DocRef(BaseModel):
     model_config = _WIRE
 
     kind: Literal["doc"] = "doc"
-    section_id: str  # e.g. "p12" or "s3"
+    section_id: str
     start_par: int
     end_par: int
-    quote: str  # <= 300 chars, verbatim from those paragraphs
+    quote: str
     note: str
     valid: Annotated[bool, _HarnessSet()] = True
 
@@ -91,7 +69,7 @@ class KeyPoint(BaseModel):
     model_config = _WIRE
 
     text: str
-    ref_ids: list[int] = []  # indexes into Waypoint.refs
+    ref_ids: list[int] = []
     basis: Annotated[
         Literal["source_verified", "source_unverified", "inference"], _HarnessSet()
     ] = "inference"
@@ -102,21 +80,21 @@ class NextMove(BaseModel):
 
     model_config = _WIRE
 
-    label: str  # <= 5 words, shown on the ring
-    instruction: str  # the full question, sent as the steer's instruction
+    label: str
+    instruction: str
     target: Literal["unknown_prerequisite", "goal", "assumption", "tangent"]
 
 
 class Waypoint(BaseModel):
     model_config = _WIRE
 
-    title: str  # <= 8 words
-    summary: str  # <= 150 words, plain language, markdown allowed
-    key_points: list[KeyPoint]  # 2-5
+    title: str
+    summary: str
+    key_points: list[KeyPoint]
     refs: list[SourceRef]
-    assumptions: list[str] = []  # 0-3
-    open_questions: list[str] = []  # 0-3
-    next_moves: list[NextMove]  # 0-5, the Explore... ring
+    assumptions: list[str] = []
+    open_questions: list[str] = []
+    next_moves: list[NextMove]
     confidence: Literal["high", "medium", "low"]
 
 
@@ -133,8 +111,8 @@ class Intake(BaseModel):
     model_config = _WIRE
 
     title: str
-    summary: str  # <= 80 words
-    claims: list[CandidateClaim]  # 5-12
+    summary: str
+    claims: list[CandidateClaim]
 
 
 class CheckTarget(BaseModel):
@@ -142,8 +120,8 @@ class CheckTarget(BaseModel):
 
     model_config = _WIRE
 
-    key_point: int | None = None  # index into the PARENT waypoint's key_points
-    claim_alias: Annotated[str | None, Field(pattern=CLAIM_ALIAS_PATTERN)] = None  # e.g. "c3"
+    key_point: int | None = None
+    claim_alias: Annotated[str | None, Field(pattern=CLAIM_ALIAS_PATTERN)] = None
 
     @model_validator(mode="after")
     def _exactly_one(self) -> "CheckTarget":
@@ -155,32 +133,32 @@ class CheckTarget(BaseModel):
 class QuizQuestion(BaseModel):
     model_config = _WIRE
 
-    id: str  # "q1".."q3"
+    id: str
     target: CheckTarget
-    question: str  # a retrieval or diagnostic question, not yes/no
-    claim_id: Annotated[UUID | None, _HarnessSet()] = None  # resolved by the harness (T51)
+    question: str
+    claim_id: Annotated[UUID | None, _HarnessSet()] = None
 
 
 class ClaimVerdict(BaseModel):
     model_config = _WIRE
 
-    question_id: str | None = None  # quiz_answer steps: the graded question
-    target: CheckTarget | None = None  # explain_back steps: what the explanation covered
+    question_id: str | None = None
+    target: CheckTarget | None = None
     result: Literal["passed", "partial", "failed"]
-    explanation: str  # what was right, what was missing
-    claim_id: Annotated[UUID | None, _HarnessSet()] = None  # resolved by the harness (T51)
+    explanation: str
+    claim_id: Annotated[UUID | None, _HarnessSet()] = None
 
 
 class QuizWaypoint(Waypoint):
     """The answer of `quiz` steps."""
 
-    quiz: list[QuizQuestion]  # 2-3
+    quiz: list[QuizQuestion]
 
 
 class GradingWaypoint(Waypoint):
     """The answer of `explain_back` and `quiz_answer` steps."""
 
-    verdicts: list[ClaimVerdict]  # >= 1
+    verdicts: list[ClaimVerdict]
 
 
 class QuizAnswer(BaseModel):
@@ -190,12 +168,6 @@ class QuizAnswer(BaseModel):
 
     question_id: str
     text: Annotated[str, StringConstraints(max_length=2000)]
-
-
-# --- turns ------------------------------------------------------------------------------
-# One answer turn per step kind (SPEC: "Answer turns are typed by step kind"); the step's
-# wedge picks it (`answer_turn_for`), and the turn union sent to the model is `ToolTurn`
-# plus that answer turn.
 
 
 class AnswerTurn(BaseModel):
@@ -236,7 +208,6 @@ AnyAnswerTurn = AnswerTurn | QuizAnswerTurn | GradingAnswerTurn | IntakeTurn
 AnswerTurnModel = (
     type[AnswerTurn] | type[QuizAnswerTurn] | type[GradingAnswerTurn] | type[IntakeTurn]
 )
-# A waypoint of any kind (GraphNode.waypoint); subclasses first, so each serializes as itself.
 AnyWaypoint = QuizWaypoint | GradingWaypoint | Waypoint
 
 Turn = Annotated[ToolTurn | AnswerTurn, Field(discriminator="action")]
@@ -244,26 +215,24 @@ turn_adapter: TypeAdapter[ToolTurn | AnswerTurn] = TypeAdapter(Turn)
 
 
 class AnyTurn(RootModel[Turn]):
-    """Request marker for "any turn" (a class, so it can be passed as `schema`)."""
+    pass
 
 
 class AnyQuizTurn(RootModel[Annotated[ToolTurn | QuizAnswerTurn, Field(discriminator="action")]]):
-    """Any turn of a `quiz` step."""
+    pass
 
 
 class AnyGradingTurn(
     RootModel[Annotated[ToolTurn | GradingAnswerTurn, Field(discriminator="action")]]
 ):
-    """Any turn of an `explain_back` / `quiz_answer` step."""
+    pass
 
 
 class AnyIntakeTurn(RootModel[Annotated[ToolTurn | IntakeTurn, Field(discriminator="action")]]):
-    """Any turn of an Intake step."""
+    pass
 
 
 AnyTurnModel = type[AnyTurn] | type[AnyQuizTurn] | type[AnyGradingTurn] | type[AnyIntakeTurn]
-# What a provider may be asked to return: any turn of the step's kind, or (runaway guard,
-# answer retry) that kind's answer turn only.
 TurnSchema = AnyTurnModel | AnswerTurnModel
 
 ANY_TURN_OF: dict[type[BaseModel], AnyTurnModel] = {
@@ -280,7 +249,6 @@ GRADING_WEDGES: frozenset[str] = frozenset({"explain_back", "quiz_answer"})
 
 
 def answer_turn_for(wedge: str) -> AnswerTurnModel:
-    """The answer turn of a step by its wedge (SPEC -> Steps and wedges)."""
     if wedge == INTAKE_WEDGE:
         return IntakeTurn
     if wedge == QUIZ_WEDGE:
@@ -291,11 +259,9 @@ def answer_turn_for(wedge: str) -> AnswerTurnModel:
 
 
 def any_turn_for(wedge: str) -> AnyTurnModel:
-    """The turn union of a step by its wedge: `ToolTurn` + `answer_turn_for(wedge)`."""
     return ANY_TURN_OF[answer_turn_for(wedge)]
 
 
-# Every harness-set field name on the wire models (`_HarnessSet`); tests keep it in sync.
 HARNESS_SET_KEYS: frozenset[str] = frozenset({"valid", "basis", "claim_id"})
 
 
@@ -313,9 +279,6 @@ def _scrub_value(value: Any) -> Any:
 
 
 def scrub_harness_set[M: BaseModel](obj: M) -> M:
-    """A copy of `obj` with every harness-set field (`valid`, `basis`, `claim_id`) back at
-    its default, however deep. The model may write them; the harness ignores them (the
-    rule on both wires) and sets them itself."""
     update: dict[str, Any] = {}
     for name, field in type(obj).model_fields.items():
         value = getattr(obj, name)
@@ -330,8 +293,6 @@ def scrub_harness_set[M: BaseModel](obj: M) -> M:
 
 
 def strip_harness_set_keys(node: Any) -> Any:
-    """JSON data with every harness-set key removed, so the flat wire (whose flat refs have
-    no `valid`) ignores them instead of rejecting them, like the union wire."""
     if isinstance(node, list):
         return [strip_harness_set_keys(v) for v in node]
     if isinstance(node, dict):
@@ -340,18 +301,11 @@ def strip_harness_set_keys(node: Any) -> Any:
 
 
 def is_answer_only(schema: TurnSchema) -> bool:
-    """Is `schema` an answer turn (tools removed), not a turn union?"""
     return schema in ANSWER_TURNS
 
 
 class TurnConversionError(ValueError):
-    """A flat turn is internally inconsistent (e.g. a tool turn without its required args)."""
-
-
-# --- flat wire (the fallback if the model API cannot take the unions) -------------------
-# `SourceRef` becomes `FlatSourceRef` (`kind` + every field of both refs, optional), and
-# each model holding refs gets a flat twin. `from_flat` converts a validated flat reply
-# back to its union model (a ref missing a field of its kind raises `ValidationError`).
+    pass
 
 
 class FlatSourceRef(BaseModel):
@@ -439,8 +393,6 @@ _DOC_FIELDS = frozenset({"kind", "section_id", "start_par", "end_par", "quote", 
 
 
 def _strip_foreign(node: Any) -> Any:
-    """Drop the other kind's fields from every flat ref, so a code ref never carries a
-    stray quote and vice versa (the union refs forbid extra fields)."""
     if isinstance(node, list):
         return [_strip_foreign(v) for v in node]
     if not isinstance(node, dict):
@@ -454,11 +406,9 @@ def _strip_foreign(node: Any) -> Any:
 
 
 def from_flat[M: BaseModel](flat: BaseModel, target: type[M]) -> M:
-    """Validate a flat reply's content as its union model `target`."""
     return target.model_validate(_strip_foreign(flat.model_dump(exclude_none=True)))
 
 
-# Which flat fields each tool takes, and which of them are required.
 _TOOL_ARGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "list_dir": (("path", "depth"), ("path",)),
     "read_file": (("path", "start_line"), ("path",)),
@@ -561,7 +511,6 @@ class FlatIntakeAnyTurn(FlatTurnBase):
         return from_flat(FlatIntakeTurn(action="answer", intake=self.intake), IntakeTurn)
 
 
-# Union request model -> its flat wire twin (what flat mode sends and validates).
 FLAT_OF: dict[type[BaseModel], type[BaseModel]] = {
     AnyTurn: FlatTurn,
     AnyQuizTurn: FlatQuizTurn,
@@ -578,9 +527,6 @@ FLAT_OF: dict[type[BaseModel], type[BaseModel]] = {
     Intake: FlatIntake,
 }
 
-
-# --- Domain and API models (SPEC -> Data model, API, Command modes) -------------------
-# Timestamps are aware datetimes. GitHubTokens and AuthSession are DB-only (T4).
 
 CommandMode = Literal["read_only", "safe", "auto"]
 SessionStatus = Literal["preparing", "ready", "failed"]
@@ -601,7 +547,6 @@ ClaimEventKind = Literal[
 ClaimEventMethod = Literal["intake", "explain_back", "quiz_answer"]
 ClaimEventActor = Literal["captain", "model_grader"]
 
-# The Session fields that exist only for GitHub repo sessions (None for document sessions).
 REPO_FIELDS: tuple[str, ...] = (
     "installation_id",
     "repo_id",
@@ -610,7 +555,6 @@ REPO_FIELDS: tuple[str, ...] = (
     "commit_sha",
 )
 
-# SPEC -> Tools: the default Safe-mode allowlist.
 DEFAULT_SAFE_ALLOWLIST: tuple[str, ...] = (
     "ls",
     "cat",
@@ -663,16 +607,16 @@ class Session(BaseModel):
     owner_id: UUID
     source_kind: SourceKind
     installation_id: int | None
-    repo_id: int | None  # GitHub numeric id; survives renames
-    repo_full_name: str | None  # display only
-    ref: str | None  # what the user asked for, e.g. "main"
-    commit_sha: str | None  # what the session is pinned to
-    private: bool  # repo visibility at creation; True for every document session
+    repo_id: int | None
+    repo_full_name: str | None
+    ref: str | None
+    commit_sha: str | None
+    private: bool
     status: SessionStatus
     status_reason: str | None = None
-    shared: bool = False  # always False for document sessions
-    goal: str | None = None  # set once by POST /intake
-    intake_submitted_at: AwareDatetime | None = None  # set once by POST /intake
+    shared: bool = False
+    goal: str | None = None
+    intake_submitted_at: AwareDatetime | None = None
     created_at: AwareDatetime
 
     @model_validator(mode="after")
@@ -687,7 +631,6 @@ class Session(BaseModel):
         return self
 
     def repo_pin(self) -> "RepoPin":
-        """The repo fields of a github_repo session, typed as set. ValueError otherwise."""
         if (
             self.installation_id is None
             or self.repo_id is None
@@ -699,8 +642,6 @@ class Session(BaseModel):
 
 
 class RepoPin(NamedTuple):
-    """What a repo session is pinned to (Session.repo_pin)."""
-
     installation_id: int
     repo_id: int
     commit_sha: str
@@ -713,11 +654,11 @@ class Document(BaseModel):
     session_id: UUID
     owner_id: UUID
     kind: DocumentKind
-    source_url: str | None  # web only; never logged, never in model context
-    final_url: str | None  # after redirects (web only); same rules
-    file_name: str | None  # upload only; sanitised, display only
+    source_url: str | None
+    final_url: str | None
+    file_name: str | None
     content_type: str
-    sha256: str  # what the session is pinned to
+    sha256: str
     byte_size: int
     page_count: int | None
     title: str
@@ -743,12 +684,9 @@ class Claim(BaseModel):
     id: UUID
     session_id: UUID
     origin: ClaimOrigin
-    origin_node_id: UUID  # intake node, or the waypoint whose key point it is
-    # unique with origin_node_id for key_point claims
+    origin_node_id: UUID
     key_point_index: Annotated[int, Field(ge=0)] | None
-    alias_no: Annotated[
-        int, Field(ge=1)
-    ]  # per-session number behind the alias "c<n>"; never reused
+    alias_no: Annotated[int, Field(ge=1)]
     text: str
     kind: ClaimKind
     load_bearing: bool
@@ -763,7 +701,6 @@ class Claim(BaseModel):
         return self
 
 
-# Which claim kinds each origin may have (mirrors ck_claims_origin_kind).
 CLAIM_KINDS_BY_ORIGIN: dict[str, frozenset[str]] = {
     "intake_candidate": frozenset({"prerequisite", "core"}),
     "captain_added": frozenset({"captain"}),
@@ -777,8 +714,8 @@ class ClaimEvent(BaseModel):
     id: UUID
     session_id: UUID
     claim_id: UUID
-    node_id: UUID  # where it happened; drives per-path status
-    step_id: UUID | None  # None for intake declarations (a captain action)
+    node_id: UUID
+    step_id: UUID | None
     kind: ClaimEventKind
     method: ClaimEventMethod
     actor: ClaimEventActor
@@ -786,7 +723,6 @@ class ClaimEvent(BaseModel):
 
     @model_validator(mode="after")
     def _check_intake_declaration(self) -> "ClaimEvent":
-        # Declarations happen only at intake, by the captain, outside any step.
         intake = self.method == "intake"
         if (
             self.kind.startswith("declared_") != intake
@@ -807,8 +743,8 @@ class Step(BaseModel):
     wedge: str
     instruction: str
     allow_command: str | None = None
-    answers: list[QuizAnswer] | None = None  # quiz_answer steps only
-    frame_claim_ids: list[UUID] = []  # written when the step starts running, never changed
+    answers: list[QuizAnswer] | None = None
+    frame_claim_ids: list[UUID] = []
     mode: CommandMode
     provider: str
     model: str
@@ -823,12 +759,11 @@ class SteerRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    parent_id: UUID  # a waypoint of the session
+    parent_id: UUID
     wedge: Annotated[str, StringConstraints(min_length=1, max_length=32, pattern=r"^[a-z_]+$")]
     instruction: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
     ]
-    # stored on the step; used from T13 on
     allow_command: Annotated[str, StringConstraints(max_length=2000)] | None = None
     answers: list[QuizAnswer] | None = None
 
@@ -870,22 +805,21 @@ class Blocked(BaseModel):
 class GraphNode(BaseModel):
     id: UUID
     session_id: UUID
-    step_id: UUID | None  # None only for the root node
+    step_id: UUID | None
     parent_id: UUID | None
     kind: NodeKind
     steer: Steer | None = None
-    mode: CommandMode | None = None  # on waypoint/error nodes
+    mode: CommandMode | None = None
     tool: ToolCall | None = None
     blocked: Blocked | None = None
-    intake: Intake | None = None  # intake nodes only
+    intake: Intake | None = None
     waypoint: AnyWaypoint | None = None
-    error: str | None = None  # error nodes only: short user-safe text, never a trace or secret
+    error: str | None = None
     model: str
     created_at: AwareDatetime
 
     @model_validator(mode="after")
     def _check_kind_payload(self) -> "GraphNode":
-        # step_id is None exactly for the root node.
         if (self.kind == "root") != (self.step_id is None):
             raise ValueError("step_id must be None exactly when kind is 'root'")
         payloads = {
@@ -894,7 +828,6 @@ class GraphNode(BaseModel):
             "intake": self.intake,
             "waypoint": self.waypoint,
         }
-        # root and error nodes carry none of them.
         wanted = self.kind if self.kind in payloads else None
         for name, value in payloads.items():
             if name == wanted and value is None:
@@ -907,10 +840,6 @@ class GraphNode(BaseModel):
         elif self.error is not None:
             raise ValueError(f"{self.kind} node must not have 'error'")
         return self
-
-
-# SSE events (GET /api/steps/{step_id}/events). `seq` is per step and is the SSE `id`.
-# `queued`, `tool_started` and `status` are transient: never replayed.
 
 
 class _StepEvent(BaseModel):
@@ -982,7 +911,6 @@ step_event_adapter: TypeAdapter[
     | ErrorEvent
 ] = TypeAdapter(StepEvent)
 
-# The node-bearing events: persisted, so they are replayed after `Last-Event-ID`.
 REPLAYABLE_EVENT_TYPES: frozenset[str] = frozenset(
     {"tool_done", "blocked", "waypoint", "intake", "error"}
 )

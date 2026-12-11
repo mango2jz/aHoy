@@ -34,7 +34,6 @@ export function errorText(e: unknown): string {
   return "Couldn't load this file."
 }
 
-/** Keep the server-built URL; only point its fragment at the cited lines. */
 export function githubUrl(base: string, c: Cite): string {
   return `${base.split('#')[0]}#L${c.start_line}-L${c.end_line}`
 }

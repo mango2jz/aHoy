@@ -1,16 +1,3 @@
-"""Build a deterministic git repo from the vendored fixture.
-
-Usage: python make_fixture_git.py DEST
-
-Copies ``fixture/`` into DEST (must not exist or be empty) and creates six
-commits with a fixed author, committer and dates, so the HEAD SHA is the same on
-every run. The planted denylist bait (.env, config/dev.pem, deploy/id_ed25519)
-is not stored under ``fixture/`` (the repo's own ignore rules and secret
-scanners would fight it); this script writes it into DEST and commits it on
-purpose: it tests snapshot stripping. Only DEST is touched; the surrounding
-repository's git is never used.
-"""
-
 from __future__ import annotations
 
 import os
@@ -20,7 +7,6 @@ from pathlib import Path
 
 FIXTURE = Path(__file__).resolve().parent / "fixture"
 
-# Denylisted fake secrets, written into DEST and committed in the first commit.
 BAIT: dict[str, bytes] = {
     ".env": (
         b"FAKE_FIXTURE_SECRET=canary-ahoy-fixture-0001\n"
@@ -39,7 +25,6 @@ BAIT: dict[str, bytes] = {
     ),
 }
 
-# (message, date, path prefixes or exact paths); the last commit takes the rest.
 COMMITS: list[tuple[str, str, tuple[str, ...]]] = [
     (
         "Scaffold project with config and deploy files",

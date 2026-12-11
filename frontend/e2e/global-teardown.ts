@@ -1,6 +1,3 @@
-// Stop the backend and runner. First (T30), leave everything the secret-leak scan needs in
-// SCAN_DIR: a sandbox `env` capture, every public table as `ahoy_owner`, the logs, and the
-// cookie values seen (merged into the manifest). backend/tests/test_secret_scan.py scans it.
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -34,7 +31,6 @@ interface Detail {
   steps: { id: string; status: string }[]
 }
 
-/** A mock user's own API client against the backend (its cookie recorded like the browser's). */
 async function apiClient(user: string) {
   const login = await fetch(`${BACKEND_URL}/auth/mock/login?user=${user}`, { redirect: 'manual' })
   const setCookies = login.headers.getSetCookie()
@@ -77,10 +73,6 @@ async function settled(
   throw new Error(`session ${id} did not settle at ${steps} steps`)
 }
 
-/**
- * One real step whose shell call is `env` (the mock provider's `[[shell: env]]`), in Auto mode
- * so it runs: backend -> ahoy-runner -> docker exec with the scrubbed environment.
- */
 async function captureSandboxEnv(): Promise<void> {
   const call = await apiClient('alice')
   const s = (await (await call('GET', '/api/me/settings')).json()) as {
@@ -94,7 +86,7 @@ async function captureSandboxEnv(): Promise<void> {
       id: string
     }
     await settled(call, created.id, 1)
-    await call('POST', `/api/sessions/${created.id}/intake`, {}) // skip the Intake
+    await call('POST', `/api/sessions/${created.id}/intake`, {})
     const overview = await settled(call, created.id, 2)
     const waypointId = overview.nodes.find((n) => n.kind === 'waypoint')?.id
     if (!waypointId) throw new Error('the Overview made no waypoint')
@@ -107,7 +99,7 @@ async function captureSandboxEnv(): Promise<void> {
     ).json()) as { step_id: string }
     const done = await settled(call, created.id, 3)
     const stepId = steer.step_id
-    await call('GET', `/api/steps/${stepId}/events`) // the finished stream, recorded as SSE
+    await call('GET', `/api/steps/${stepId}/events`)
     const shell = done.nodes.find((n) => n.step_id === stepId && n.tool?.name === 'shell')
     if (!shell?.tool) throw new Error('the env step made no shell call')
     writeFileSync(join(SCAN_DIR, 'sandbox-env.txt'), shell.tool.output)
@@ -116,7 +108,6 @@ async function captureSandboxEnv(): Promise<void> {
   }
 }
 
-// Every base table of the public schema (discovered, not listed), all rows, COPY text format.
 const DUMP_SCRIPT = `
 import asyncio, json, os, sys
 import asyncpg
@@ -165,7 +156,6 @@ function copyLogs(): void {
   }
 }
 
-/** Merge the cookie values seen during the run into the manifest and mark it complete. */
 function finishManifest(errors: string[]): void {
   const path = join(SCAN_DIR, 'manifest.json')
   const manifest = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
@@ -191,12 +181,12 @@ export default async function globalTeardown(): Promise<void> {
   }
   if (existsSync(join(SCAN_DIR, 'manifest.json'))) {
     await step('sandbox env capture', captureSandboxEnv)
-    await step('database dump', dumpDatabase) // after the env step, so its rows are in it
+    await step('database dump', dumpDatabase)
   }
   await stopBackend()
   await stopRunner()
   if (existsSync(join(SCAN_DIR, 'manifest.json'))) {
-    await step('logs', copyLogs) // after stopping: the logs are complete
+    await step('logs', copyLogs)
     await step('manifest', () => finishManifest(errors))
   }
 }

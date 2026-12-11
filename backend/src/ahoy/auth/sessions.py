@@ -1,14 +1,3 @@
-"""Login sessions (SPEC -> Authentication -> Sessions): the cookie, its row, sign-in, logout.
-
-The cookie value is 256 random bits; only its SHA-256 is stored. Production uses the
-`__Host-` cookie (Secure, HttpOnly, SameSite=Lax, Path=/, no Domain). With AHOY_ENV dev or
-test over plain http the cookie drops Secure and therefore the prefix.
-
-`AuthState` (on `app.state.auth`) carries what the auth code needs at request time: the
-settings, the token key, the GitHub user client, the per-user refresh locks, the repo-access
-cache (authz.py) and an optional clock override for tests.
-"""
-
 import asyncio
 import hashlib
 import secrets
@@ -37,7 +26,6 @@ if TYPE_CHECKING:
 
 SESSION_COOKIE_PROD = "__Host-ahoy_sid"
 SESSION_COOKIE_DEV = "ahoy_sid"
-# The signed pre-auth cookie (state + PKCE verifier) that T20's login route sets.
 PREAUTH_COOKIE_PROD = "__Host-ahoy_preauth"
 PREAUTH_COOKIE_DEV = "ahoy_preauth"
 LINK_COOKIE_PROD = "__Secure-ahoy_link"
@@ -54,27 +42,21 @@ class AuthState:
     github: GitHubUser
     default_model: str
     sessionmaker: async_sessionmaker[AsyncSession] | None = None
-    # Tests install a clock; then it also replaces the DB clock for login-session times.
     clock: Clock | None = None
-    # Repo-access answers (authz.py); create_app installs one.
     access: "AccessCache | None" = None
     _locks: WeakValueDictionary[UUID, asyncio.Lock] = field(
         default_factory=WeakValueDictionary, repr=False
     )
-    # Strong references to shielded token refreshes, so they finish if the request is cancelled.
     tasks: set[asyncio.Task[Any]] = field(default_factory=set, repr=False)
-    # Pending identity links are deliberately process-local and expire after ten minutes.
     pending_links: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
 
     def now(self) -> datetime:
         return self.clock() if self.clock is not None else datetime.now(UTC)
 
     def db_now(self) -> datetime | None:
-        """`now` for store calls: None means the database clock."""
         return self.clock() if self.clock is not None else None
 
     def refresh_lock(self, user_id: UUID) -> asyncio.Lock:
-        """The user's refresh lock. Held strongly only while someone uses it."""
         lock = self._locks.get(user_id)
         if lock is None:
             lock = asyncio.Lock()
@@ -137,7 +119,6 @@ def clear_session_cookie(response: Response, settings: Settings) -> None:
 
 
 def clear_session_cookie_header(settings: Settings) -> str:
-    """The Set-Cookie value that clears the session cookie (for error responses)."""
     response = Response()
     clear_session_cookie(response, settings)
     return response.headers["set-cookie"]
@@ -146,15 +127,10 @@ def clear_session_cookie_header(settings: Settings) -> str:
 async def start(
     request: Request, db: AsyncSession, user: User, github_tokens: UserTokens | None
 ) -> Response:
-    """Sign `user` in, optionally save GitHub tokens, open a session and set its cookie.
-
-    Drop the pre-auth cookie and redirect to `/`. Every call issues a new cookie value.
-    """
     auth = get_auth(request)
     settings = auth.settings
     if github_tokens is not None:
         await auth_store.save_tokens(db, auth.key, user.id, github_tokens)
-    # A cookie the browser already carried is replaced, so its row goes too.
     old = request.cookies.get(session_cookie_name(settings))
     if old:
         await auth_store.delete_auth_session(db, hash_cookie(old))
@@ -173,7 +149,6 @@ async def start(
 
 
 async def rotate(request: Request, db: AsyncSession, user: User) -> Response:
-    """Replace the current browser session atomically after an account link commits."""
     auth = get_auth(request)
     settings = auth.settings
     old = request.cookies.get(session_cookie_name(settings))
@@ -203,7 +178,6 @@ async def rotate(request: Request, db: AsyncSession, user: User) -> Response:
 
 
 async def read_session_user(auth: AuthState, db: AsyncSession, value: str | None) -> User | None:
-    """Read the signed-in user without refreshing tokens, touching, or deleting a session."""
     if not value:
         return None
     checked_at = func.clock_timestamp() if auth.clock is None else literal(auth.now())

@@ -1,5 +1,3 @@
-"""Read bounded ranges from a document session's extracted text."""
-
 import asyncio
 from uuid import UUID
 

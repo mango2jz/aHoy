@@ -6,7 +6,7 @@ test('Overview and tool calls appear in the waypoint panel', async ({ page }) =>
 
   const created = await page.request.post('/api/sessions', {
     headers: { Origin: APP_ORIGIN, 'X-Ahoy-CSRF': '1' },
-    data: { repo_id: 7002 }, // fixture/public (mock GitHub)
+    data: { repo_id: 7002 },
   })
   expect(created.ok(), await created.text()).toBe(true)
   const { id } = (await created.json()) as { id: string }

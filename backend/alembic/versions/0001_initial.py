@@ -1,23 +1,3 @@
-"""Initial schema: tables, role grants and purge_sessions().
-
-Run as ahoy_owner (MIGRATION_DATABASE_URL). The roles themselves come from
-deploy/db/bootstrap.sh. Grants follow SPEC -> Data model -> Database roles, with UPDATE
-narrowed to the columns the app changes (see APP_UPDATE_COLUMNS); ahoy_app gets no UPDATE
-or DELETE on graph_nodes (append-only).
-
-No ON DELETE CASCADE on any key into sessions, steps or graph_nodes. Referential actions run
-with the table owner's rights, so a cascade would let ahoy_app delete graph rows indirectly
-(for example by deleting a user) and bypass the append-only grants. purge_sessions() is the
-only way to remove them. Account deletion must therefore call purge_sessions() for all of the
-user's sessions before deleting the users row; deleting a user who still owns sessions fails
-on fk_sessions_owner_id_users. (github_tokens and auth_sessions do cascade from users: ahoy_app
-may delete those rows anyway.)
-
-Revision ID: 0001_initial
-Revises:
-Create Date: 2026-11-25
-"""
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -35,16 +15,10 @@ _JSONB = postgresql.JSONB(none_as_null=True)
 _NOW = sa.text("now()")
 _GEN_UUID = sa.text("gen_random_uuid()")
 
-# The only columns ahoy_app may UPDATE. Keys, owners and pinned values (ids, owner_id,
-# session_id, repo_id, commit_sha, github_id, ...) are never updatable.
 APP_UPDATE_COLUMNS: dict[str, tuple[str, ...]] = {
-    # Step lifecycle: queued -> running -> done | error | interrupted.
     "steps": ("status", "started_at", "closed_at"),
-    # Preparation outcome and the owner's sharing toggle.
     "sessions": ("status", "status_reason", "shared"),
-    # Profile refreshed at sign-in, PUT /api/me/settings, private-repo notice.
     "users": ("github_login", "avatar_url", "settings", "private_repo_notice_ack_at"),
-    # Token refresh rotates both tokens in one transaction.
     "github_tokens": (
         "access_token_enc",
         "access_token_nonce",
@@ -54,7 +28,6 @@ APP_UPDATE_COLUMNS: dict[str, tuple[str, ...]] = {
         "refresh_expires_at",
     ),
     "auth_sessions": ("last_seen_at",),
-    # webhook_deliveries: insert-only dedupe (ON CONFLICT DO NOTHING), no UPDATE.
 }
 
 GRANTS = (
@@ -66,17 +39,9 @@ GRANTS = (
         for table, cols in APP_UPDATE_COLUMNS.items()
     ),
     "GRANT SELECT, DELETE ON graph_nodes, steps, sessions TO ahoy_purge",
-    # purge_sessions() locks the target sessions with SELECT ... FOR UPDATE, the only row
-    # lock mode that conflicts with the FOR KEY SHARE locks that in-flight node and step
-    # inserts take through their foreign keys. Postgres requires UPDATE privilege (on at
-    # least one column) for row locks. The function never updates; one non-key column is
-    # the minimum.
     "GRANT UPDATE (status) ON sessions TO ahoy_purge",
 )
 
-# Parameters are qualified with the function name because they share names with columns.
-# All deletes are one statement, so the circular steps <-> graph_nodes keys are checked
-# only once every row of the purged sessions is gone.
 PURGE_SESSIONS = r"""
 CREATE FUNCTION purge_sessions(owner_id uuid, session_ids uuid[])
 RETURNS integer
@@ -243,7 +208,6 @@ def upgrade() -> None:
         postgresql_where=sa.text("status IN ('queued', 'running')"),
     )
     op.create_index("ix_steps_steered_by_created_at", "steps", ["steered_by", "created_at"])
-    # At most one Overview step (the only step without a parent node) per session.
     op.create_index(
         "uq_steps_one_overview",
         "steps",
@@ -293,7 +257,6 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "(kind = 'root') = (step_id IS NULL)", name=op.f("ck_graph_nodes_step_id_iff_not_root")
         ),
-        # The parent FK is satisfied by the row itself, so only this stops a self-loop.
         sa.CheckConstraint(
             "parent_id IS DISTINCT FROM id", name=op.f("ck_graph_nodes_parent_not_self")
         ),
@@ -343,7 +306,6 @@ def upgrade() -> None:
         postgresql_where=sa.text("kind = 'root'"),
     )
 
-    # steps <-> graph_nodes is circular; add the step's parent-node key last.
     op.create_foreign_key(
         "fk_steps_session_id_parent_node_id_graph_nodes",
         "steps",
@@ -363,8 +325,6 @@ def upgrade() -> None:
         op.execute(statement)
 
     op.execute(PURGE_SESSIONS)
-    # Handing the function to ahoy_purge needs ahoy_owner to be a member of it (bootstrap
-    # grants that) and ahoy_purge to have CREATE on the schema, granted only for this step.
     op.execute("GRANT CREATE ON SCHEMA public TO ahoy_purge")
     op.execute(f"ALTER FUNCTION {_PURGE_SIG} OWNER TO ahoy_purge")
     op.execute("REVOKE CREATE ON SCHEMA public FROM ahoy_purge")

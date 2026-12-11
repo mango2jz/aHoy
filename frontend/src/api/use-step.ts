@@ -15,7 +15,6 @@ export interface StepState {
 const EMPTY: StepState = { status: null, nodes: [], toolStarted: null, done: false }
 const TERMINAL: StepStatus[] = ['done', 'error', 'interrupted']
 
-/** Subscribe to a step's SSE stream. EventSource resumes with Last-Event-ID; seqs dedupe replays. */
 export function useStep(stepId: string | null): StepState {
   const [state, setState] = useState<{ id: string | null; s: StepState }>({ id: null, s: EMPTY })
 
@@ -56,13 +55,11 @@ export function useStep(stepId: string | null): StepState {
           break
         case 'tool_done':
         case 'blocked':
-          // Not drawn on the canvas, but kept: the waypoint panel lists the step's calls.
           update((s) => addNode({ ...s, status: 'running' }, msg.node))
           break
         case 'waypoint':
-        case 'intake': // T53 renders the intake node; here it only ends the step
+        case 'intake':
         case 'error':
-          // `done` makes the session page refetch; a failure's notice comes from its step row.
           final = true
           update((s) =>
             addNode({ ...s, status: msg.type === 'error' ? 'error' : 'done' }, msg.node),
@@ -71,7 +68,6 @@ export function useStep(stepId: string | null): StepState {
           break
       }
     }
-    // The server names each event type, so listen for those as well as unnamed messages.
     for (const t of [
       'status',
       'queued',
@@ -85,8 +81,6 @@ export function useStep(stepId: string | null): StepState {
       es.addEventListener(t, es.onmessage as EventListener)
     }
     es.onerror = (): void => {
-      // The server closes the stream after the final event (or after replaying a closed step);
-      // EventSource would reconnect, so stop it.
       if (final || terminalStatus) finish()
     }
     return () => es.close()

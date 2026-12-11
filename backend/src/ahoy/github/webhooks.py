@@ -1,28 +1,3 @@
-"""`POST /webhooks/github` (SPEC -> GitHub integration, Webhooks).
-
-Webhooks only make revocation faster; `authorize` re-checks with GitHub at least every
-5 minutes anyway. The order of checks:
-
-1. Read the raw body, at most MAX_BODY_BYTES (else 413), before anything is parsed.
-2. `X-Hub-Signature-256` must be `sha256=` + hex HMAC-SHA256(GITHUB_WEBHOOK_SECRET, body),
-   compared in constant time. Missing, malformed or wrong -> 401; with no secret configured
-   every request gets 401 (an unsigned webhook is never accepted).
-3. `X-GitHub-Delivery` and `X-GitHub-Event` must be present and well formed (else 400), and
-   the body must be a JSON object (else 400).
-4. Handled events are deduplicated by delivery id in `webhook_deliveries`: a replay answers
-   `{"status": "duplicate"}` and does nothing. The id is recorded in the same transaction as
-   the database side effects, so a delivery whose handling fails is not marked seen and a
-   redelivery is processed. Cache invalidation (in memory) runs after that commit.
-   Unhandled events and actions answer `{"status": "ignored"}` and are not recorded.
-5. Every `installation` and `installation_repositories` event (any action, replays too)
-   clears the 60 s repo listing cache (`app.state.repo_list`); a revoked authorization
-   drops that user's listing.
-
-CSRF does not apply here (security.py exempts exactly this path); the signature is the
-authentication. Only the event, action and delivery id are logged, never the payload or
-the signature.
-"""
-
 import hashlib
 import hmac
 import json
@@ -57,7 +32,6 @@ def _bad_request(detail: str = "malformed webhook") -> HTTPException:
 
 
 async def _read_body(request: Request) -> bytes:
-    """The raw body, refusing (413) anything over MAX_BODY_BYTES without reading it all."""
     length = request.headers.get("content-length")
     if (
         length is not None
@@ -89,7 +63,6 @@ def _header(request: Request, name: str, pattern: re.Pattern[str]) -> str:
 
 
 def _id(obj: Any) -> int:
-    """`obj["id"]` as a positive int, else 400."""
     value = obj.get("id") if isinstance(obj, dict) else None
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
         raise _bad_request()
@@ -125,16 +98,14 @@ async def github_webhook(request: Request) -> dict[str, str]:
     raw_action = payload.get("action")
     action = raw_action if isinstance(raw_action, str) and _ACTION.fullmatch(raw_action) else ""
     log.info("github webhook event=%s action=%s delivery=%s", event, action, delivery)
-    listings = getattr(request.app.state, "repo_list", None)  # GET /api/repos cache
+    listings = getattr(request.app.state, "repo_list", None)
     if listings is not None and event in ("installation", "installation_repositories"):
-        # Any action (added, removed, created, suspended...) can change who sees which
-        # repo; dropping 60 s listings is cheap and idempotent, so replays do it too.
         listings.clear()
 
     if event == "installation" and action in ("deleted", "suspend"):
         installation_id = _id(payload.get("installation"))
         repos = payload.get("repositories")
-        repo_ids = None if repos is None else _ids(repos)  # also via other installations
+        repo_ids = None if repos is None else _ids(repos)
         cache = access_cache(auth)
         if not await _record(auth, delivery):
             return _duplicate(event, action, delivery)

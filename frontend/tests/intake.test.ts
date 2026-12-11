@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { createElement } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -143,7 +142,6 @@ describe('IntakePanel', () => {
     status: 'unassessed',
     ...over,
   })
-  // Out of order, plus a claim that is not this node's candidate: matching sorts and filters.
   const good = [
     claim('cB', 'Claim B.', 2),
     claim('other', 'Claim A.', 1, { origin: 'key_point' }),
@@ -194,7 +192,7 @@ describe('IntakePanel', () => {
     const unsure = await markButton('Claim B.', 'Unsure')
     fireEvent.click(unsure)
     expect(unsure.getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(unsure) // pressed again: un-marked
+    fireEvent.click(unsure)
     expect(unsure.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await vi.waitFor(() => expect(posts).toHaveLength(1))

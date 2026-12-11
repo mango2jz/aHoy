@@ -6,7 +6,7 @@
 
 aHoy is a steerable agent harness. The human is the "captain" and steers an LLM through any bounded source (a GitHub repo, a web page or paper, or a PDF) by holding the mouse on a waypoint to open a radial steering wheel. Every session starts with a known-knowns intake: the model proposes the claims the source relies on, and the captain marks what they know before the Overview. Every explanation becomes a waypoint in a branchable tree, laid out like the Obsidian graph view. Every tool call is listed on its waypoint.
 
-**Status:** the spec is v6.3, approved 2026-12-10. Phase 9 (T59–T64, Google sign-in and confirmed account linking) was built and reviewed on 2026-12-10; Checkpoint I is pending. Phases 1–3 (T1–T9, T12, T19–T23, T25, T26, T31–T38) are built and reviewed; Checkpoint C was committed on 2026-11-30 ("checkpoint C: github login, initial node layouts"), but its checks in `tasks/plan.md` → Checkpoint C (CI, real GitHub + Gemini, readability review) are not ticked yet. Phases 4–7 (T10, T11, T13–T18, T24, T27–T30) were built and reviewed on 2026-12-02 to 2026-12-05. Phase 8 (v6, T39–T58) was built and reviewed on 2026-12-08 and committed as `72d8e5f`. Checkpoint H is pending (its human checks are in `tasks/plan.md`). `tasks/build-status.md` records what was built and every deviation.
+**Status:** which phases are done is in `tasks/build-status.md`; open human checks are the checkpoint boxes in `tasks/plan.md`.
 
 ## Key Files
 
@@ -34,7 +34,7 @@ aHoy is a steerable agent harness. The human is the "captain" and steers an LLM 
 ### Working In This Directory
 - **Read the phase brief before any change: `SPEC.md` (core) + the 1–3 `spec/` slices the task's plan file names.** Do not load the other slices. If a decision changes, update the spec first (core or slice, see `SPEC.md` → How this spec is split), then the code.
 - **Pick work in dependency order** from `tasks/plan.md` (phase index, dependency graph) and the capability file it links to (`tasks/<capability>.md`). Check off acceptance criteria as you go. Stop at each **Checkpoint** (in `plan.md`) for human review.
-- **Subagents write all the Python**, the harness core included (plan.md Open Question 1 was settled as option (a); see `tasks/build-status.md`).
+- **Subagents write all the Python**, the harness core included.
 - **Git repo on `main`.** Commit only when the user asks.
 - **Before any UI work** (a component, a screen, a style, an icon, copy shown on screen), read `DESIGN.md` and open the matching sketch in `design/sketch/` (see UI Rules).
 
@@ -71,7 +71,7 @@ aHoy is a steerable agent harness. The human is the "captain" and steers an LLM 
 - **Secrets (`GEMINI_API_KEY`, GitHub App key/secrets, `TOKEN_ENCRYPTION_KEY`) live only in the backend environment.** They never reach the browser, the sandbox, the model, logs, or the DB in plaintext. GitHub user tokens are stored AES-GCM encrypted.
 
 ### Testing Requirements
-- **Backend:** `cd backend && uv run pytest && uv run ruff check . && uv run ruff format --check . && uv run mypy src`
+- **Backend:** `cd backend && uv run pytest && uv run ruff check . && uv run ruff format --check . && uv run mypy src && python3 ../scripts/check_comments.py --lang py`
 - **Frontend:** `cd frontend && npm test && npm run typecheck && npm run lint`
 - **E2E:** `cd frontend && npm run test:e2e`, against the backend started with `--provider mock --github mock --google mock`
 - Automated tests never call real Gemini or real GitHub. Use the mock provider and mock GitHub. Real Gemini is only for manual checkpoints and `ahoy-eval`.

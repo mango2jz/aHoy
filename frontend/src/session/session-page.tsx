@@ -30,7 +30,6 @@ import type { Point } from '../wheel/use-hold-gesture'
 
 type Detail = ResponseBody<'/api/sessions/{id}', 'get'>
 
-/** Steps started elsewhere (another tab, curl) are picked up by re-fetching this often. */
 export const READY_POLL_MS = 3000
 
 const OPEN = new Set(['queued', 'running'])
@@ -43,7 +42,6 @@ interface WheelState {
   opener: HTMLElement
 }
 
-/** Follows one step's SSE stream (one EventSource) and reports every change up. */
 function StepFollower({
   stepId,
   onChange,
@@ -58,7 +56,6 @@ function StepFollower({
   return null
 }
 
-/** Graph nodes are append-only, so a late (older) response must never drop nodes or reopen steps. */
 function merge(prev: Detail | null, next: Detail): Detail {
   if (!prev || prev.id !== next.id) return next
   const have = new Set(next.nodes.map((n) => n.id))
@@ -67,14 +64,10 @@ function merge(prev: Detail | null, next: Detail): Detail {
   const steps = next.steps.map((st) => {
     const old = before.get(st.id)
     const kept = old && !OPEN.has(old.status) && OPEN.has(st.status) ? old : st
-    // A dismissal is append-only: once seen, an older response can never undo it.
     return old?.dismissed && !kept.dismissed ? { ...kept, dismissed: true } : kept
   })
   const listed = new Set(steps.map((st) => st.id))
   for (const st of prev.steps) if (!listed.has(st.id)) steps.push(st)
-  // Nothing new (same node ids, same step statuses and dismissals): keep the old object so an
-  // idle poll re-renders nothing and never touches Cytoscape. Nodes are append-only, so equal
-  // counts after the union mean the same ids.
   const same =
     nodes.length === prev.nodes.length &&
     steps.length === prev.steps.length &&
@@ -102,22 +95,17 @@ function steerErrorText(e: unknown): string {
   }
 }
 
-/** The API caps allow_command at 2000 characters; longer commands could only 422. */
 const MAX_ALLOW_COMMAND = 2000
 
 export function SessionPage({ id }: { id: string }): ReactElement {
   const [detail, setDetail] = useState<Detail | null>(null)
-  // The latest merged detail, so a response is merged (and its open steps followed) at once.
   const detailRef = useRef<Detail | null>(null)
-  // The last ETag per session id, sent as If-None-Match so an idle poll gets a bodiless 304.
   const etags = useRef(new Map<string, string>())
   const [failed, setFailed] = useState<'notfound' | 'unavailable' | null>(null)
   const retried = useRef(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [me, setMe] = useState<Me | null>(null)
-  // Steps being followed now (one StepFollower each), in the order they were first seen.
   const [following, setFollowing] = useState<string[]>([])
-  // Every step id ever followed: a step is never followed twice, whoever saw it first.
   const followed = useRef(new Set<string>())
   const [order, setOrder] = useState<string[]>([])
   const [live, setLive] = useState<Record<string, StepState>>({})
@@ -126,12 +114,10 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   const restoreFocus = useRef<HTMLElement | null>(null)
   const [steerError, setSteerError] = useState<string | null>(null)
   const graph = useRef<GraphHandle>(null)
-  // Below 1100px the reading panel is a sheet over the chart (DESIGN.md "Narrow window").
   const narrow = useMediaQuery(NARROW)
   const [panelOpen, setPanelOpen] = useState(true)
   const [mapOpen, setMapOpen] = useState(false)
   const [intakeSent, setIntakeSent] = useState(false)
-  // The waypoint whose Explain it back form is open in the reading panel.
   const [explainBackFor, setExplainBackFor] = useState<string | null>(null)
   const panelToggle = useRef<HTMLButtonElement>(null)
   const select = useCallback((nodeId: string) => {
@@ -149,8 +135,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     setOrder((o) => [...o, stepId])
   }, [])
 
-  // Bumped by every successful sharing PUT: a poll that started before it carries the old
-  // `shared` (and a stale ETag), so its response is dropped.
   const shareGen = useRef(0)
 
   const load = useCallback((): Promise<void> => {
@@ -159,7 +143,7 @@ export function SessionPage({ id }: { id: string }): ReactElement {
       .then((r) => {
         if (gen !== shareGen.current) return
         setFailed(null)
-        if (r.notModified) return // unchanged: keep the state as is, nothing re-renders
+        if (r.notModified) return
         const d = r.data
         if (r.etag) etags.current.set(id, r.etag)
         else etags.current.delete(id)
@@ -167,15 +151,11 @@ export function SessionPage({ id }: { id: string }): ReactElement {
         detailRef.current = merged
         setDetail(merged)
         for (const st of merged.steps) if (OPEN.has(st.status)) follow(st.id)
-        // A step the server lists as finished is no longer followed, even if its stream
-        // never delivered the final event (it closed for good).
         const ended = new Set(merged.steps.filter((st) => !OPEN.has(st.status)).map((st) => st.id))
         setFollowing((f) => (f.some((x) => ended.has(x)) ? f.filter((x) => !ended.has(x)) : f))
       })
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 404) {
-          // Access is gone (unshared, deleted, repo access lost): drop the page, stop the
-          // polls (they need `detail`) and close every step stream (their followers unmount).
           detailRef.current = null
           setDetail(null)
           setFollowing([])
@@ -195,7 +175,7 @@ export function SessionPage({ id }: { id: string }): ReactElement {
       .then((m) => {
         if (alive) setMe(m)
       })
-      .catch(() => undefined) // 401 redirects inside the client
+      .catch(() => undefined)
     return () => {
       alive = false
     }
@@ -215,7 +195,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     return () => clearInterval(t)
   }, [preparing, load])
 
-  // While ready and visible, re-fetch so steps started elsewhere are followed too.
   const ready = detail?.status === 'ready'
   useEffect(() => {
     if (!ready) return
@@ -223,7 +202,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     const sync = (now: boolean): void => {
       const visible = document.visibilityState === 'visible'
       if (visible && t === null) {
-        // Back from hidden: catch up at once, then resume the interval.
         if (now) void load()
         t = setInterval(() => void load(), READY_POLL_MS)
       }
@@ -272,7 +250,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
       const s = live[stepId]
       if (s?.done) continue
       const listed = detail?.steps.find((st) => st.id === stepId)
-      // The server's finished status wins over a stale live `running`.
       if (listed && !OPEN.has(listed.status)) continue
       const status = s?.status ?? listed?.status ?? 'queued'
       if (status !== 'queued' && status !== 'running') continue
@@ -282,8 +259,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     return out
   }, [following, live, detail, steerParents, nodes])
 
-  // The status announced to screen readers: the most recently followed step's.
-  // As in activeSteps, a finished status from the server wins over a stale live one.
   const latest = useMemo(() => {
     const stepId = order[order.length - 1]
     if (!stepId) return undefined
@@ -301,9 +276,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   const mode = settings?.mode
   const wheelOpen = wheel !== null
 
-  // Shift+Tab cycles the command mode (spec/sandbox.md US7), but only with focus on the page
-  // body or the chart itself, never inside an input, dialog, the reading panel or any other
-  // control: there it keeps meaning "focus backward" (recorded deviation, plan D2).
   useEffect(() => {
     if (!isOwner || isDocument || mode === undefined || wheelOpen) return
     const onKey = (e: KeyboardEvent): void => {
@@ -324,7 +296,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     async (shared: boolean): Promise<void> => {
       const r = await api.put('/api/sessions/{id}/sharing', { path: { id }, body: { shared } })
       shareGen.current += 1
-      // The ETag of the old detail no longer matches the server's; the next poll refetches.
       etags.current.delete(id)
       setDetail((d) => {
         const next = d ? { ...d, shared: r.shared } : d
@@ -370,10 +341,8 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     if (el?.isConnected) el.focus()
   }, [wheel])
 
-  // The one steer path: the wheel and the reading panel (quiz answers, Explain it back).
   const steerNode = useCallback(
     (parentId: string, body: SteerChoice) => {
-      // No client-side dedupe: two quick steers on one node are two siblings.
       api
         .post('/api/sessions/{id}/steer', {
           path: { id },
@@ -398,8 +367,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     [wheelNodeId, closeWheel, steerNode],
   )
 
-  // Explain it back opens its labelled field in the reading panel (DESIGN.md "Explain it
-  // back form"). Focus goes to that field (autoFocus), not back to the wheel's opener.
   const onExplainBack = useCallback(() => {
     if (!wheelNodeId) return
     restoreFocus.current = null
@@ -416,8 +383,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
     [steerNode],
   )
 
-  // The server dismissed the step (Dismiss, or Retry in the same transaction): hide its notice
-  // at once; merge() keeps it dismissed against any older poll.
   const markDismissed = useCallback((stepId: string) => {
     const d = detailRef.current
     if (!d) return
@@ -516,8 +481,6 @@ export function SessionPage({ id }: { id: string }): ReactElement {
   const mapNodeId = selected?.id ?? latestWaypointId(nodes)
   const notices = failures.filter((f) => f.anchor === selectedAnchor)
   const wheelNode = wheel && isOwner ? nodes.find((n) => n.id === wheel.nodeId) : undefined
-  // Allow blocked… needs the owner, a waypoint, a blocked node in that waypoint's own step,
-  // and Safe mode (pre-authorization only works there). Same data as the "N blocked" badge.
   const blockedCommands =
     wheelNode?.kind === 'waypoint' && wheelNode.step_id && !isDocument && mode === 'safe'
       ? [

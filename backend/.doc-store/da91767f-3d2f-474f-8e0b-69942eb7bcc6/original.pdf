@@ -1,0 +1,60 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>
+stream
+€
+endstream
+endobj
+3 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
+endobj
+4 0 obj
+<< /Length 562 >>
+stream
+BT /F1 9 Tf 12 TL 40 760 Td
+(Section 1: this paragraph of the E2E fixture paper explains idea number 1 in plain words so that extraction has enough text.) Tj T*
+(Section 2: this paragraph of the E2E fixture paper explains idea number 2 in plain words so that extraction has enough text.) Tj T*
+(Section 3: this paragraph of the E2E fixture paper explains idea number 3 in plain words so that extraction has enough text.) Tj T*
+(Section 4: this paragraph of the E2E fixture paper explains idea number 4 in plain words so that extraction has enough text.) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 1 0 R >> /XObject << /Im1 2 0 R >> >> >>
+endobj
+6 0 obj
+<< /Length 562 >>
+stream
+BT /F1 9 Tf 12 TL 40 760 Td
+(Section 5: this paragraph of the E2E fixture paper explains idea number 5 in plain words so that extraction has enough text.) Tj T*
+(Section 6: this paragraph of the E2E fixture paper explains idea number 6 in plain words so that extraction has enough text.) Tj T*
+(Section 7: this paragraph of the E2E fixture paper explains idea number 7 in plain words so that extraction has enough text.) Tj T*
+(Section 8: this paragraph of the E2E fixture paper explains idea number 8 in plain words so that extraction has enough text.) Tj T*
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 1 0 R >> /XObject << /Im1 2 0 R >> >> >>
+endobj
+8 0 obj
+<< /Type /Catalog /Pages 3 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000000223 00000 n 
+0000000286 00000 n 
+0000000899 00000 n 
+0000001051 00000 n 
+0000001664 00000 n 
+0000001816 00000 n 
+trailer
+<< /Size 9 /Root 8 0 R >>
+startxref
+1865
+%%EOF

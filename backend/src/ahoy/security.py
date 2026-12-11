@@ -1,14 +1,3 @@
-"""Browser hardening and request logging, as pure ASGI middleware.
-
-Pure ASGI (not `BaseHTTPMiddleware`) so SSE responses stream untouched and a client
-disconnect never cancels the handler.
-
-`AhoyApp.build_middleware_stack` puts these outside Starlette's `ServerErrorMiddleware`, so
-the security headers also reach unhandled-exception 500s:
-
-    ProxyHeaders (only with TRUSTED_PROXY_IPS) -> RequestLog -> Security -> FastAPI stack
-"""
-
 from __future__ import annotations
 
 import logging
@@ -31,7 +20,6 @@ CSP = (
 HSTS = "max-age=63072000; includeSubDomains"
 CSRF_HEADER = b"x-ahoy-csrf"
 CSRF_EXEMPT_PATHS = frozenset({"/webhooks/github"})
-# Everything else (POST, PUT, PATCH, DELETE and any unusual method) is state-changing.
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 _CSRF_BODY = b'{"detail":"csrf"}'
@@ -53,7 +41,6 @@ def _header_values(scope: Scope, name: bytes) -> list[bytes]:
 
 
 def csrf_ok(scope: Scope, app_origin: str) -> bool:
-    """True if the request may run: a safe method, the webhook, or Origin + X-Ahoy-CSRF."""
     if scope["method"] in SAFE_METHODS or scope["path"] in CSRF_EXEMPT_PATHS:
         return True
     origin = _header_values(scope, b"origin")
@@ -62,9 +49,6 @@ def csrf_ok(scope: Scope, app_origin: str) -> bool:
 
 
 class SecurityMiddleware:
-    """Rejects state-changing requests without Origin + X-Ahoy-CSRF (403) before the app
-    runs, and adds the security headers to every HTTP response that lacks them."""
-
     def __init__(self, app: ASGIApp, settings: Settings) -> None:
         self.app = app
         self.app_origin = settings.app_origin
@@ -72,7 +56,6 @@ class SecurityMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "websocket":
-            # No WebSocket routes exist (SSE only); refuse before the handshake (HTTP 403).
             await send({"type": "websocket.close", "code": 1008})
             return
         if scope["type"] != "http":
@@ -107,24 +90,18 @@ UNMATCHED = "<unmatched>"
 
 
 def _route_of(scope: Scope) -> str:
-    """The matched route template (`/api/sessions/{id}`), else `<unmatched>` (404s, CSRF
-    403s before routing). Never the raw path or the query."""
     route = scope.get("route")
     template = getattr(route, "path_format", None) or getattr(route, "path", None)
     return template if isinstance(template, str) else UNMATCHED
 
 
 def _user_of(scope: Scope) -> str:
-    """The signed-in user id, if the auth dependency recorded one on `request.state`."""
     state = scope.get("state")
     user_id = state.get("user_id") if isinstance(state, dict) else None
     return str(user_id) if user_id is not None else "-"
 
 
 class RequestLogMiddleware:
-    """One log line per HTTP request: user id, method, route, status, latency. Nothing else:
-    no headers, no query string, no body."""
-
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
@@ -160,10 +137,9 @@ def trusted_proxies(settings: Settings) -> list[str]:
 
 
 def wrap(app: ASGIApp, settings: Settings) -> ASGIApp:
-    """The outer middleware layers, outermost first: proxy headers, request log, security."""
     wrapped: ASGIApp = RequestLogMiddleware(SecurityMiddleware(app, settings))
     proxies = trusted_proxies(settings)
-    if proxies:  # empty = trust none: X-Forwarded-* is never read
+    if proxies:
         wrapped = cast(
             ASGIApp, ProxyHeadersMiddleware(cast(ASGI3Application, wrapped), trusted_hosts=proxies)
         )
@@ -171,8 +147,6 @@ def wrap(app: ASGIApp, settings: Settings) -> ASGIApp:
 
 
 class AhoyApp(FastAPI):
-    """FastAPI with aHoy's security layers outside the whole middleware stack."""
-
     ahoy_settings: Settings
 
     def build_middleware_stack(self) -> ASGIApp:

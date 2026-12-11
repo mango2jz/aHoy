@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { routeTo } from '../src/graph/path-highlight'
 
-// r -> w1 -> t1 -> b1 -> w2 -> w3 ; w1 -> t2 (sibling dot) -> w4 ; r -> w5
 const nodes = [
   { id: 'r', parent_id: null },
   { id: 'w1', parent_id: 'r' },

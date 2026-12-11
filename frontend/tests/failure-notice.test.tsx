@@ -51,7 +51,6 @@ const n = (id: string, kind: GraphNode['kind'], parent: string | null, extra = {
     ...extra,
   }) as GraphNode
 
-// Shaped like loop.py `_parent_id()`: each node chains to the step's previous node.
 const root = n('r', 'root', null)
 const w1 = n('w1', 'waypoint', 'r', {
   step_id: 'st0',
@@ -71,7 +70,6 @@ const t1 = n('t1', 'tool', 'w1', {
   tool: { name: 'read_file', args: { path: 'README.md' }, output: 'Overview' },
 })
 const e1 = n('e1', 'error', 't1', { step_id: 'st1', error: 'invalid answer' })
-// A legacy step steered from the error node e1.
 const e2 = n('e2', 'error', 'e1', { step_id: 'st2', error: 'second' })
 const nodes = [root, w1, t1, e1, e2]
 
@@ -287,7 +285,6 @@ describe('session page wiring', () => {
     await open('w1')
     fireEvent.click(within(await found()).getByRole('button', { name: 'Dismiss' }))
     await vi.waitFor(() => expect(notice()).toBeNull())
-    // The refetch after Dismiss (and any later poll) still says dismissed: false.
     await vi.waitFor(() => expect(gets).toBeGreaterThanOrEqual(2))
     await act(async () => {})
     expect(notice()).toBeNull()

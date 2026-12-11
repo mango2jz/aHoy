@@ -1,10 +1,3 @@
-"""The GitHub App side: App JWT, narrowed installation tokens, ref/tree lookups, snapshots.
-
-Installation tokens are minted on demand, narrowed to one repository and
-`contents: read`, and never stored. `fetch_snapshot_from()` is the one snapshot code
-path; the mock GitHub runs it too, against a local bare repo.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -57,7 +50,6 @@ class RepoInfo(BaseModel):
     id: int
     full_name: str
     default_branch: str
-    # Absent only in hand-written test bodies: unknown counts as private (the safe side).
     private: bool = True
     clone_url: str | None = None
 
@@ -80,37 +72,33 @@ COMPARE_STATUSES: frozenset[str] = frozenset({"identical", "behind", "ahead", "d
 
 
 class SnapshotError(GitHubError):
-    """Fetching or preparing a snapshot failed. The message is redacted."""
+    pass
 
 
 class GitHubApp(Protocol):
     async def can_mint_for(self, installation_id: int, repo_id: int) -> bool:
-        """True if the installation can still mint a token for this repo."""
+        pass
 
     async def resolve_ref(self, repo: RepoTarget, ref: str | None) -> str:
-        """Full commit SHA for `ref`; the default branch when `ref` is empty."""
+        pass
 
     async def tree(self, repo: RepoTarget, sha: str) -> Tree:
-        """The recursive tree at `sha`, with GitHub's `truncated` flag."""
+        pass
 
     async def lookup(self, repo: RepoTarget) -> RepoInfo:
-        """The repo's current name, visibility and default branch, looked up by id."""
+        pass
 
     async def ref_exists(self, repo: RepoTarget, ref: str) -> bool:
-        """True if `ref` is exactly the name of a branch or a tag of the repo."""
+        pass
 
     async def compare_status(self, repo: RepoTarget, base: str, head: str) -> CompareStatus:
-        """GitHub's comparison of `head` against `base` (`GET compare/base...head`):
-        "identical", "behind" (head is an ancestor of base), "ahead" or "diverged"."""
+        pass
 
     async def fetch_snapshot(self, repo: RepoTarget, sha: str, dest: Path, depth: int) -> None:
-        """Fetch `sha` into `dest`, strip denylisted files, make it read-only."""
+        pass
 
 
 def check_ref(ref: str) -> str:
-    """A ref name we are willing to send to GitHub: `[A-Za-z0-9._/-]` plus the git refname
-    rules that apply to those characters (`git check-ref-format`): no `..`, no empty or
-    dot-led path segment, no segment ending in `.lock`, no trailing `/` or `.`."""
     parts = ref.split("/")
     if (
         not _REF_RE.fullmatch(ref)
@@ -131,15 +119,12 @@ def check_sha(sha: str) -> str:
 
 
 def make_app_jwt(app_id: str, private_key: SecretStr, *, now: float | None = None) -> SecretStr:
-    """RS256 App JWT: `iat` 60 s in the past (clock drift), `exp` 9 min ahead (max is 10)."""
     issued = int(now if now is not None else time.time())
     claims = {"iat": issued - 60, "exp": issued + 540, "iss": app_id}
     return SecretStr(jwt.encode(claims, private_key.get_secret_value(), algorithm="RS256"))
 
 
 class HttpGitHubApp:
-    """The real GitHub App client."""
-
     def __init__(
         self,
         http: GitHubHTTP,
@@ -159,7 +144,6 @@ class HttpGitHubApp:
         return f"HttpGitHubApp(app_id={self._app_id!r})"
 
     async def installation_token(self, installation_id: int, repo_id: int) -> SecretStr:
-        """Mint a 1 h token for exactly one repo with `contents: read`. Never stored."""
         app_jwt = make_app_jwt(self._app_id, self._private_key)
         resp = await self._http.request(
             "POST",
@@ -183,8 +167,6 @@ class HttpGitHubApp:
             if isinstance(repos, list)
             else None
         )
-        # Defense in depth: refuse a token broader than we asked for. A missing
-        # `repositories` list means the token is not narrowed to one repo: fail closed.
         if (
             not token.get_secret_value()
             or not isinstance(perms, dict)
@@ -199,25 +181,20 @@ class HttpGitHubApp:
         try:
             await self.installation_token(installation_id, repo_id)
         except GitHubRateLimitedError:
-            raise  # rate limiting must never read as "no access"
+            raise
         except GitHubError as exc:
-            # 403/404/422: installation suspended or deleted, or repo removed from it. A 401
-            # means our App JWT is refused (wrong key, clock skew): an outage, not "no access".
             if getattr(exc, "status", None) in (403, 404, 422):
                 return False
             raise
         return True
 
     async def repo_info(self, repo_id: int, token: SecretStr) -> RepoInfo:
-        """The repo's current name, default branch and clone URL, looked up by id."""
         resp = await self._http.request(
             "GET", f"{self._api}/repositories/{int(repo_id)}", auth=SecretStr(bearer(token))
         )
         if resp.status_code != 200:
             raise error_for(resp, token, what="look up repo")
         info = RepoInfo.model_validate(resp.json())
-        # fullmatch: `$` would accept a trailing newline. `.`/`..` names would be dot
-        # segments that httpx collapses into another API path.
         if (
             info.id != int(repo_id)
             or not _NAME_RE.fullmatch(info.full_name)
@@ -241,7 +218,6 @@ class HttpGitHubApp:
         token, info = await self._open(repo)
         name = quote(check_ref(ref), safe="/")
         for kind in ("heads", "tags"):
-            # The singular `git/ref/` endpoint matches exactly (`git/refs/` matches prefixes).
             resp = await self._http.request(
                 "GET",
                 f"{self._repo_url(info)}/git/ref/{kind}/{name}",
@@ -290,7 +266,7 @@ class HttpGitHubApp:
             "GET",
             f"{self._repo_url(info)}/compare/{spec}",
             auth=SecretStr(bearer(token)),
-            params={"per_page": "1"},  # only the status is needed, not the commit list
+            params={"per_page": "1"},
         )
         if resp.status_code != 200:
             raise error_for(resp, token, what="compare commits")
@@ -306,22 +282,15 @@ class HttpGitHubApp:
     async def fetch_snapshot(self, repo: RepoTarget, sha: str, dest: Path, depth: int) -> None:
         token, info = await self._open(repo)
         built = f"{self._git}/{info.full_name}.git"
-        # Prefer GitHub's own clone URL, but only on the git host we are configured for.
         url = info.clone_url if info.clone_url == built else built
         await fetch_snapshot_from(url, sha, dest, depth, token)
 
 
-# --- snapshot -------------------------------------------------------------------------
-
-
 def git_auth_header(token: SecretStr) -> str:
-    """The `Authorization` value for git over HTTPS: Basic `x-access-token:<token>`, the
-    form GitHub documents for installation tokens (as actions/checkout uses)."""
     return basic("x-access-token", token)
 
 
 def _git_env(home: str) -> dict[str, str]:
-    """A scrubbed environment: nothing inherited (no GIT_*, no credentials), empty HOME."""
     git = shutil.which("git")
     path_dirs = ["/usr/bin", "/bin"]
     if git:
@@ -338,8 +307,6 @@ def _git_env(home: str) -> dict[str, str]:
     }
 
 
-# Applied to every git process: no credential helpers (Apple git ships osxkeychain), no
-# hooks, no fsmonitor, no submodule recursion.
 _GIT_SAFE = (
     "-c",
     "credential.helper=",
@@ -365,7 +332,6 @@ async def _git(
         raise SnapshotError("git is not installed")
     argv = [git, *_GIT_SAFE]
     if token is not None:
-        # The only place the token appears: this one process's argv.
         argv += ["-c", f"http.extraHeader=Authorization: {git_auth_header(token)}"]
     argv += args
     proc = await asyncio.create_subprocess_exec(
@@ -384,14 +350,12 @@ async def _git(
         raise SnapshotError(f"git {args[0]} timed out") from None
     if proc.returncode != 0:
         secrets = (token, git_auth_header(token)) if token is not None else ()
-        # Redact before truncating: a cut through the token would defeat verbatim matching.
         detail = redact(err.decode(errors="replace").strip(), *secrets)[-500:]
         raise SnapshotError(f"git {args[0]} failed ({proc.returncode}): {detail}")
     return out.decode(errors="replace")
 
 
 def _strip_denylisted(root: Path) -> list[str]:
-    """Delete every working-tree path `is_denylisted` matches. Returns the relative paths."""
     removed: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
         rel_dir = Path(dirpath).relative_to(root)
@@ -416,7 +380,6 @@ def _strip_denylisted(root: Path) -> list[str]:
 
 
 def _make_read_only(root: Path) -> None:
-    """`chmod -R a-w`, without following symlinks."""
     write = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
     for dirpath, dirnames, filenames in os.walk(root, topdown=False, followlinks=False):
         for name in [*filenames, *dirnames]:
@@ -436,7 +399,6 @@ def _make_writable(root: Path) -> None:
 
 
 def remove_snapshot(dest: Path) -> None:
-    """Delete a (read-only) snapshot directory."""
     if dest.exists():
         _make_writable(dest)
         shutil.rmtree(dest)
@@ -445,12 +407,6 @@ def remove_snapshot(dest: Path) -> None:
 async def fetch_snapshot_from(
     url: str, sha: str, dest: Path, depth: int, token: SecretStr | None
 ) -> None:
-    """The snapshot code path, shared by the real App client and the mock.
-
-    `git init`, shallow-fetch exactly `sha` (token only on that process's argv, scrubbed
-    env), detached checkout, delete denylisted paths and mark them skip-worktree (so
-    status and diff stay clean), then `chmod -R a-w`. On failure `dest` is removed.
-    """
     check_sha(sha)
     if depth < 1:
         raise SnapshotError("depth must be at least 1")

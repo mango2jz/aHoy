@@ -1,5 +1,3 @@
-"""In-process Google OIDC fixture for development and tests."""
-
 from __future__ import annotations
 
 import os
@@ -29,8 +27,6 @@ USERS: dict[str, MockGoogleUser] = {
 
 
 class MockGoogle:
-    """RSA-signed Google-shaped assertions with single-use, challenge-bound codes."""
-
     def __init__(self, *, ahoy_env: str, client_id: str) -> None:
         env_var = os.environ.get("AHOY_ENV")
         if ahoy_env not in {"dev", "test"} or (

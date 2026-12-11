@@ -29,7 +29,6 @@ function register(): void {
   cytoscape.use(fcose)
 }
 
-/** Fit the whole chart, but never zoom in past 1:1 (labels and marks keep the sketch's size). */
 function fitCapped(core: Core): void {
   core.fit(undefined, 40)
   if (core.zoom() > 1) {
@@ -38,7 +37,6 @@ function fitCapped(core: Core): void {
   }
 }
 
-/** fcose spacing; labels count toward node size so a label never sits under another disc. */
 const LAYOUT = {
   name: 'fcose',
   animate: false,
@@ -49,10 +47,8 @@ const LAYOUT = {
   idealEdgeLength: 90,
 } as const
 
-/** Kinds a user may drag. */
 const DRAGGABLE = new Set<GraphNode['kind']>(['root', 'waypoint'])
 
-/** Gap between a held disc and its hold ring, in model px (DESIGN.md "Hold ring"). */
 const HOLD_RING_GAP = 7
 
 interface Ring {
@@ -61,14 +57,12 @@ interface Ring {
   r: number
 }
 
-/** The cobalt arc that fills over the hold; remounted (by key) for every hold. */
 function HoldRing({ x, y, r }: Ring): ReactElement {
   const el = useRef<SVGCircleElement>(null)
   const c = 2 * Math.PI * r
   useLayoutEffect(() => {
     const circle = el.current
     if (!circle) return
-    // Commit the full offset first, so the transition to 0 runs.
     circle.getBoundingClientRect()
     circle.style.strokeDashoffset = '0'
   }, [])
@@ -88,10 +82,8 @@ function HoldRing({ x, y, r }: Ring): ReactElement {
   )
 }
 
-/** Kinds a hold opens the wheel on (the steer API's parent rule). */
 const STEERABLE = new Set<GraphNode['kind']>(['waypoint'])
 
-/** Align SVG numbers and captions with their reserved space in the Cytoscape label. */
 function positionCaptions(core: Core, captions: SVGSVGElement | null): void {
   if (!captions) return
   const zoom = core.zoom()
@@ -100,7 +92,6 @@ function positionCaptions(core: Core, captions: SVGSVGElement | null): void {
     if (node.empty()) continue
     const { x } = node.renderedPosition()
     const { x1, y1, y2 } = node.renderedBoundingBox({ includeNodes: false, includeOverlays: false })
-    // The label bounds include its halo plus Cytoscape's 3 px measurement and antialiasing pad.
     const pad = (LABEL_HALO + 3) * zoom
     const y = y2 - pad
     group.setAttribute('transform', `translate(${x},${y}) scale(${zoom})`)
@@ -115,13 +106,11 @@ function positionCaptions(core: Core, captions: SVGSVGElement | null): void {
 
 declare global {
   interface Window {
-    /** Dev/test only (stripped from production builds): a node's viewport position, for E2E. */
     __ahoyNodePos?: (nodeId: string) => Point | null
   }
 }
 
 export interface GraphHandle {
-  /** Viewport (client) position of a node's centre, or null when it is not on screen. */
   centerOf(nodeId: string): Point | null
 }
 
@@ -129,17 +118,13 @@ interface Props {
   nodes: GraphNode[]
   selectedId: string | null
   activeSteps: readonly ActiveStep[]
-  /** Steps from the session detail, in API order. */
   steps?: readonly GraphStep[] | undefined
   onSelect: (nodeId: string) => void
-  /** A hold (>=300 ms, <6 px) on a waypoint; omitted for viewers. */
   onHold?: ((nodeId: string, point: Point, opener: HTMLElement) => void) | undefined
-  /** True while the steering wheel is open: nodes cannot be dragged under it. */
   wheelOpen?: boolean
   ref?: Ref<GraphHandle>
 }
 
-/** Cytoscape + fcose canvas. New elements are added incrementally; existing ones keep their place. */
 export function GraphView({
   nodes,
   selectedId,
@@ -160,7 +145,6 @@ export function GraphView({
   const onSelectRef = useRef(onSelect)
   const onHoldRef = useRef(onHold)
   const laidOut = useRef(false)
-  // The node a pending hold started on, and whether the tap that ends an opened hold is ignored.
   const holdNode = useRef<string | null>(null)
   const swallowTap = useRef(false)
   const [ring, setRing] = useState<(Ring & { key: number }) | null>(null)
@@ -172,7 +156,6 @@ export function GraphView({
     onHoldRef.current = onHold
   }, [onSelect, onHold])
 
-  // E2E hook, non-production builds only: read-only node positions, never the Cytoscape instance.
   useEffect(() => {
     if (import.meta.env.MODE === 'production') return
     const pos = (nodeId: string): Point | null => {
@@ -227,7 +210,6 @@ export function GraphView({
       holdNode.current = null
       const el = host.current
       if (!id || !el || !onHoldRef.current) return
-      // The release that follows belongs to the wheel; don't let Cytoscape read it as a tap.
       swallowTap.current = true
       onHoldRef.current(id, point, el)
     },
@@ -237,7 +219,6 @@ export function GraphView({
     },
   })
 
-  /** The steerable node under a client point, by rendered bounds (labels excluded). */
   const steerableAt = (clientX: number, clientY: number): string | null => {
     const core = cy.current
     const el = host.current
@@ -278,7 +259,6 @@ export function GraphView({
       }
       onSelectRef.current(e.target.id() as string)
     })
-    // Cytoscape sets no cursor itself: grab over a draggable disc, grabbing while dragged.
     core.on('mouseover', 'node', (e) => {
       if (host.current && e.target.grabbable()) host.current.style.cursor = 'grab'
     })
@@ -288,7 +268,6 @@ export function GraphView({
     core.on('grab', 'node', () => setDragging(true))
     core.on('free', 'node', () => setDragging(false))
     core.on('render', () => positionCaptions(core, captions.current))
-    // A drag ends without selecting: swallow a tap that follows a moved node.
     core.on('dragfree', 'node', () => {
       swallowTap.current = true
       setTimeout(() => {
@@ -296,7 +275,6 @@ export function GraphView({
       }, 0)
     })
     cy.current = core
-    // The canvas changes size with the window and the panel sheet; Cytoscape must be told.
     const resized =
       typeof ResizeObserver === 'undefined'
         ? null
@@ -329,7 +307,6 @@ export function GraphView({
         const existing = core.getElementById(id)
         if (existing.empty()) {
           if (el.group === 'nodes' && laidOut.current) {
-            // Start a new node next to its parent so the update layout barely moves anything.
             const parentId = el.data.parentId as string | null
             const parent = parentId ? core.getElementById(parentId) : undefined
             if (parent && !parent.empty()) {
@@ -353,7 +330,6 @@ export function GraphView({
         .layout({
           ...LAYOUT,
           randomize: !laidOut.current,
-          // Old nodes keep their positions on updates.
           ...(laidOut.current && pinned.length > 0 ? { fixedNodeConstraint: pinned } : {}),
         } as cytoscape.LayoutOptions)
         .run()
@@ -363,7 +339,6 @@ export function GraphView({
     positionCaptions(core, captions.current)
   }, [elements])
 
-  // Only a change in which present nodes pulse restarts the pulse; new node arrays don't.
   const pulseKey = useMemo(() => {
     return elements
       .filter((el) => el.group === 'nodes' && String(el.classes).split(' ').includes('pulse'))
@@ -401,7 +376,6 @@ export function GraphView({
     }
   }, [pulseKey])
 
-  // No dragging while the wheel is open: the pointer is aiming at a wedge.
   useEffect(() => {
     cy.current?.autoungrabify(wheelOpen)
   }, [wheelOpen])
@@ -422,16 +396,12 @@ export function GraphView({
         className={`graph-canvas${dragging ? ' is-dragging' : ''}`}
         ref={host}
         role="presentation"
-        // Focus returns here when a wheel opened by a hold closes.
         tabIndex={-1}
         onPointerDown={(ev) => {
           swallowTap.current = false
           if (!onHoldRef.current || ev.button !== 0) return
-          // Only a hold on a waypoint is ours; the background still pans.
           const id = steerableAt(ev.clientX, ev.clientY)
           if (!id) return
-          // A second pointer during a hold is refused and must not retarget it.
-          // Set first: onStart reads it while the hold begins.
           const prev = holdNode.current
           holdNode.current = id
           if (!hold.onPointerDown(ev)) holdNode.current = prev

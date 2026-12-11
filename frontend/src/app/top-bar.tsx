@@ -1,18 +1,11 @@
 import type { ReactElement, ReactNode } from 'react'
 import { NO_COMMANDS_TIP } from './mode-switch'
 
-/** A document session's crumb: the Link title and its host, or the Upload file name. */
 export interface DocumentTitle {
   title: string
-  /** The hostname of the final URL (Link only); never the full URL. */
   host?: string | null | undefined
 }
 
-/**
- * The 48px sheet bar: wordmark, optional crumb, then the right-hand group after a spacer.
- * The commands control comes first and the knowledge-map toggle right after it, so the
- * toggle sits in the same place for every source kind.
- */
 export function TopBar({
   crumb,
   document,
@@ -23,7 +16,6 @@ export function TopBar({
 }: {
   crumb?: ReactNode
   document?: DocumentTitle | undefined
-  /** The repo command-mode control; document sessions always show the disabled Read-only one. */
   commands?: ReactNode
   knowledgeMapOpen?: boolean
   onToggleKnowledgeMap?: (() => void) | undefined
@@ -77,7 +69,6 @@ function DocumentCommands(): ReactElement {
   )
 }
 
-/** `owner/repo @ short sha`, pinned to the session's commit. */
 export function RepoCrumb({
   repo,
   sha,
@@ -95,7 +86,6 @@ export function RepoCrumb({
   )
 }
 
-/** Always on: every step sends its context to Google (DESIGN.md "Remote badge"). */
 export function RemoteBadge(): ReactElement {
   return (
     <span className="remote" title="Everything in the context is sent to Google.">

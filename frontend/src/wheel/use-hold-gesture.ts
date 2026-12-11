@@ -18,10 +18,8 @@ export type HoldEvent =
 
 export const IDLE: HoldState = { phase: 'idle' }
 
-/** How long a press must stay still to open the wheel (DESIGN.md, Hold ring). */
 export const HOLD_MS = 300
 
-/** Pure state machine. `open` is reached only from `pending` on the timer. */
 export function holdReducer(state: HoldState, e: HoldEvent): HoldState {
   switch (e.type) {
     case 'down':
@@ -42,7 +40,6 @@ export function holdReducer(state: HoldState, e: HoldEvent): HoldState {
 export interface HoldOptions {
   holdMs?: number
   moveTolerance?: number
-  /** A hold began (idle -> pending): draw the hold ring. */
   onStart?: (point: Point) => void
   onOpen: (point: Point) => void
   onCancel?: () => void
@@ -59,7 +56,6 @@ export function useHoldGesture({
   const state = useRef<HoldState>(IDLE)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const cbs = useRef({ onStart, onOpen, onCancel })
-  // The pointer that started the current hold; every other pointer is ignored until it ends.
   const pointer = useRef<number | null>(null)
 
   const clear = useCallback(() => {
@@ -85,7 +81,6 @@ export function useHoldGesture({
       }
       if (prev.phase === 'pending' && next.phase === 'idle') {
         clear()
-        // movement or pointercancel before the timer; a plain release is a click
         if (e.type !== 'up') cbs.current.onCancel?.()
       }
       if (prev.phase === 'pending' && next.phase === 'open') cbs.current.onOpen(next.origin)
@@ -108,15 +103,10 @@ export function useHoldGesture({
   }
 
   return {
-    /** True when this pointer starts a hold; false when another pointer already holds. */
     onPointerDown: (ev: PointerEvent): boolean => {
       if (pointer.current !== null && state.current.phase !== 'idle') return false
       pointer.current = ev.pointerId
-      try {
-        ;(ev.currentTarget as Element | null)?.setPointerCapture?.(ev.pointerId)
-      } catch {
-        // the pointer may already be gone (or capture is unsupported)
-      }
+      ;(ev.currentTarget as Element | null)?.setPointerCapture?.(ev.pointerId)
       send({ type: 'down', point: { x: ev.clientX, y: ev.clientY } })
       return true
     },

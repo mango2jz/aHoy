@@ -2144,7 +2144,6 @@
         "type": "object"
       },
       "StepEventMessage": {
-        "description": "The JSON in one SSE `data:` line (documented in OpenAPI for generated types).",
         "discriminator": {
           "mapping": {
             "blocked": "#/components/schemas/BlockedEvent",

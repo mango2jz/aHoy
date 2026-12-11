@@ -84,7 +84,7 @@ describe('share control and viewer mode', () => {
     const inner = fetch
     vi.stubGlobal('fetch', (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url) === '/api/sessions/s1' && ++n === 2) {
-        return new Promise<Response>((resolve) => (releaseOld = resolve)) // the stale poll
+        return new Promise<Response>((resolve) => (releaseOld = resolve))
       }
       return inner(url, init)
     })
@@ -93,12 +93,12 @@ describe('share control and viewer mode', () => {
       render(<App pathname="/s/s1" />)
       const sw = await screen.findByRole('switch', { name: 'Shared' })
       await act(async () => {
-        vi.advanceTimersByTime(3000) // the ready poll: request 2, held
+        vi.advanceTimersByTime(3000)
       })
       fireEvent.click(sw)
       await vi.waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'))
       await act(async () => {
-        releaseOld(json(base)) // old `shared: false`
+        releaseOld(json(base))
       })
       expect(sw.getAttribute('aria-checked')).toBe('true')
     } finally {

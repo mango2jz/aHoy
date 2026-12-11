@@ -1438,10 +1438,7 @@ export interface components {
             /** Wedge */
             wedge: string;
         };
-        /**
-         * StepEventMessage
-         * @description The JSON in one SSE `data:` line (documented in OpenAPI for generated types).
-         */
+        /** StepEventMessage */
         StepEventMessage: components["schemas"]["StatusEvent"] | components["schemas"]["QueuedEvent"] | components["schemas"]["ToolStartedEvent"] | components["schemas"]["ToolDoneEvent"] | components["schemas"]["BlockedEvent"] | components["schemas"]["WaypointEvent"] | components["schemas"]["IntakeEvent"] | components["schemas"]["ErrorEvent"];
         /** StepOut */
         StepOut: {

@@ -57,7 +57,6 @@ export function actionError(error: unknown, fallback: string): string {
   )
 }
 
-/** The marks with `claimId` set to `mark`, or dropped when `mark` is undefined (un-marked). */
 function withMark(
   marks: Record<string, Mark>,
   claimId: string,
@@ -76,7 +75,6 @@ function MarkControl({
 }: {
   label: string
   mark?: Mark | undefined
-  /** Called with undefined when the pressed mark is pressed again (un-marked). */
   choose: (value: Mark | undefined) => void
 }): ReactElement {
   return (

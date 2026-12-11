@@ -42,7 +42,6 @@ describe('v6 waypoint panel', () => {
         onOpenDocRef,
       }),
     )
-    // Each badge pairs a glyph with its label (check, warning, open diamond), never "⚠" text.
     const badges = [...document.querySelectorAll('.kp .basis')]
     expect(badges.map((b) => b.textContent)).toEqual([
       'in source',

@@ -1,14 +1,3 @@
-"""The runner's Unix-socket server and step bookkeeping (`ahoy-runner`).
-
-Calls: `start_step(step_id, snapshot_id, mode)`, `run(step_id, argv | shell_cmd,
-timeout_s)`, `end_step(step_id)` (idempotent), and `extract(session_id, original_path)`
-(T44: one `ahoy-extract` container per document, no step). One request per connection.
-
-After a timeout, a limit kill (OOM, signal) or the 10-minute step lifetime the step's
-container is removed and stays dead: later `run` calls get `step_sandbox_ended`
-(decision D5). The backend never gets a local fallback.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -68,12 +57,8 @@ log = logging.getLogger("ahoy.runner")
 
 _REQUEST = TypeAdapter[StartStep | Run | EndStep | Extract](Request)
 _READ_TIMEOUT_S = 10
-# Exit status of a process killed by SIGKILL (OOM killer, `timeout --signal=KILL`).
 _KILLED = 137
-# From this exit status up, the failure may be docker's or the runtime's rather than the
-# command's (126/127: cannot run; 128: under gVisor, the sandbox died during the exec).
 _MAYBE_RUNTIME = 126
-# Ended step ids remembered (FIFO) so a late start_step/run is refused.
 _TOMBSTONES = 4096
 
 
@@ -98,10 +83,9 @@ class Runner:
         self.docker = docker
         self.lifetime_s = lifetime_s
         self._steps: dict[UUID, _Step] = {}
-        # Per-step lock for start/end, with a holder count so the entry is dropped when idle.
         self._locks: dict[UUID, tuple[asyncio.Lock, int]] = {}
         self._ended: OrderedDict[UUID, None] = OrderedDict()
-        self._extracts = 0  # extract containers running now
+        self._extracts = 0
 
     @contextlib.asynccontextmanager
     async def _step_lock(self, step_id: UUID) -> AsyncIterator[None]:
@@ -127,8 +111,6 @@ class Runner:
         if step_id in self._ended:
             raise RunnerFault("step_sandbox_ended", "this step has ended")
 
-    # --- calls -------------------------------------------------------------------------
-
     async def start_step(self, req: StartStep) -> None:
         if req.mode == "read_only":
             raise RunnerFault("mode_forbids_shell", "read_only mode runs no commands")
@@ -149,14 +131,12 @@ class Runner:
             try:
                 await self.docker.start(req.step_id, snapshot, req.mode)
             except BaseException as exc:
-                # Any failure after `docker run` may have left a container behind, and the
-                # client sends no end_step after an ok:false: remove it before answering.
                 with contextlib.suppress(Exception):
                     await self.docker.remove(req.step_id)
                 if isinstance(exc, SandboxError):
                     raise RunnerFault("sandbox_failed", str(exc)) from None
                 raise
-            if req.step_id in self._ended:  # ended while starting: never leave it running
+            if req.step_id in self._ended:
                 with contextlib.suppress(SandboxError):
                     await self.docker.remove(req.step_id)
                 raise RunnerFault("step_sandbox_ended", "this step has ended")
@@ -183,7 +163,6 @@ class Runner:
             )
             killed = not timed_out and done.exit_code in (_KILLED, -9)
             if not (timed_out or killed) and done.exit_code != 0:
-                # A docker-level failure looks like a command failure; tell them apart.
                 killed = not await self.docker.is_running(req.step_id) or (
                     done.exit_code >= _MAYBE_RUNTIME and not await self.docker.responds(req.step_id)
                 )
@@ -199,7 +178,6 @@ class Runner:
             )
 
     async def end_step(self, req: EndStep) -> None:
-        # Tombstone first: a start waiting for the lock is refused once it gets it.
         self._tombstone(req.step_id)
         async with self._step_lock(req.step_id):
             step = self._steps.pop(req.step_id, None)
@@ -207,7 +185,6 @@ class Runner:
                 step.dead = True
                 if step.expiry is not None:
                     step.expiry.cancel()
-            # Always: also cleans up after a start that failed half-way.
             with contextlib.suppress(SandboxError):
                 await self.docker.remove(req.step_id)
 
@@ -241,8 +218,6 @@ class Runner:
         for step_id in list(self._steps):
             await self.end_step(EndStep(op="end_step", step_id=step_id))
 
-    # --- internals ---------------------------------------------------------------------
-
     async def _kill(self, step_id: UUID, step: _Step, why: str) -> None:
         step.dead = True
         log.warning("step %s sandbox ended: %s", step_id, why)
@@ -251,7 +226,6 @@ class Runner:
     async def _expire(self, step_id: UUID, step: _Step) -> None:
         await asyncio.sleep(self.lifetime_s)
         await self._kill(step_id, step, "step lifetime reached")
-        # Keep the dead record for a while so late calls get step_sandbox_ended.
         await asyncio.sleep(self.lifetime_s)
         if self._steps.get(step_id) is step:
             del self._steps[step_id]
@@ -298,18 +272,14 @@ class Runner:
             writer.write(resp.model_dump_json(exclude_none=True).encode() + b"\n")
             await writer.drain()
         except (ConnectionError, OSError):
-            pass  # the client went away; a started command still finishes and is cleaned up
+            pass
         finally:
             writer.close()
             with contextlib.suppress(ConnectionError, OSError):
                 await writer.wait_closed()
 
 
-# --- socket ------------------------------------------------------------------------------
-
-
 def prepare_socket_path(socket_path: Path) -> None:
-    """Create the socket directory 0700 (owned by us) and remove a stale socket file."""
     parent = socket_path.parent
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     st = os.lstat(parent)
@@ -328,7 +298,7 @@ def prepare_socket_path(socket_path: Path) -> None:
         probe.settimeout(2)
         probe.connect(str(socket_path))
     except OSError:
-        socket_path.unlink()  # stale: nobody is listening
+        socket_path.unlink()
         return
     finally:
         probe.close()
@@ -337,7 +307,7 @@ def prepare_socket_path(socket_path: Path) -> None:
 
 async def serve(runner: Runner, socket_path: Path, stop: asyncio.Event) -> None:
     prepare_socket_path(socket_path)
-    old = os.umask(0o177)  # the socket is born 0600
+    old = os.umask(0o177)
     try:
         server = await asyncio.start_unix_server(
             runner.handle, path=str(socket_path), limit=MAX_REQUEST_BYTES
@@ -387,7 +357,6 @@ async def _main(settings: Settings) -> int:
     except RuntimeRefused as exc:
         print(f"ahoy-runner: {exc}", file=sys.stderr)
         return 2
-    # Before any cleanup: a live runner on this socket keeps its containers.
     prepare_socket_path(socket_path)
     docker = Docker(config, environ)
     try:
@@ -399,7 +368,6 @@ async def _main(settings: Settings) -> int:
     if removed:
         log.info("removed %d leftover sandbox container(s)", removed)
     if not await docker.has_extract_image():
-        # Not fatal: repo sessions work without it; each extract call fails until it exists.
         log.warning(
             "extract image %r not found; build it with "
             "`docker build -f runner/extract.Dockerfile -t %s .`",

@@ -1,12 +1,3 @@
-"""Generate the authored HTML, PDF, and planted refs for the document eval fixture.
-
-`extracted.json` is captured from the production extractor container so its section and
-paragraph anchors match real document sessions. From the repository root, regenerate it
-with `docker run --rm --network none --read-only --user 65534:65534 -v
-"$PWD/backend/evals/doc_fixture/paper.html:/in:ro" ahoy-extract:local >
-backend/evals/doc_fixture/extracted.json`.
-"""
-
 from __future__ import annotations
 
 import html

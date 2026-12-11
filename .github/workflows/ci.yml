@@ -87,6 +87,9 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
+      - name: No comments
+        run: python3 ../scripts/check_comments.py --lang py
+
       - name: Format check
         run: uv run ruff format --check .
 

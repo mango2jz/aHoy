@@ -1,5 +1,3 @@
-"""Confirmed identity linking and its short-lived, process-local pending state."""
-
 from __future__ import annotations
 
 import hashlib

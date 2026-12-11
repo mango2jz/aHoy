@@ -1,5 +1,3 @@
-// Tiny path switch: no router library is in the Tech Stack. Navigation uses
-// history.pushState + popstate (see navigation.ts).
 import type { ReactElement } from 'react'
 import { SignInPage } from '../auth/sign-in-page'
 import { HomePage } from '../home/home-page'

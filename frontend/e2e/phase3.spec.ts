@@ -143,8 +143,6 @@ test.describe.serial('Phase 3: first steer end to end', () => {
     stepB = ((await b.json()) as { step_id: string }).step_id
     expect(stepB).not.toBe(stepA)
 
-    // No reload: the live graph should pick the new nodes up. Soft, so the remaining
-    // checks still run; then reload to verify the stored tree.
     liveUpdateError = await expect(page.getByText(/^Nodes \(5\)/))
       .toBeVisible({ timeout: 10_000 })
       .then(() => '')
@@ -189,7 +187,7 @@ test.describe.serial('Phase 3: first steer end to end', () => {
     const rest = ev.slice(1)
     expect(rest.map((e) => e.event)).toEqual(['tool_done', 'waypoint'])
     expect(rest[0]!.id).toBe('2')
-    expect(rest[1]!.id).toBe('4') // waypoint follows tool_done (2)
+    expect(rest[1]!.id).toBe('4')
 
     const resumed = await page.request.get(`/api/steps/${stepA}/events`, {
       headers: { 'Last-Event-ID': '2' },
@@ -284,8 +282,6 @@ test.describe.serial('Phase 3: first steer end to end', () => {
   })
 
   test('3b Live update without reload', () => {
-    // Steps started elsewhere (here: the API in test 3) are picked up by the page's 3 s
-    // re-fetch of the session and followed live, so their nodes appear without a reload.
     expect(liveUpdateError, 'page showed steer nodes without reload').toBe('')
   })
 })

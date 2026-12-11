@@ -1,13 +1,3 @@
-"""Scoring for the eval harness (T16): pure functions over a model reply and a snapshot.
-
-No I/O beyond reading files under `snapshot_root` (through the harness's own ref check).
-
-Fact matching rule (what `facts.yaml` implies): a fact is recalled when every one of its
-keywords appears in the run's answer text. Keywords are matched case-insensitively with
-whitespace, backticks and digit-group underscores ignored on both sides, so "= 3" matches
-"=3" and "16_000" matches "16000".
-"""
-
 from __future__ import annotations
 
 import re
@@ -28,11 +18,11 @@ from ahoy.sources.models import ExtractedDocument
 
 @dataclass(frozen=True)
 class TurnScore:
-    valid_json: bool  # parses AND validates as an answer turn of the wire model
+    valid_json: bool
     refs_valid: int
     refs_total: int
     summary_words: int
-    flesch: float | None  # Flesch reading ease of the summary; None if there is no text
+    flesch: float | None
 
 
 @dataclass(frozen=True)
@@ -56,8 +46,6 @@ def load_facts(path: Path) -> list[Fact]:
     ]
 
 
-# --- Flesch reading ease ------------------------------------------------------------------
-
 _WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
 _SENTENCE_END = re.compile(r"[.!?]+(?:\s|$)")
 _CODE = re.compile(r"```.*?```|`[^`]*`", re.DOTALL)
@@ -65,7 +53,6 @@ _VOWEL_GROUP = re.compile(r"[aeiouy]+")
 
 
 def count_syllables(word: str) -> int:
-    """Vowel-group heuristic: drop a silent final 'e' (not 'le'), at least one syllable."""
     w = word.lower().replace("'", "")
     n = len(_VOWEL_GROUP.findall(w))
     if w.endswith("e") and not w.endswith("le") and n > 1:
@@ -74,8 +61,6 @@ def count_syllables(word: str) -> int:
 
 
 def flesch_reading_ease(text: str) -> float | None:
-    """206.835 - 1.015 * words/sentences - 84.6 * syllables/words, over prose only
-    (inline and fenced code removed); None when the text has no words."""
     prose = _CODE.sub(" ", text)
     words = _WORD.findall(prose)
     if not words:
@@ -85,14 +70,10 @@ def flesch_reading_ease(text: str) -> float | None:
     return 206.835 - 1.015 * (len(words) / sentences) - 84.6 * (syllables / len(words))
 
 
-# --- turn scoring ---------------------------------------------------------------------------
-
 _EMPTY = TurnScore(False, 0, 0, 0, None)
 
 
 def score_turn(raw: str, snapshot_root: Path) -> TurnScore:
-    """Score one raw model reply. Not valid JSON for the answer wire model scores `_EMPTY`.
-    Refs are checked by the harness's own `verify_refs`."""
     try:
         turn = turn_adapter.validate_json(raw)
     except ValidationError:
@@ -100,7 +81,7 @@ def score_turn(raw: str, snapshot_root: Path) -> TurnScore:
     if not isinstance(turn, AnswerTurn):
         return _EMPTY
     wp = verify_refs(snapshot_root, turn.answer)
-    if not isinstance(wp, Waypoint):  # an AnswerTurn always carries a waypoint
+    if not isinstance(wp, Waypoint):
         return _EMPTY
     return TurnScore(
         valid_json=True,
@@ -112,7 +93,6 @@ def score_turn(raw: str, snapshot_root: Path) -> TurnScore:
 
 
 def score_doc_turn(raw: str, doc: ExtractedDocument) -> TurnScore:
-    """Score a document answer using the production quote and anchor check."""
     try:
         turn = turn_adapter.validate_json(raw)
     except ValidationError:
@@ -130,7 +110,6 @@ def score_doc_turn(raw: str, doc: ExtractedDocument) -> TurnScore:
 
 
 def score_doc_intake(raw: str, doc: ExtractedDocument) -> tuple[int, int]:
-    """Count valid and total document refs in one valid Intake answer."""
     try:
         turn = IntakeTurn.model_validate_json(raw)
     except ValidationError:
@@ -139,7 +118,6 @@ def score_doc_intake(raw: str, doc: ExtractedDocument) -> tuple[int, int]:
     return sum(isinstance(ref, DocRef) and check_doc_ref(doc, ref) for ref in refs), len(refs)
 
 
-# Fixed labels combine spec/steering.md's first ring with the system prompt's Learn ring.
 _FIXED_MOVES = {
     "deeper",
     "zoom out",
@@ -163,7 +141,6 @@ def _move_label(label: str) -> str:
 
 
 def _fixed_move(label: str) -> str | None:
-    """The fixed verb whose phrase appears in `label`, if any (first in sorted order)."""
     words = _move_label(label).split()
     for move in sorted(_FIXED_MOVES):
         phrase = _move_label(move).split()
@@ -173,7 +150,6 @@ def _fixed_move(label: str) -> str | None:
 
 
 def explore_directions(waypoints: Sequence[Waypoint]) -> dict[str, Any]:
-    """Report whether each waypoint has 2-5 short Explore directions with new labels."""
     per_waypoint = []
     for waypoint in waypoints:
         moves = waypoint.next_moves
@@ -187,7 +163,6 @@ def explore_directions(waypoints: Sequence[Waypoint]) -> dict[str, Any]:
         no_fixed_verb = not fixed
         per_waypoint.append(
             {
-                # The labels and any fixed verb they repeat, so a failure can be inspected.
                 "labels": [move.label for move in moves],
                 "fixed_verbs": fixed,
                 "directions_count": len(moves),
@@ -207,11 +182,7 @@ def explore_directions(waypoints: Sequence[Waypoint]) -> dict[str, Any]:
     }
 
 
-# --- facts ----------------------------------------------------------------------------------
-
-
 def waypoint_text(wp: Waypoint) -> str:
-    """Everything a captain reads in a waypoint, for fact matching."""
     parts = [wp.title, wp.summary, *(p.text for p in wp.key_points)]
     parts += [f"{r.path} {r.note}" for r in wp.refs if isinstance(r, CodeRef)]
     return "\n".join(parts)
@@ -223,6 +194,5 @@ def _norm(text: str) -> str:
 
 
 def facts_recalled(texts: list[str], facts: list[Fact]) -> list[bool]:
-    """One flag per fact: every keyword appears in the joined texts (see module docstring)."""
     haystack = _norm("\n".join(texts))
     return [all(_norm(k) in haystack for k in f.keywords) for f in facts]

@@ -1,5 +1,3 @@
-"""`ahoy` console script."""
-
 import argparse
 import os
 import sys
@@ -48,8 +46,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         return 2
     host: str = args.host
-    # The app handles X-Forwarded-* itself (TRUSTED_PROXY_IPS) and writes its own request log
-    # (no query strings), so uvicorn's proxy-header trust and access log stay off.
     if args.reload:
         os.environ["AHOY_PROVIDER"] = provider
         os.environ["AHOY_GITHUB"] = github

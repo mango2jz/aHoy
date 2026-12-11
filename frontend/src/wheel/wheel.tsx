@@ -39,7 +39,6 @@ import './wheel.css'
 export interface WheelProps {
   center: { x: number; y: number }
   nextMoves: NextMove[]
-  /** Distinct exact commands blocked in the node's step; empty hides Allow blocked… */
   blockedCommands: string[]
   sourceKind?: SourceKind
   onExplainBack?: () => void
@@ -47,7 +46,6 @@ export interface WheelProps {
   onChoose(body: SteerChoice): void
   onCancel(): void
   nodeLabel: string
-  /** The node's step number, shown in the steering line under the dial. */
   stepNumber?: number | undefined
 }
 
@@ -179,7 +177,6 @@ export function Wheel({
     [bySlot, dirs, ring, onChoose, onExplainBack, blockedCommands],
   )
 
-  // Pointer mode: the hold's pointer is still down.
   useEffect(() => {
     if (!pointerDown) return
     const move = (e: MouseEvent) => {
@@ -216,7 +213,6 @@ export function Wheel({
     return () => clearTimeout(t)
   }, [pointerDown, hoveredWedge, ring])
 
-  // Click outside the dial cancels.
   useEffect(() => {
     if (pointerDown) return
     const down = (e: Event) => {
@@ -228,7 +224,6 @@ export function Wheel({
     return () => window.removeEventListener('pointerdown', down)
   }, [pointerDown, onCancel])
 
-  // Keyboard: roving focus through the active ring.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -261,7 +256,6 @@ export function Wheel({
           setChooserIdx((i) => (i - 1 + n) % n)
         } else if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
-          // A held key never picks a command.
           const command = blockedCommands[chooserIdx]
           if (!e.repeat && command !== undefined) onChoose(steerBody({ kind: 'allow', command }))
         }
@@ -285,7 +279,6 @@ export function Wheel({
         }
       } else if ((e.key === 'Enter' || e.key === ' ') && active) {
         e.preventDefault()
-        // A held key (e.g. the Space that opened the wheel) never picks a wedge.
         if (e.repeat) return
         setKbd(true)
         activate(active, true)

@@ -4,7 +4,6 @@ export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
 type Op<P extends keyof paths, M extends Method> = NonNullable<paths[P][M]>
 
-/** Paths that define an operation for method M. */
 export type PathsFor<M extends Method> = {
   [P in keyof paths]: NonNullable<paths[P][M]> extends never ? never : P
 }[keyof paths]
@@ -36,7 +35,6 @@ export type RequestOptions<P extends keyof paths, M extends Method> = ([PathPara
   ([QueryParams<P, M>] extends [never] ? { query?: undefined } : { query?: QueryParams<P, M> }) &
   ([RequestBody<P, M>] extends [never] ? { body?: undefined } : { body?: RequestBody<P, M> })
 
-/** FastAPI `detail`: a string, a validation error list, or an object such as `{ reason: ... }`. */
 export class ApiError extends Error {
   readonly status: number
   readonly detail: unknown
@@ -48,7 +46,6 @@ export class ApiError extends Error {
     this.detail = detail
   }
 
-  /** `detail.message` of a 429 limit error, when the server sent one. */
   get message429(): string | undefined {
     if (this.status !== 429) return undefined
     const d = this.detail
@@ -59,7 +56,6 @@ export class ApiError extends Error {
     return undefined
   }
 
-  /** A string `detail` (e.g. 409 `private_repo_notice_required`), else `detail.reason` when it is a string. */
   get reason(): string | undefined {
     const d = this.detail
     if (typeof d === 'string') return d
@@ -77,7 +73,6 @@ const LIMIT_FALLBACK: Record<string, string> = {
   session_limit: "You've reached the session limit. Delete one to open another.",
 }
 
-/** A 429's `message`, else a short sentence for its reason; undefined for any other error. */
 export function limitMessage(e: unknown): string | undefined {
   if (!(e instanceof ApiError) || e.status !== 429) return undefined
   return e.message429 ?? LIMIT_FALLBACK[e.reason ?? ''] ?? 'Too many requests. Try again shortly.'
@@ -131,7 +126,6 @@ type RawOptions = {
   body?: unknown
 }
 
-/** Sends the request; a 401 sends the browser to sign-in. Errors other than 401 are left to the caller. */
 async function send(
   method: Method,
   path: string,
@@ -187,10 +181,6 @@ async function request<P extends keyof paths, M extends Method>(
 export type Conditional<T> =
   { notModified: true } | { notModified: false; data: T; etag: string | null }
 
-/**
- * A conditional GET: sends `If-None-Match: etag` when given, and returns `{notModified: true}`
- * on 304, else the data and the response's ETag. Opt-in; only for routes that send an ETag.
- */
 export async function getIfChanged<P extends PathsFor<'get'>>(
   path: P,
   options: RequestOptions<P, 'get'>,
@@ -198,10 +188,6 @@ export async function getIfChanged<P extends PathsFor<'get'>>(
 ): Promise<Conditional<ResponseBody<P, 'get'>>> {
   const res = await send('get', path, options as RawOptions, {
     headers: etag ? { 'If-None-Match': etag } : {},
-    // `no-store`: the app's own If-None-Match is the only revalidation. With the server's
-    // `no-cache`, the default fetch cache could revalidate by itself and hand us a cached 200
-    // for the server's 304, so the code would re-parse and re-merge an unchanged body and,
-    // worse, a 304 we asked for could never reach us.
     cache: 'no-store',
   })
   if (res.status === 304) return { notModified: true }

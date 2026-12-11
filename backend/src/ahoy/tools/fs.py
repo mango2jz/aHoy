@@ -1,10 +1,3 @@
-"""`list_dir` and `read_file` against a read-only snapshot.
-
-Both resolve their path argument with `sandbox.paths.resolve`, so they refuse the same
-set of paths. The tree walker never follows symlinks, always hides `.git` and
-denylisted names, and honors `.gitignore` files (root and nested) via `pathspec`.
-"""
-
 from __future__ import annotations
 
 import os
@@ -30,10 +23,10 @@ from ahoy.tools import ToolError
 MAX_DEPTH = 3
 MAX_ENTRIES = 500
 MAX_READ_LINES = 500
-MAX_READ_BYTES = 64 * 1024  # content per read_file call, cut at a line boundary
-MAX_LINE_CHARS = 2000  # longer lines are clipped with LINE_CLIP_MARKER
+MAX_READ_BYTES = 64 * 1024
+MAX_LINE_CHARS = 2000
 LINE_CLIP_MARKER = " […line clipped]"
-_RAW_LINE_KEEP = MAX_LINE_CHARS * 4 + 4  # enough bytes for MAX_LINE_CHARS UTF-8 chars
+_RAW_LINE_KEEP = MAX_LINE_CHARS * 4 + 4
 _DRAIN_CHUNK = 64 * 1024
 LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
 LFS_POINTER_MAX_BYTES = 1024
@@ -53,45 +46,42 @@ EntryKind = Literal["file", "dir", "symlink"]
 
 
 class DirEntry(BaseModel):
-    path: str  # relative to the snapshot root, POSIX separators
+    path: str
     kind: EntryKind
-    size: int | None = None  # bytes, files only
-    note: str | None = None  # submodule / empty dir / LFS pointer
+    size: int | None = None
+    note: str | None = None
 
 
 class ListDirResult(BaseModel):
     path: str
     depth: int
     entries: list[DirEntry]
-    truncated: bool  # True if more than MAX_ENTRIES entries were found
-    note: str | None = None  # e.g. entries skipped for non-UTF-8 names
+    truncated: bool
+    note: str | None = None
 
 
 class ReadFileResult(BaseModel):
     path: str
     start_line: int
-    end_line: int  # last line included (start_line - 1 if no lines returned)
+    end_line: int
     total_lines: int
-    truncated: bool  # True if the file continues past end_line (line or byte cap)
-    clipped_lines: int = 0  # returned lines cut to MAX_LINE_CHARS
+    truncated: bool
+    clipped_lines: int = 0
     content: str
     note: str | None = None
 
 
 class BinaryFileError(ToolError):
-    """`read_file` found a NUL byte: the file is binary."""
+    pass
 
 
 class RangeError(ToolError):
-    """`read_file`'s `start_line` is past the end of the file."""
-
-
-# --- shared walker (also used by search's Python fallback) -------------------------
+    pass
 
 
 @dataclass(frozen=True)
 class _Ignore:
-    base: str  # directory of the .gitignore, relative to root ("" for the root)
+    base: str
     spec: pathspec.GitIgnoreSpec
 
 
@@ -100,7 +90,7 @@ class WalkEntry:
     rel: str
     abs: Path
     kind: EntryKind
-    depth: int  # 1 = direct child of the walk start
+    depth: int
 
 
 def _load_ignore(dir_abs: Path, base_rel: str) -> _Ignore | None:
@@ -128,7 +118,6 @@ def _is_ignored(rel: str, is_dir: bool, ignores: tuple[_Ignore, ...]) -> bool:
 
 
 def _ancestor_ignores(snapshot: Snapshot, start: Path) -> tuple[_Ignore, ...]:
-    """`.gitignore` specs of the root and each directory down to `start` (inclusive)."""
     parts = start.relative_to(snapshot.root).parts
     ignores: list[_Ignore] = []
     for i in range(len(parts) + 1):
@@ -155,12 +144,6 @@ def _scan(dir_abs: Path) -> Iterator[os.DirEntry[str]] | None:
 def walk(
     snapshot: Snapshot, start: Path, max_depth: int, stats: WalkStats | None = None
 ) -> Iterator[WalkEntry]:
-    """Depth-first, sorted walk below `start` (an already resolved directory).
-
-    Iterative (explicit stack). Never follows symlinks (they are yielded as kind
-    "symlink" and not descended); skips `.git`, denylisted names, `.gitignore`d paths
-    and names that are not valid UTF-8 (counted in `stats`).
-    """
     stack: list[tuple[Iterator[os.DirEntry[str]], int, tuple[_Ignore, ...]]] = []
     first = _scan(start)
     if first is not None:
@@ -204,11 +187,7 @@ def walk(
             yield WalkEntry(rel, abs_path, "file", depth)
 
 
-# --- repo map notes ----------------------------------------------------------------
-
-
 def submodule_paths(snapshot: Snapshot) -> frozenset[str]:
-    """Paths declared in the root `.gitmodules` (submodules are never fetched)."""
     gm = snapshot.root / ".gitmodules"
     try:
         if gm.is_symlink() or not gm.is_file():
@@ -225,7 +204,6 @@ def submodule_paths(snapshot: Snapshot) -> frozenset[str]:
 
 
 def is_lfs_pointer(path: Path) -> bool:
-    """True if `path` is a small file that starts with the Git LFS pointer header."""
     try:
         st = path.lstat()
         if not stat.S_ISREG(st.st_mode) or st.st_size > LFS_POINTER_MAX_BYTES:
@@ -250,11 +228,7 @@ def entry_note(entry: WalkEntry, submodules: frozenset[str]) -> str | None:
     return None
 
 
-# --- tools -------------------------------------------------------------------------
-
-
 def list_dir(snapshot: Snapshot, path: str = ".", depth: int = 1) -> ListDirResult:
-    """List `path` up to `depth` levels (clamped to 1..3), honoring `.gitignore`."""
     depth = max(1, min(depth, MAX_DEPTH))
     target = resolve(snapshot, path)
     if not target.is_dir():
@@ -284,11 +258,6 @@ def list_dir(snapshot: Snapshot, path: str = ".", depth: int = 1) -> ListDirResu
 
 
 def read_file(snapshot: Snapshot, path: str, start_line: int = 1) -> ReadFileResult:
-    """Read a text file from `start_line` (1-based): at most 500 lines and 64 KiB.
-
-    Lines longer than 2000 characters are clipped with a marker. `truncated` is True
-    when the file continues past `end_line`, whichever cap stopped the read.
-    """
     if start_line < 1:
         raise ToolError("start_line must be >= 1")
     target = resolve(snapshot, path)
@@ -296,7 +265,7 @@ def read_file(snapshot: Snapshot, path: str, start_line: int = 1) -> ReadFileRes
         st = target.lstat()
     except FileNotFoundError as exc:
         raise ToolError(f"no such file: {path!r}") from exc
-    except OSError as exc:  # e.g. ENOTDIR for "file.txt/x"
+    except OSError as exc:
         raise ToolError(f"cannot open {path!r}: {exc.strerror}") from exc
     if not stat.S_ISREG(st.st_mode):
         raise ToolError(f"not a regular file: {path!r}")
@@ -314,7 +283,7 @@ def read_file(snapshot: Snapshot, path: str, start_line: int = 1) -> ReadFileRes
         total = 0
         last = start_line + MAX_READ_LINES - 1
         for raw, cut, has_nul in _raw_lines(f):
-            if has_nul:  # any NUL anywhere in the file means binary
+            if has_nul:
                 raise BinaryFileError(f"binary file: {path!r}")
             total += 1
             if byte_capped or not start_line <= total <= last:
@@ -328,7 +297,7 @@ def read_file(snapshot: Snapshot, path: str, start_line: int = 1) -> ReadFileRes
             used += size
             clipped += was_clipped
 
-    if start_line > max(total, 1):  # an empty file has only line 1
+    if start_line > max(total, 1):
         raise RangeError(f"start_line {start_line} is past the end ({total} lines)")
     end_line = start_line + len(lines) - 1
     return ReadFileResult(
@@ -344,12 +313,6 @@ def read_file(snapshot: Snapshot, path: str, start_line: int = 1) -> ReadFileRes
 
 
 def _raw_lines(f: BinaryIO) -> Iterator[tuple[bytes, bool, bool]]:
-    """Yield (head, cut, has_nul) per line, keeping at most _RAW_LINE_KEEP bytes.
-
-    A longer line's remainder is read and discarded (but still checked for NUL), so
-    memory stays bounded even for a multi-megabyte single-line file; `cut` is True
-    for such lines. The line ending (`\\n` or `\\r\\n`) is kept on cut lines.
-    """
     while True:
         head = f.readline(_RAW_LINE_KEEP)
         if not head:

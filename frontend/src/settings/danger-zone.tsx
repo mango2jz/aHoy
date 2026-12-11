@@ -8,7 +8,6 @@ function day(iso: string): string {
   return iso.slice(0, 10)
 }
 
-/** "Sessions I can no longer open": owned repo sessions whose GitHub access is gone. */
 export function LostSessions(): ReactElement {
   const [list, setList] = useState<Lost | null>(null)
   const [failed, setFailed] = useState(false)
@@ -18,7 +17,7 @@ export function LostSessions(): ReactElement {
     api
       .get('/api/me/inaccessible-sessions')
       .then(setList)
-      .catch(() => setFailed(true)) // 401 redirects inside the client; 503 offers Retry
+      .catch(() => setFailed(true))
   }, [])
   useEffect(() => {
     load()
@@ -92,7 +91,6 @@ export function LostSessions(): ReactElement {
   )
 }
 
-/** "Delete my account": the button stays disabled until the handle is typed. */
 export function DeleteAccount({
   me: { login, github },
 }: {

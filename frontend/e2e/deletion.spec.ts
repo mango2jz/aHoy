@@ -1,5 +1,3 @@
-// Phase 6 account deletion (D2, D3). D1 (revoked-access session list) needs a backend test hook
-// to revoke mock GitHub access from a test; none exists, so it is not covered here.
 import { expect, signIn, test } from './fixtures.ts'
 
 test.describe.serial('Phase 6: account deletion', () => {
@@ -14,7 +12,6 @@ test.describe.serial('Phase 6: account deletion', () => {
     await input.fill('not-' + login)
     await expect(btn).toBeDisabled()
 
-    // D3
     await input.fill(login)
     await expect(btn).toBeEnabled()
     await btn.click()
