@@ -329,11 +329,12 @@ def test_extract_args_flags(store: tuple[Path, UUID, Path]) -> None:
         f"--label {LABEL_EXTRACT}={sid}",
         "--label ahoy-sandbox=1",
         "--label ahoy-runner=inst1",
+        "--tmpfs /tmp:ro,nosuid,nodev,noexec,size=1m",
         f"--mount type=bind,source={original},target=/in,readonly",
     ]:
         assert flag in joined, flag
     assert args.count("--mount") == 1 and "--volume" not in args and "-v" not in args
-    assert "--tmpfs" not in args and "--privileged" not in args and "--detach" not in args
+    assert args.count("--tmpfs") == 1 and "--privileged" not in args and "--detach" not in args
     envs = [args[i + 1] for i, a in enumerate(args) if a == "--env"]
     assert [e.split("=", 1)[0] for e in envs] == ["PATH", "LANG"]
     image_at = args.index(DEFAULT_EXTRACT_IMAGE)
@@ -771,9 +772,12 @@ async def test_no_network_and_nothing_readable_but_in(
     assert probe["in"] == "<p>the original</p>"
     assert probe["found"] == []  # no sibling of the original, here or in another session
     system = ("/proc", "/sys", "/dev", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf")
-    extra = [m for m in probe["mounts"] if m not in ("/", "/in") and not m.startswith(system)]
-    assert extra == [] and "/in" in probe["mounts"]
-    assert probe["rootfs_writable"] is False
+    # /tmp is our empty read-only tmpfs on both runtimes (gVisor would add a writable one).
+    tmp = "/tmp"  # noqa: S108 - the container's own /tmp
+    allowed = ("/", "/in", tmp)
+    extra = [m for m in probe["mounts"] if m not in allowed and not m.startswith(system)]
+    assert extra == [] and "/in" in probe["mounts"] and tmp in probe["mounts"]
+    assert probe["rootfs_writable"] is False  # neither the root nor /tmp takes a write
     assert probe["uid"] == 65534
     assert sorted(probe["env"]) == ["LANG", "PATH"]
 
