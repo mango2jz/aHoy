@@ -1,5 +1,3 @@
-"""Real GitHub clients: request shapes pinned with respx, rate limits, redaction, snapshots."""
-
 from __future__ import annotations
 
 import asyncio
@@ -103,14 +101,10 @@ REPO = RepoTarget(id=42, installation_id=7)
 
 
 def repo_lookup(full_name: str = "octo/demo", repo_id: int = 42, **extra: Any) -> respx.Route:
-    """GitHub's answer to `GET /repositories/{id}`: the repo's *current* name."""
     body = {"id": repo_id, "full_name": full_name, "default_branch": "trunk", **extra}
     return respx.get(f"{API}/repositories/{repo_id}").mock(
         return_value=httpx.Response(200, json=body)
     )
-
-
-# --- App JWT and installation tokens ---------------------------------------------------
 
 
 def test_app_jwt_claims(rsa_keys: tuple[SecretStr, bytes]) -> None:
@@ -146,7 +140,6 @@ def test_installation_token_is_narrowed(rsa_keys: tuple[SecretStr, bytes]) -> No
         token_ok(perms={"contents": "write"}),
         token_ok(perms={"contents": "read", "issues": "read"}),
         token_ok(repo_id=99),
-        # No `repositories` list: not narrowed to one repo, so fail closed.
         httpx.Response(
             201,
             json={
@@ -219,7 +212,6 @@ def test_renamed_repo_still_resolves(rsa_keys: tuple[SecretStr, bytes]) -> None:
 
 @respx.mock
 def test_name_now_owned_by_another_repo_is_never_used(rsa_keys: tuple[SecretStr, bytes]) -> None:
-    # Repo 42 used to be "octo/demo"; that name now belongs to repo 99.
     respx.post(f"{API}/app/installations/7/access_tokens").mock(return_value=token_ok())
     repo_lookup("octo/moved")
     stale = respx.route(url__startswith=f"{API}/repos/octo/demo").mock(
@@ -283,7 +275,7 @@ def test_installation_token_bad_body_is_github_error(
     respx.post(f"{API}/app/installations/7/access_tokens").mock(return_value=resp)
     with pytest.raises(GitHubError, match=match):
         run(make_app(rsa_keys).installation_token(7, 42))
-    with pytest.raises(GitHubError, match=match):  # never read as "no access"
+    with pytest.raises(GitHubError, match=match):
         run(make_app(rsa_keys).can_mint_for(7, 42))
 
 
@@ -309,9 +301,22 @@ def test_resolve_ref_default_branch_and_sha(rsa_keys: tuple[SecretStr, bytes]) -
 
 @pytest.mark.parametrize(
     "ref",
-    ["-bad", "a..b", "x y", "/abs", "a;b", ".", "a/./b", "a//b", "a/", "a.lock", "a/b.lock/c",
-     "a/.hidden", "a."],
-)  # fmt: skip
+    [
+        "-bad",
+        "a..b",
+        "x y",
+        "/abs",
+        "a;b",
+        ".",
+        "a/./b",
+        "a//b",
+        "a/",
+        "a.lock",
+        "a/b.lock/c",
+        "a/.hidden",
+        "a.",
+    ],
+)
 def test_resolve_ref_rejects_odd_refs(rsa_keys: tuple[SecretStr, bytes], ref: str) -> None:
     with respx.mock:
         respx.post(f"{API}/app/installations/7/access_tokens").mock(return_value=token_ok())
@@ -437,9 +442,6 @@ def test_ref_exists_errors(rsa_keys: tuple[SecretStr, bytes]) -> None:
             run(make_app(rsa_keys).ref_exists(REPO, "a//b"))
 
 
-# --- User side -------------------------------------------------------------------------
-
-
 def form(req: httpx.Request) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(req.content.decode()).items()}
 
@@ -500,7 +502,6 @@ def test_exchange_code_error_is_redacted() -> None:
 )
 @respx.mock
 def test_malformed_token_response_is_a_plain_github_error(response: httpx.Response) -> None:
-    """Not a refusal (GitHubAuthError) but an outage, so a refresh maps it to 503."""
     respx.post(f"{WEB}/login/oauth/access_token").mock(return_value=response)
     with pytest.raises(GitHubError) as exc:
         run(make_user().refresh(SecretStr(REFRESH_TOKEN)))
@@ -595,9 +596,6 @@ def test_revoke_grant_shape() -> None:
     assert json.loads(req.content) == {"access_token": USER_TOKEN}
 
 
-# --- Rate limits -----------------------------------------------------------------------
-
-
 @respx.mock
 def test_retry_after_is_honoured() -> None:
     sleeps = Sleeps()
@@ -662,9 +660,6 @@ def test_client_has_timeout() -> None:
     run(http.aclose())
 
 
-# --- No token in error text ------------------------------------------------------------
-
-
 def _all_text(exc: BaseException) -> str:
     return "".join(traceback.format_exception(exc)) + repr(exc) + str(exc)
 
@@ -709,18 +704,14 @@ def test_clients_repr_hide_secrets(rsa_keys: tuple[SecretStr, bytes]) -> None:
     assert CLIENT_SECRET not in repr(make_user())
 
 
-# --- Real fetch_snapshot (token via respx, git against a local bare repo) --------------
-
-
 @respx.mock
 def test_real_fetch_snapshot_keeps_token_out(
     rsa_keys: tuple[SecretStr, bytes], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bare = fixture_bare_repos()["fixture/demo"]
-    git_root = bare.parent.parent  # <root>/fixture/demo.git
+    git_root = bare.parent.parent
     respx.post(f"{API}/app/installations/7/access_tokens").mock(return_value=token_ok())
     repo_lookup("fixture/demo", clone_url="https://github.com/fixture/demo.git")
-    # An inherited GIT_* variable must not reach git (scrubbed env).
     monkeypatch.setenv("GIT_DIR", "/nonexistent")
     app = make_app(rsa_keys, git_url=git_root.as_uri())
     sha = _head(bare)
@@ -748,7 +739,6 @@ def _head(bare: Path) -> str:
 
 
 def test_error_message_redacted_before_truncation() -> None:
-    # The secret straddles the 200-char cut; a prefix must not survive.
     req = httpx.Request("POST", f"{WEB}/login/oauth/access_token")
     resp = httpx.Response(500, json={"message": "x" * 190 + CLIENT_SECRET}, request=req)
     text = str(error_for(resp, CLIENT_SECRET))
@@ -756,7 +746,6 @@ def test_error_message_redacted_before_truncation() -> None:
 
 
 def test_git_stderr_redacted_before_truncation(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The token straddles the 500-char tail cut; its suffix must not survive.
     suffix = "Q" * 30
     token = "ghs_" + "P" * 10 + suffix
 

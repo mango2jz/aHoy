@@ -1,5 +1,3 @@
-"""Mock GitHub: users, repos, access hooks, env guard, and the real snapshot code path."""
-
 from __future__ import annotations
 
 import asyncio
@@ -51,9 +49,6 @@ def sign_in(gh: MockGitHub, user: str) -> SecretStr:
     return run(gh.exchange_code(gh.issue_code(user), "v", "http://x/cb")).access_token
 
 
-# --- construction guard ----------------------------------------------------------------
-
-
 @pytest.mark.parametrize("env", ["prod", "staging", ""])
 def test_refused_outside_dev_test(env: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AHOY_ENV", raising=False)
@@ -73,9 +68,6 @@ def test_allowed_in_dev_test(env: str, monkeypatch: pytest.MonkeyPatch) -> None:
     MockGitHub(ahoy_env=env)
 
 
-# --- users, tokens, listing ------------------------------------------------------------
-
-
 def test_sign_in_with_pkce_and_token_shapes(gh: MockGitHub) -> None:
     verifier = "x" * 50
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -86,7 +78,7 @@ def test_sign_in_with_pkce_and_token_shapes(gh: MockGitHub) -> None:
     assert tokens.refresh_token.get_secret_value().startswith("ghr_")
     user = run(gh.get_user(tokens.access_token))
     assert (user.login, user.id) == ("alice", 1001)
-    with pytest.raises(GitHubAuthError):  # codes are single-use
+    with pytest.raises(GitHubAuthError):
         run(gh.exchange_code(code, verifier, "http://x/cb"))
 
 
@@ -113,12 +105,11 @@ def test_revoke_grant_kills_tokens(gh: MockGitHub) -> None:
 
 def test_user_tokens_survive_a_restart(gh: MockGitHub) -> None:
     tokens = run(gh.exchange_code(gh.issue_code("bob"), "v", "http://x/cb"))
-    restarted = MockGitHub(ahoy_env="test")  # a new process knows nothing of `gh`'s state
+    restarted = MockGitHub(ahoy_env="test")
     assert run(restarted.get_user(tokens.access_token)).login == "bob"
     assert run(restarted.can_read_repo(tokens.access_token, DEMO.id)) is True
     assert tokens.refresh_token is not None
     assert run(restarted.get_user(run(restarted.refresh(tokens.refresh_token)).access_token))
-    # Stateless does not mean forgeable: another login or a tampered MAC is refused.
     value = tokens.access_token.get_secret_value()
     forged = value.removesuffix("bob") + "alice"
     tampered = value[:24] + ("0" if value[24] != "0" else "1") + value[25:]
@@ -157,9 +148,9 @@ def test_remove_from_installation_hook(gh: MockGitHub) -> None:
     assert run(gh.can_mint_for(INSTALLATION_ID, DEMO.id)) is True
     gh.remove_from_installation("fixture/demo")
     assert run(gh.can_mint_for(INSTALLATION_ID, DEMO.id)) is False
-    assert run(gh.can_read_repo(alice, DEMO.id)) is False  # private: App no longer sees it
+    assert run(gh.can_read_repo(alice, DEMO.id)) is False
     gh.remove_from_installation("fixture/public")
-    assert run(gh.can_read_repo(alice, PUBLIC.id)) is True  # public stays readable
+    assert run(gh.can_read_repo(alice, PUBLIC.id)) is True
     assert run(gh.can_mint_for(INSTALLATION_ID, PUBLIC.id)) is False
     with pytest.raises(Exception, match="installation"):
         run(gh.resolve_ref(DEMO, None))
@@ -181,9 +172,6 @@ def test_resolve_ref_and_tree(gh: MockGitHub) -> None:
     assert {"README.md", ".env", "config/dev.pem"} <= paths
     with pytest.raises(Exception, match="not found"):
         run(gh.resolve_ref(DEMO, "no-such-branch"))
-
-
-# --- snapshot --------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -217,7 +205,7 @@ def test_mock_fetch_snapshot_strips_and_locks(gh: MockGitHub, snap: Path) -> Non
     run(gh.fetch_snapshot(DEMO, sha, snap, 20))
     _assert_clean_snapshot(snap, sha)
     assert (snap / "README.md").is_file()
-    assert (snap / "config").is_dir()  # only the denylisted file inside is gone
+    assert (snap / "config").is_dir()
 
 
 def test_snapshot_never_stores_token(gh: MockGitHub, snap: Path) -> None:
@@ -226,7 +214,7 @@ def test_snapshot_never_stores_token(gh: MockGitHub, snap: Path) -> None:
     _assert_clean_snapshot(snap, sha)
     config = (snap / ".git" / "config").read_text()
     assert CANARY not in config and "extraheader" not in config.lower()
-    assert "url" not in config  # no remote recorded at all
+    assert "url" not in config
     for path in (snap / ".git").rglob("*"):
         if path.is_file():
             data = path.read_bytes()
@@ -297,7 +285,7 @@ def test_git_fetch_argv_carries_basic_header(
     run(fetch_snapshot_from(gh.bare_repo(DEMO.id).as_uri(), sha, snap, 1, SecretStr(CANARY)))
     expected = f"http.extraHeader=Authorization: {git_auth_header(SecretStr(CANARY))}"
     with_token = [a for a in seen if any(CANARY in x or expected in x for x in a)]
-    assert len(with_token) == 1  # only the fetch process
+    assert len(with_token) == 1
     assert "fetch" in with_token[0] and expected in with_token[0]
     assert not any("Bearer" in x for a in seen for x in a)
 
@@ -315,11 +303,11 @@ def test_rename_hook_keeps_id_based_access(gh: MockGitHub, snap: Path) -> None:
     alice = sign_in(gh, "alice")
     sha = run(gh.resolve_ref(DEMO, None))
     gh.rename_repo("fixture/demo", "fixture/demo-old")
-    gh.rename_repo(PUBLIC.id, "fixture/demo")  # the old name now belongs to another repo
+    gh.rename_repo(PUBLIC.id, "fixture/demo")
     names = {r.id: r.full_name for r in run(gh.list_installation_repos(alice, INSTALLATION_ID))}
     assert names == {DEMO.id: "fixture/demo-old", PUBLIC.id: "fixture/demo"}
     assert run(gh.resolve_ref(DEMO, None)) == sha
-    assert run(gh.can_read_repo(sign_in(gh, "mallory"), DEMO.id)) is False  # still private
+    assert run(gh.can_read_repo(sign_in(gh, "mallory"), DEMO.id)) is False
     run(gh.fetch_snapshot(DEMO, sha, snap, 1))
     assert git(snap, "rev-parse", "HEAD").strip() == sha
     with pytest.raises(ValueError, match="taken"):

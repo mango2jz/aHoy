@@ -1,9 +1,3 @@
-"""T9a: GET /api/sessions/{id}/files (SPEC -> API, Privacy and safety, Tools -> read_file).
-
-Most cases read a synthetic snapshot seeded into the repo cache under the session's
-(repo_id, sha); the re-fetch case uses the real fixture/demo snapshot from mock GitHub.
-"""
-
 import asyncio
 import shutil
 import subprocess
@@ -44,7 +38,7 @@ def build_snapshot(dest: Path, outside: Path) -> None:
     (dest / "src").mkdir()
     (dest / "src" / "app.py").write_text("".join(f"line {n}\n" for n in range(1, 31)))
     (dest / "long.txt").write_text("x" * 5000 + "\nshort\n")
-    (dest / "big.txt").write_text(("y" * 199 + "\n") * 500)  # ~100 KB > 64 KiB cap
+    (dest / "big.txt").write_text(("y" * 199 + "\n") * 500)
     (dest / "crlf.txt").write_bytes(b"one\r\ntwo\r\n")
     (dest / "bin.dat").write_bytes(b"abc\x00def\n")
     (dest / "a b.txt").write_text("hello\nworld\n")
@@ -63,7 +57,6 @@ def build_snapshot(dest: Path, outside: Path) -> None:
 
 
 async def seed(app: FastAPI, session: Session, tmp_path: Path) -> None:
-    """Put the synthetic snapshot in the cache under the session's key."""
     outside = tmp_path / "outside.txt"
     outside.write_text(f"{CANARY}\n")
 
@@ -99,9 +92,6 @@ def reason(resp: httpx.Response) -> str:
     return detail["reason"]
 
 
-# --- access ------------------------------------------------------------------------------
-
-
 async def test_owner_reads_lines(
     app: FastAPI, db: AsyncSession, make_session: MakeSession, tmp_path: Path
 ) -> None:
@@ -119,7 +109,6 @@ async def test_owner_reads_lines(
         assert body["github_url"] == (
             f"https://github.com/fixture/demo/blob/{session.commit_sha}/src/app.py#L1-L30"
         )
-        # The lease is held only during the read.
         cache: RepoCache = app.state.repo_cache
         assert cache.leases_of(session.repo_id, session.commit_sha) == 0
 
@@ -155,9 +144,6 @@ async def test_not_ready_409(
             await repo.set_session_status(db, session.id, status)
             resp = await get(alice, session, path="src/app.py")
             assert resp.status_code == 409 and reason(resp) == "session_not_ready"
-
-
-# --- path resolution ---------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -223,9 +209,6 @@ async def test_directory_and_binary_422(
         assert "abc" not in resp.text
 
 
-# --- ranges and caps ---------------------------------------------------------------------
-
-
 async def test_range(
     app: FastAPI, db: AsyncSession, make_session: MakeSession, tmp_path: Path
 ) -> None:
@@ -236,21 +219,18 @@ async def test_range(
         assert (body["start_line"], body["end_line"], body["total_lines"]) == (5, 7, 30)
         assert body["truncated"] is False
         assert body["github_url"].endswith("/src/app.py#L5-L7")
-        # end past the file: what exists, not truncated
         body = (await get(alice, session, path="src/app.py", start=28, end=100)).json()
         assert body["lines"] == ["line 28", "line 29", "line 30"] and body["end_line"] == 30
         assert body["truncated"] is False
-        # start only: end defaults to start + 499
         body = (await get(alice, session, path="src/app.py", start=30)).json()
         assert body["lines"] == ["line 30"]
-        # exactly 500 lines is allowed
         assert (await get(alice, session, path="src/app.py", start=1, end=500)).status_code == 200
         for params in (
             {"start": 0},
             {"start": -1, "end": 3},
             {"start": 5, "end": 4},
             {"start": 1, "end": 501},
-            {"start": 31},  # past the end of a 30-line file
+            {"start": 31},
         ):
             resp = await get(alice, session, path="src/app.py", **params)
             assert resp.status_code == 422 and reason(resp) == "bad_range", params
@@ -292,7 +272,6 @@ async def test_byte_cap_truncates(
         assert body["end_line"] == len(body["lines"])
         assert sum(len(line) + 1 for line in body["lines"]) <= 64 * 1024
         assert body["github_url"].endswith(f"#L1-L{body['end_line']}")
-        # a small range inside the cap is not truncated
         body = (await get(alice, session, path="big.txt", start=10, end=20)).json()
         assert body["truncated"] is False and len(body["lines"]) == 11
 
@@ -306,9 +285,6 @@ async def test_github_url_quotes_path(
         assert body["github_url"] == (
             f"https://github.com/fixture/demo/blob/{session.commit_sha}/a%20b.txt#L1-L2"
         )
-
-
-# --- the real snapshot: evicted, then re-fetched ----------------------------------------
 
 
 def head_sha(app: FastAPI) -> str:
@@ -355,18 +331,14 @@ async def test_evicted_snapshot_is_refetched(app: FastAPI, db: AsyncSession) -> 
         assert resp.status_code == 200, resp.text
         assert fetches == 1
         first = resp.json()
-        # Bait is stripped from the snapshot and refused by name anyway.
         for path in (".env", "config/dev.pem", "deploy/id_ed25519"):
             assert (await get(alice, session, path=path)).status_code == 403
 
         cache: RepoCache = app.state.repo_cache
-        remove_snapshot(cache.path_for(DEMO, sha))  # evicted behind the session's back
+        remove_snapshot(cache.path_for(DEMO, sha))
         resp = await get(alice, session, path="README.md", end=3)
         assert resp.status_code == 200 and resp.json() == first
         assert fetches == 2
-
-
-# --- lease lifetime and fetch failures ---------------------------------------------------
 
 
 async def test_cancelled_request_keeps_lease_until_read_ends(
@@ -395,7 +367,7 @@ async def test_cancelled_request_keeps_lease_until_read_ends(
                 await asyncio.sleep(0.01)
             request.cancel()
             await asyncio.sleep(0.05)
-            assert not request.done()  # still waiting for the thread
+            assert not request.done()
             assert cache.leases_of(*key) == 1
         finally:
             release.set()
@@ -420,7 +392,7 @@ async def test_fetch_failure_is_503(
     gh_of(app).fetch_snapshot = broken  # type: ignore[method-assign]
     async with AsyncExitStack() as stack:
         alice = await signed_in(stack, app, "alice")
-        session = await make_session(await user_of(db, alice))  # not cached: must fetch
+        session = await make_session(await user_of(db, alice))
         resp = await get(alice, session, path="README.md")
         assert resp.status_code == 503 and reason(resp) == "snapshot_unavailable"
         assert "/secret/path" not in resp.text and "/secret/path" not in caplog.text

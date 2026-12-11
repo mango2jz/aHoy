@@ -1,10 +1,3 @@
-"""T20: GitHub sign-in (login -> pre-auth cookie -> callback) and the dev/test mock login.
-
-The flow runs against mock GitHub: the test plays GitHub's authorize page by issuing a code
-bound to the challenge from the login redirect. One test drives the real HTTP client with
-respx to pin the token-endpoint error mapping. Nothing calls real GitHub.
-"""
-
 import asyncio
 import base64
 import hashlib
@@ -91,7 +84,6 @@ class Flow:
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url=base_url)
 
     async def login(self, client: httpx.AsyncClient) -> dict[str, str]:
-        """GET /auth/github/login; returns the authorize query params."""
         resp = await client.get("/auth/github/login")
         assert resp.status_code == 302
         url = urlsplit(resp.headers["location"])
@@ -99,7 +91,6 @@ class Flow:
         return {k: v[0] for k, v in parse_qs(url.query).items()}
 
     async def authorize(self, client: httpx.AsyncClient, user: str = "alice") -> tuple[str, str]:
-        """Login, then what GitHub's authorize page does: (code, state)."""
         params = await self.login(client)
         return self.github.issue_code(user, params["code_challenge"]), params["state"]
 
@@ -144,9 +135,6 @@ def _assert_failed(resp: httpx.Response, status: int = 400) -> None:
     assert not any(c.startswith(f"{SID}=") for c in resp.headers.get_list("set-cookie"))
 
 
-# --- login ---------------------------------------------------------------------------
-
-
 @pytest.mark.db
 async def test_login_sets_preauth_cookie_and_redirects_with_s256(
     flow: Flow, client: httpx.AsyncClient
@@ -178,7 +166,7 @@ async def test_login_sets_preauth_cookie_and_redirects_with_s256(
     assert data["exp"] == int(flow.clock().timestamp()) + 600
 
     again = await flow.login(client)
-    assert again["state"] != params["state"]  # fresh state every time
+    assert again["state"] != params["state"]
 
 
 async def test_login_redirect_uses_client_id() -> None:
@@ -203,9 +191,6 @@ async def test_prod_preauth_cookie_is_host_prefixed_and_secure(flow: Flow) -> No
     assert redirect == ["https://x.example/auth/github/callback"]
 
 
-# --- callback ------------------------------------------------------------------------
-
-
 @pytest.mark.db
 async def test_callback_signs_in_keyed_by_github_id(
     flow: Flow, client: httpx.AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
@@ -225,7 +210,6 @@ async def test_callback_signs_in_keyed_by_github_id(
     stored = await auth_store.get_tokens(db, flow.auth.key, row.id)
     assert stored is not None
 
-    # A renamed GitHub login stays the same aHoy user (keyed by the numeric id).
     real_get_user = flow.github.get_user
 
     async def renamed(token: Any) -> GitHubUserInfo:
@@ -286,7 +270,7 @@ async def test_expired_preauth_cookie_400(
     flow: Flow, client: httpx.AsyncClient, db: AsyncSession
 ) -> None:
     code, state = await flow.authorize(client)
-    flow.clock.t += timedelta(seconds=601)  # the browser would have dropped it; the server too
+    flow.clock.t += timedelta(seconds=601)
     resp = await client.get("/auth/github/callback", params={"code": code, "state": state})
     _assert_failed(resp)
     assert await _count(db, "auth_sessions") == 0
@@ -316,7 +300,6 @@ async def test_replayed_code_fails(flow: Flow, client: httpx.AsyncClient, db: As
     url = "/auth/github/callback"
     assert (await client.get(url, params={"code": code, "state": state})).status_code == 303
     assert await _count(db, "auth_sessions") == 1
-    # An attacker holding the whole first request (cookie included) replays it.
     async with flow.client() as other:
         other.cookies.set(PREAUTH, preauth)
         resp = await other.get(url, params={"code": code, "state": state})
@@ -345,7 +328,6 @@ async def test_install_redirect_bounces_without_exchanging(
     assert resp.headers["location"] == "/auth/github/login"
     assert exchanged == []
     assert await _count(db, "auth_sessions") == 0
-    # With a state of ours it is a normal callback again (here: no cookie -> 400).
     resp = await client.get(
         "/auth/github/callback",
         params={"code": code, "state": "x", "setup_action": "install"},
@@ -369,7 +351,6 @@ async def test_github_outage_during_exchange_503(
 
 @pytest.mark.db
 async def test_real_client_error_mapping(db: AsyncSession) -> None:
-    """The real HTTP client: an OAuth error body is a 400, a 5xx is a 503."""
     app = create_app(_real_settings(), "mock", "real")
     _bind_db(app, db)
     token_url = "https://github.com/login/oauth/access_token"
@@ -399,9 +380,6 @@ async def _drive_errors(app: FastAPI, route: respx.Route) -> None:
             assert form["client_id"] == ["Iv1.testclient"]
 
 
-# --- mock login ----------------------------------------------------------------------
-
-
 @pytest.mark.db
 async def test_mock_login_signs_in(flow: Flow, client: httpx.AsyncClient, db: AsyncSession) -> None:
     resp = await client.get("/auth/mock/login", params={"user": "bob"})
@@ -426,7 +404,6 @@ async def test_mock_login_unknown_user_400(
 
 
 def _route_paths(routes: Any) -> set[str]:
-    """Every route path, looking inside included routers (FastAPI wraps them)."""
     paths: set[str] = set()
     for route in routes:
         sub = getattr(route, "original_router", None)
@@ -484,11 +461,7 @@ def test_real_github_requires_client_and_app_id(field: str, name: str) -> None:
             create_app(settings, "mock", "real")
 
 
-# --- review follow-ups ---------------------------------------------------------------
-
-
 def _signed(auth: AuthState, data: dict[str, Any]) -> str:
-    """A pre-auth cookie value with a valid MAC over arbitrary JSON."""
     raw = json.dumps(data, separators=(",", ":")).encode()
     payload = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
     key = crypto.derive_subkey(auth.key, b"ahoy-preauth")
@@ -508,7 +481,6 @@ async def test_preauth_exp_must_be_int(flow: Flow, client: httpx.AsyncClient, ex
 
 @pytest.mark.db
 async def test_resigned_valid_payload_is_accepted(flow: Flow, client: httpx.AsyncClient) -> None:
-    """Control for the test above: `_signed` builds cookies the server accepts."""
     code, state = await flow.authorize(client)
     client.cookies.set(PREAUTH, _signed(flow.auth, _payload(client.cookies[PREAUTH])))
     resp = await client.get("/auth/github/callback", params={"code": code, "state": state})
@@ -526,7 +498,6 @@ def test_unb64_is_strict_and_canonical(junk: str) -> None:
 async def test_noncanonical_signature_rejected(flow: Flow, client: httpx.AsyncClient) -> None:
     code, state = await flow.authorize(client)
     payload, sig = client.cookies[PREAUTH].split(".")
-    # 32-byte MAC -> 43 chars; the last carries 2 unused bits. Setting them keeps the bytes.
     alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     last = alphabet.index(sig[-1])
     assert last & 3 == 0
@@ -536,7 +507,6 @@ async def test_noncanonical_signature_rejected(flow: Flow, client: httpx.AsyncCl
 
 
 async def test_install_bounce_needs_no_database() -> None:
-    """The bounce happens before any DB access (here there is no database at all)."""
     app = create_app(_settings(), "mock", "mock")
     assert app.state.auth.sessionmaker is None
     async with httpx.AsyncClient(
@@ -546,7 +516,6 @@ async def test_install_bounce_needs_no_database() -> None:
             "/auth/github/callback", params={"code": "abc", "setup_action": "install"}
         )
         assert resp.status_code == 302 and resp.headers["location"] == "/auth/github/login"
-        # A request we reject is also answered without a database.
         _assert_failed(await c.get("/auth/github/callback", params={"code": "a", "state": "b"}))
 
 

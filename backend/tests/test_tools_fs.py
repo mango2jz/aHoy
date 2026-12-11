@@ -60,9 +60,6 @@ def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> I
     yield request.param
 
 
-# --- every tool refuses the same set --------------------------------------------------
-
-
 @pytest.mark.parametrize(("path", "reason"), ESCAPES)
 def test_read_file_refuses(snap: Snapshot, path: str, reason: str) -> None:
     with pytest.raises(PathError) as exc:
@@ -81,19 +78,15 @@ def test_search_never_reaches_outside_or_denylisted(snap: Snapshot, engine: str)
     result = search.search(snap, "TOPSECRET")
     assert result.engine == engine
     assert result.hits == []
-    # A user glob cannot re-include denylisted files.
     for glob in ["*.PEM", "**/id_*", ".env*", "*"]:
         assert search.search(snap, "TOPSECRET", glob=glob).hits == []
-
-
-# --- list_dir -------------------------------------------------------------------------
 
 
 def test_list_dir_hides_ignored_denylisted_and_git(snap: Snapshot) -> None:
     paths = {e.path for e in list_dir(snap, ".", depth=3).entries}
     assert "src/main.py" in paths
     assert "src/pkg/deep" in paths
-    assert "src/pkg/deep/deeper" not in paths  # depth 3 from the root
+    assert "src/pkg/deep/deeper" not in paths
     for hidden in [
         ".git",
         ".git/config",
@@ -121,7 +114,7 @@ def test_list_dir_depth_clamped_and_subdir(snap: Snapshot) -> None:
     paths = {e.path for e in result.entries}
     assert "src/pkg/deep/deeper/x.py" not in paths
     assert "src/pkg/deep/deeper" in paths
-    assert "src/generated.py" not in paths  # nested .gitignore applies from a subdir too
+    assert "src/generated.py" not in paths
     assert {e.path for e in list_dir(snap, "src", depth=0).entries} >= {"src/main.py"}
 
 
@@ -137,9 +130,6 @@ def test_list_dir_notes_submodules_and_lfs(snap: Snapshot) -> None:
 def test_list_dir_rejects_file(snap: Snapshot) -> None:
     with pytest.raises(ToolError):
         list_dir(snap, "src/main.py")
-
-
-# --- read_file ------------------------------------------------------------------------
 
 
 def test_read_file_pages_500_lines(snap: Snapshot) -> None:
@@ -181,9 +171,6 @@ def test_read_file_lfs_note(snap: Snapshot) -> None:
     assert read_file(snap, "assets/logo.png").note == NOTE_LFS
 
 
-# --- search ---------------------------------------------------------------------------
-
-
 def test_search_caps_hits_and_skips_ignored(snap: Snapshot, engine: str) -> None:
     result = search.search(snap, "needle")
     assert result.engine == engine
@@ -215,9 +202,6 @@ def test_search_rejects_bad_query(snap: Snapshot, query: str) -> None:
         search.search(snap, query)
 
 
-# --- read_file byte and line caps -----------------------------------------------------
-
-
 def test_read_file_huge_single_line(snap: Snapshot) -> None:
     (snap.root / "min.js").write_text("x" * (2 * 1024 * 1024))
     result = read_file(snap, "min.js")
@@ -232,7 +216,7 @@ def test_read_file_many_long_lines_byte_cap(snap: Snapshot) -> None:
     result = read_file(snap, "wide.txt")
     returned = result.content.splitlines()
     assert len(result.content.encode()) <= MAX_READ_BYTES
-    assert result.content.endswith("\n")  # cut at a line boundary
+    assert result.content.endswith("\n")
     assert result.end_line == len(returned) < 400
     assert result.truncated is True
     assert result.clipped_lines == 0
@@ -243,9 +227,6 @@ def test_read_file_many_long_lines_byte_cap(snap: Snapshot) -> None:
     clipped = read_file(snap, "wider.txt")
     assert clipped.content.splitlines() == ["z" * MAX_LINE_CHARS + LINE_CLIP_MARKER] + ["short"] * 3
     assert (clipped.end_line, clipped.total_lines, clipped.clipped_lines) == (4, 4, 1)
-
-
-# --- awkward file names ---------------------------------------------------------------
 
 
 def test_search_newline_in_filename(snap: Snapshot, engine: str) -> None:
@@ -271,9 +252,6 @@ def test_non_utf8_names_are_skipped(snap: Snapshot, engine: str) -> None:
     result = search.search(snap, "needle-bad")
     assert result.hits == []
     assert result.note is not None
-
-
-# --- binary files with a late NUL -----------------------------------------------------
 
 
 def _plant_late_nul(snap: Snapshot) -> None:

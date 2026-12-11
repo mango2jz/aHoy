@@ -1,5 +1,3 @@
-"""Log redaction (logging.py) and the request log line (security.py)."""
-
 import importlib
 import io
 import logging
@@ -43,7 +41,6 @@ SECRETS = (
 
 @pytest.fixture(autouse=True)
 def _restore_raise_exceptions() -> Iterator[None]:
-    """A prod app sets logging.raiseExceptions = False process-wide; undo it after each test."""
     saved = logging.raiseExceptions
     yield
     logging.raiseExceptions = saved
@@ -71,7 +68,7 @@ def capture() -> Iterator[Capture]:
     handler = Capture()
     root = logging.getLogger()
     old = root.level
-    root.handlers.insert(0, handler)  # first: no other handler's filter runs before it
+    root.handlers.insert(0, handler)
     root.setLevel(logging.DEBUG)
     try:
         yield handler
@@ -119,7 +116,7 @@ def test_redact_log_patterns(raw: str) -> None:
     out = redact_log(raw)
     _assert_clean(out)
     assert "REDACTED" in out
-    assert redact_log(out) == out  # idempotent
+    assert redact_log(out) == out
 
 
 def test_redact_keeps_cookie_names_and_other_text() -> None:
@@ -134,7 +131,7 @@ def test_redacted_in_msg(capture: Capture) -> None:
 
 
 def test_redacted_in_args(capture: Capture) -> None:
-    log = logging.getLogger("ahoy.test.deep.child")  # propagates to root's handler
+    log = logging.getLogger("ahoy.test.deep.child")
     log.info("headers %s and %s", {"authorization": f"Bearer {GHU}"}, f"__Host-ahoy_sid={SID}")
     log.info("mapping %(tok)s", {"tok": PAT})
     _assert_clean(capture.text)
@@ -148,7 +145,7 @@ def test_redacted_in_exception(capture: Capture) -> None:
         raise RuntimeError(f"GitHub said no; Cookie: ahoy_sid={SID}; token {GHU}")
     except RuntimeError:
         log.exception("refresh failed for %s", GHS)
-    assert "RuntimeError" in capture.text  # the traceback is still there
+    assert "RuntimeError" in capture.text
     _assert_clean(capture.text)
     record = capture.records[-1]
     assert record.exc_info is None
@@ -159,7 +156,6 @@ def test_filter_on_uvicorn_logger_and_its_handlers() -> None:
     f = install_logging()
     for name in ("", "uvicorn", "uvicorn.error", "uvicorn.access"):
         assert f in logging.getLogger(name).filters
-    # A handler that uvicorn adds later still never sees a raw record (record factory).
     handler = Capture()
     logger = logging.getLogger("uvicorn.error")
     logger.addHandler(handler)
@@ -178,8 +174,6 @@ def test_filter_is_safe_on_bad_format() -> None:
     assert RedactingFilter().filter(record)
     _assert_clean(record.getMessage())
 
-
-# --- request log line -----------------------------------------------------------------
 
 LINE = re.compile(
     r"^ahoy\.request request user=(?P<user>\S+) method=(?P<method>[A-Z]+) "
@@ -234,8 +228,6 @@ def test_new_root_handler_never_sees_raw_record() -> None:
     handler = Capture()
     root = logging.getLogger()
     old = root.level
-    # Added after install, with no filter of its own, and first in line: no other handler's
-    # filter has touched the (shared) record before it.
     root.handlers.insert(0, handler)
     root.setLevel(logging.DEBUG)
     try:
@@ -266,8 +258,7 @@ def test_extra_fields_redacted() -> None:
 
 
 def test_stack_info_redacted(capture: Capture) -> None:
-    # A token in source text shows up in stack_info (the traceback prints source lines).
-    logging.getLogger("ahoy.test").info("where", stack_info=True)  # ghu_InSourceLine123456789
+    logging.getLogger("ahoy.test").info("where", stack_info=True)
     record = capture.records[-1]
     assert record.stack_info is not None
     assert "ghu_InSourceLine123456789" not in record.stack_info
@@ -281,7 +272,7 @@ def test_prod_disables_raise_exceptions() -> None:
         install_logging(_settings())
         assert logging.raiseExceptions is True
         prod = _settings()
-        prod.ahoy_env = "prod"  # validators do not re-run on assignment
+        prod.ahoy_env = "prod"
         install_logging(prod)
         assert logging.raiseExceptions is False
     finally:
@@ -310,7 +301,7 @@ class BadStr:
 def test_unloggable_record_never_raises_drops_or_leaks(
     capture: Capture, msg: Any, args: tuple[Any, ...], extra: dict[str, Any] | None
 ) -> None:
-    logging.getLogger("ahoy.test").warning(msg, *args, extra=extra)  # must not raise
+    logging.getLogger("ahoy.test").warning(msg, *args, extra=extra)
     record = capture.records[-1]
     assert record.msg == UNLOGGABLE
     assert record.args is None and record.exc_info is None and record.stack_info is None
@@ -326,9 +317,9 @@ def test_install_is_reload_safe(capture: Capture) -> None:
     reloaded = importlib.reload(ahoy_logging)
     reloaded.install_logging()
     reloaded.install_logging()
-    assert logging.Logger.makeRecord is wrapper  # not wrapped again
+    assert logging.Logger.makeRecord is wrapper
     assert not getattr(reloaded._original_make_record, "_ahoy_wrapper", False)
-    logging.getLogger("ahoy.test").info("tok %s", GHU)  # no recursion
+    logging.getLogger("ahoy.test").info("tok %s", GHU)
     _assert_clean(capture.text)
 
 
@@ -341,7 +332,7 @@ def test_ahoy_info_records_reach_one_redacting_stderr_handler(
 ) -> None:
     install_logging()
     install_logging()
-    importlib.reload(ahoy_logging).install_logging()  # a reload adds no second handler
+    importlib.reload(ahoy_logging).install_logging()
     handlers = _ahoy_handlers()
     assert len(handlers) == 1
     assert handlers[0].level == logging.INFO
@@ -351,6 +342,6 @@ def test_ahoy_info_records_reach_one_redacting_stderr_handler(
     logging.getLogger("ahoy.request").info("request user=%s method=%s note=%s", "u1", "GET", GHU)
 
     err = capsys.readouterr().err
-    assert err.count("request user=u1 method=GET") == 1  # written, and only once
+    assert err.count("request user=u1 method=GET") == 1
     assert GHU not in err
     assert "[REDACTED]" in err

@@ -1,5 +1,3 @@
-"""T56 read APIs, including branch-local claims and tool coverage."""
-
 from uuid import UUID, uuid4
 
 import pytest

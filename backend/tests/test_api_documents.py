@@ -1,11 +1,3 @@
-"""T45: Link and Upload sessions, the document notice, the document store.
-
-Runs the real app (mock provider, mock GitHub) against the test database. The Link fetch
-uses the dev/test mock fetcher (or a stub), and extraction a stub extractor in place of the
-runner client: no network, no Docker. `mallory` has no GitHub App installation, so her
-sessions show that documents need none (success criterion 15, API half).
-"""
-
 import asyncio
 import base64
 import hashlib
@@ -55,11 +47,7 @@ LINK = f"https://example.com/paper?token={CANARY}"
 PDF = b"%PDF-1.7\n" + b"0" * 2048
 
 
-# --- helpers ---------------------------------------------------------------------------
-
-
 def extracted(kind: str) -> ExtractedDocument:
-    """A valid extraction result over the 500-character floor."""
     text = "The document explains its subject in enough words to pass the floor. " * 10
     if kind == "pdf":
         sections = [Section(id="p1", title="Page 1", paragraphs=[Paragraph(n=1, text=text)])]
@@ -73,8 +61,6 @@ def extracted(kind: str) -> ExtractedDocument:
 
 
 class StubExtractor:
-    """Stands in for the runner's `extract` call; records what it was given."""
-
     def __init__(self, stdout: bytes | None = None) -> None:
         self.stdout = stdout
         self.calls: list[tuple[UUID, str]] = []
@@ -181,9 +167,6 @@ async def chunks(data: bytes, size: int, seen: list[int]) -> AsyncIterator[bytes
         yield data[start : start + size]
 
 
-# --- uploads (unit) ----------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("raw", "want"),
     [
@@ -232,19 +215,19 @@ async def test_25_mb_body_cut_off_while_streaming(tmp_path: Path) -> None:
         )
     assert err.value.reason == "too_large"
     read = len(seen) * 64 * 1024
-    assert read <= upload_mod.MAX_PDF_BYTES + 2 * 64 * 1024 < len(body)  # stopped early
+    assert read <= upload_mod.MAX_PDF_BYTES + 2 * 64 * 1024 < len(body)
     assert (tmp_path / "original.pdf").stat().st_size <= upload_mod.MAX_PDF_BYTES
 
 
 @pytest.mark.parametrize(
     ("body", "ctype"),
     [
-        (multipart(PDF), "application/pdf"),  # not multipart
-        (multipart(PDF), "multipart/form-data"),  # no boundary
+        (multipart(PDF), "application/pdf"),
+        (multipart(PDF), "multipart/form-data"),
         (multipart(PDF).replace(b'name="file"', b'name="other"'), None),
         (multipart(PDF).replace(b'; filename="paper.pdf"', b""), None),
-        (multipart(PDF) + multipart(PDF), None),  # a second part after the end is ignored
-        (multipart(PDF)[:-20], None),  # truncated
+        (multipart(PDF) + multipart(PDF), None),
+        (multipart(PDF)[:-20], None),
     ],
 )
 async def test_malformed_uploads(tmp_path: Path, body: bytes, ctype: str | None) -> None:
@@ -254,7 +237,6 @@ async def test_malformed_uploads(tmp_path: Path, body: bytes, ctype: str | None)
     except upload_mod.UploadError as exc:
         assert exc.reason == "bad_upload"
     else:
-        # Only the trailing junk after the closing boundary may be accepted.
         assert body.startswith(multipart(PDF)) and len(body) == 2 * len(multipart(PDF))
 
 
@@ -278,9 +260,6 @@ async def test_two_file_parts_refused(tmp_path: Path) -> None:
     assert err.value.reason == "bad_upload"
 
 
-# --- store (unit) ------------------------------------------------------------------------
-
-
 def _age(path: Path, seconds: float) -> None:
     t = time.time() - seconds
     os.utime(path, (t, t))
@@ -293,7 +272,7 @@ def test_retention_sweep(tmp_path: Path) -> None:
     young = UUID("00000000-0000-4000-8000-000000000003")
     for sid in (keep, orphan, young):
         store.write_original(sid, "pdf", PDF)
-    store.make_read_only(orphan)  # a read-only directory is still removed
+    store.make_read_only(orphan)
     old_in = store.new_incoming()
     (old_in / "original.pdf").write_bytes(PDF)
     new_in = store.new_incoming()
@@ -305,9 +284,9 @@ def test_retention_sweep(tmp_path: Path) -> None:
     assert store.sweep({keep}) == 2
     assert store.session_dir(keep).is_dir()
     assert not store.session_dir(orphan).exists()
-    assert store.session_dir(young).is_dir()  # younger than the grace period
+    assert store.session_dir(young).is_dir()
     assert not old_in.exists() and new_in.is_dir()
-    assert other.is_dir()  # not a session id: never touched
+    assert other.is_dir()
 
 
 def test_sweep_never_follows_a_symlinked_incoming(tmp_path: Path) -> None:
@@ -330,7 +309,6 @@ def test_remove_never_chmods_through_a_symlink(tmp_path: Path) -> None:
     store = DocStore(tmp_path / "docs")
     sid = UUID("00000000-0000-4000-8000-00000000000b")
     store.write_original(sid, "pdf", PDF)
-    # A read-only directory two levels down: removing its link goes through the retry.
     inner = store.session_dir(sid) / "sub" / "inner"
     inner.mkdir(parents=True)
     (inner / "link").symlink_to(outside, target_is_directory=True)
@@ -352,7 +330,7 @@ def test_read_only_after_extraction_and_remove(tmp_path: Path) -> None:
         (store.session_dir(sid) / "new").write_bytes(b"x")
     store.remove(sid)
     assert not store.session_dir(sid).exists()
-    store.remove(sid)  # missing is fine
+    store.remove(sid)
 
 
 def test_non_utf8_html_stored_as_utf8() -> None:
@@ -368,9 +346,6 @@ def test_non_utf8_html_stored_as_utf8() -> None:
     assert stored_html(fetched).decode("utf-8") == body.decode("latin-1")
     plain = Fetched("https://e/", "html", "text/html", b"<p>ok</p>", "x")
     assert stored_html(plain) == b"<p>ok</p>"
-
-
-# --- mock provider, runner drain (unit) -----------------------------------------------------
 
 
 def test_demo_script_uses_doc_tools_for_documents() -> None:
@@ -394,12 +369,10 @@ async def test_mock_provider_switches_to_document_script() -> None:
     first = await provider.next_turn(doc_ctx, AnyTurnModel)
     assert isinstance(first, ToolTurn) and first.tool == "outline"
     second = await provider.next_turn(doc_ctx, AnyTurnModel)
-    assert not isinstance(second, ToolTurn)  # the answer: never a shell call
+    assert not isinstance(second, ToolTurn)
 
 
 async def test_mock_document_answer_cites_a_passage_it_read() -> None:
-    """The mock reads the outline's first section and cites a verbatim quote of it, so the
-    harness marks the DocRef valid (the E2E reaches the text viewer through it)."""
     import json
 
     from ahoy.harness.context import data_block
@@ -435,8 +408,6 @@ async def test_mock_document_answer_cites_a_passage_it_read() -> None:
 
 
 async def test_run_capture_drain_yields_to_the_loop() -> None:
-    """Output far past the cap is drained without starving the event loop: other tasks
-    keep running while 50 MB are read and discarded."""
     ticks = 0
 
     async def ticker() -> None:
@@ -462,8 +433,6 @@ async def test_run_capture_drain_yields_to_the_loop() -> None:
 
 @pytest.mark.parametrize("stdout_only", [False, True])
 async def test_run_capture_endless_writer_ends_after_the_deadline(stdout_only: bool) -> None:
-    """`yes` never stops: the deadline (or, stdout_only, the cap) kills it, and the full
-    pipe is drained so the call returns instead of waiting forever."""
     start = time.monotonic()
     done = await asyncio.wait_for(
         run_capture(
@@ -476,12 +445,9 @@ async def test_run_capture_endless_writer_ends_after_the_deadline(stdout_only: b
         0.5 + KILL_DRAIN_S + 3,
     )
     assert done.truncated and done.output == b"y\n" * 8
-    assert done.wall_timeout is not stdout_only  # stdout_only stops at the cap at once
+    assert done.wall_timeout is not stdout_only
     assert done.exit_code != 0
     assert time.monotonic() - start < 0.5 + KILL_DRAIN_S + 3
-
-
-# --- app wiring (no database, no network, no runner) ---------------------------------------
 
 
 def _bare_settings(tmp_path: Path, **extra: Any) -> Settings:
@@ -534,9 +500,6 @@ async def test_lifespan_configures_extraction_and_runs_the_sweeper(
     assert cancelled.is_set()
 
 
-# --- API (database) -------------------------------------------------------------------------
-
-
 @pytest.mark.db
 async def test_notice_409_then_link_reaches_intake_without_installation(
     app: FastAPI, db: AsyncSession
@@ -549,10 +512,10 @@ async def test_notice_409_then_link_reaches_intake_without_installation(
         resp = await post_upload(mallory, multipart(PDF))
         assert resp.status_code == 409 and resp.json()["detail"] == "document_notice_required"
         assert await count(db, SessionRow.id) == 0
-        assert not store_of(app).root.exists()  # no incoming directory either
+        assert not store_of(app).root.exists()
 
         await ack(mallory)
-        await ack(mallory)  # idempotent
+        await ack(mallory)
         resp = await post_link(mallory)
         assert resp.status_code == 201, resp.text
         out = resp.json()
@@ -613,10 +576,10 @@ async def test_list_and_detail_carry_document_label_never_a_url(
             None,
             None,
             None,
-        )  # nothing is known before extraction
+        )
         assert created["owner"] == "You" and created["is_owner"] is True
         link_id = created["id"]
-        await settle(app)  # one preparation at a time: the test shares one DB session
+        await settle(app)
         upload_id = (await post_upload(alice, multipart(PDF, filename="notes.pdf"))).json()["id"]
         await settle(app)
         listed = await alice.get("/api/sessions")
@@ -668,7 +631,7 @@ async def test_quota_429_before_the_body_is_read(app: FastAPI, db: AsyncSession)
         seen: list[int] = []
         resp = await post_upload(alice, chunks(multipart(PDF), 256, seen))
         assert resp.status_code == 429 and resp.json()["detail"]["reason"] == "quota_exceeded"
-        assert len(seen) <= 1  # the transport may prefetch one chunk; the app read none
+        assert len(seen) <= 1
         resp = await post_link(alice)
         assert resp.status_code == 429 and resp.json()["detail"]["reason"] == "quota_exceeded"
         app.state.runner.limits = Limits(user_max_sessions=0 + 1)
@@ -776,8 +739,6 @@ async def test_link_url_not_logged_when_recording_the_document_fails(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A database error's text carries its bound parameters: the Link URL must still
-    reach no log record."""
 
     async def broken(*_args: Any, **kwargs: Any) -> None:
         raise DBAPIError.instance(
@@ -798,7 +759,7 @@ async def test_link_url_not_logged_when_recording_the_document_fails(
     assert detail["status"] == "failed" and detail["status_reason"] == "internal_error"
     assert "could not record its document (DBAPIError)" in caplog.text
     assert CANARY not in caplog.text
-    for record in caplog.records:  # tracebacks and args too, not only the message
+    for record in caplog.records:
         assert CANARY not in str(record.args) and record.exc_info is None
     assert not store_of(app).session_dir(sid).exists()
 
@@ -855,7 +816,7 @@ async def test_link_url_never_logged_nor_in_model_context(
         detail = (await alice.get(f"/api/sessions/{sid}")).json()
     assert detail["status"] == "ready"
     assert any(n["kind"] == "intake" for n in detail["nodes"])
-    assert CANARY not in json.dumps(detail)  # not on the session either
+    assert CANARY not in json.dumps(detail)
     assert caplog.records and CANARY not in caplog.text
     assert prompts.read_text() and CANARY not in prompts.read_text()
     session_row = (await db.execute(select(SessionRow).where(SessionRow.id == sid))).scalar_one()
@@ -942,7 +903,7 @@ async def test_complete_document_checks_owner_kind_and_state(
     again = await repo.complete_document(
         db, session_id=session.id, owner_id=owner, kind="upload_pdf", **fields
     )
-    assert again is None  # no longer preparing: no second row
+    assert again is None
     ready = await repo.get_session(db, session.id)
     assert ready is not None and ready.status == "ready"
 

@@ -1,5 +1,3 @@
-"""B3: mock failure markers exercise persisted retry history and cancellation."""
-
 import asyncio
 from pathlib import Path
 

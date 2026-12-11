@@ -11,7 +11,6 @@ from ahoy.auth.google_mock import MockGoogle
 from ahoy.config import ConfigError, Settings
 
 CANARY = "canary-secret-value-9f3a"
-# TOKEN_ENCRYPTION_KEY is parsed at startup, so its canary must be a valid 32-byte key.
 KEY_CANARY = base64.urlsafe_b64encode(b"canary-token-key-0123456789abcde").decode()
 SECRET_VARS = [
     "GEMINI_API_KEY",
@@ -30,7 +29,6 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def make(**kw: str) -> Settings:
-    """Dev settings unless the test says otherwise (the real default is prod)."""
     return Settings(_env_file=None, **{"ahoy_env": "dev", **kw})  # type: ignore[arg-type]
 
 
@@ -155,7 +153,7 @@ def test_env_file_values_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     root_env.write_text("GEMINI_MODEL=from-root\nREPO_CACHE_DIR=root-cache\n")
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     monkeypatch.delenv("REPO_CACHE_DIR", raising=False)
-    monkeypatch.setenv("AHOY_ENV", "dev")  # the real default is prod (https origin)
+    monkeypatch.setenv("AHOY_ENV", "dev")
     s = Settings(_env_file=(root_env,))  # type: ignore[call-arg]
     assert s.gemini_model == "from-root"
     assert s.repo_cache_dir == "root-cache"
@@ -264,7 +262,7 @@ def test_app_origin_bare_forms_accepted() -> None:
 
 
 def test_trusted_proxy_wildcard_refused_in_prod() -> None:
-    make(trusted_proxy_ips="*")  # dev: allowed
+    make(trusted_proxy_ips="*")
     make(ahoy_env="prod", app_origin="https://ahoy.example", trusted_proxy_ips="10.0.0.1")
     for value in ("*", "10.0.0.1, *"):
         with pytest.raises((ConfigError, ValidationError), match="TRUSTED_PROXY_IPS"):

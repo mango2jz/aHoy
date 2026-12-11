@@ -1,9 +1,4 @@
-# ruff: noqa: F811  (the env fixture is imported from test_api_steer)
-"""T15 (back half): "Allow blocked…" steers, once-only pre-authorization, `approved_by`.
-
-Runs on the committed-rows harness of `test_api_steer` (real app, mock GitHub, scripted
-providers) with a fake sandbox runner client that counts every call.
-"""
+# ruff: noqa: F811
 
 from typing import Any
 from uuid import UUID
@@ -17,7 +12,7 @@ from ahoy.harness.runner import pre_authorized
 from ahoy.harness.schemas import CommandMode, GraphNode, Session, Step, ToolTurn, User
 from ahoy.providers.mock import demo_script
 from ahoy.store import repo
-from test_api_steer import (  # noqa: F401 (env, sm: fixtures)
+from test_api_steer import (  # noqa: F401
     CSRF,
     Env,
     answer,
@@ -29,7 +24,7 @@ from test_shell import FakeClient
 
 pytestmark = pytest.mark.db
 
-CMD = "echo hi | cat"  # blocked in Safe mode (a pipe), harmless to run
+CMD = "echo hi | cat"
 
 
 def shell(command: str) -> ToolTurn:
@@ -54,7 +49,6 @@ async def allow(
 async def blocked_step(
     env: Env, client: httpx.AsyncClient, session: Session, parent: GraphNode, *cmds: str
 ) -> GraphNode:
-    """Steer from `parent` with a script that tries `cmds` (each blocked); its waypoint."""
     label = f"block {' / '.join(cmds)} from {parent.id}"
     env.providers.add(label, *[shell(c) for c in cmds], answer("Blocked"))
     resp = await steer(client, session.id, parent.id, label)
@@ -92,9 +86,6 @@ async def setup(env: Env, *cmds: str) -> tuple[httpx.AsyncClient, User, Session,
     return alice, owner, session, wp
 
 
-# --- the step runs the command once ---------------------------------------------------
-
-
 async def test_allowed_command_runs_exactly_once(env: Env, fake: FakeClient) -> None:
     alice, owner, session, wp = await setup(env)
     script = env.providers.add(
@@ -107,7 +98,7 @@ async def test_allowed_command_runs_exactly_once(env: Env, fake: FakeClient) -> 
     step = (await steps(env, session))[-1]
     assert step.id == UUID(resp.json()["step_id"])
     assert step.wedge == "allow_blocked" and step.allow_command == CMD
-    assert step.instruction == allow_instruction(CMD)  # the client's text is not stored
+    assert step.instruction == allow_instruction(CMD)
     assert step.mode == "safe" and step.steered_by == owner.id and step.status == "done"
 
     runs = [args for op, args in fake.calls if op == "run"]
@@ -122,7 +113,6 @@ async def test_allowed_command_runs_exactly_once(env: Env, fake: FakeClient) -> 
     assert ran.tool.args == {"command": CMD}
     assert again.blocked is not None and again.blocked.command == CMD
     assert final.steer is not None and final.steer.allow_command == CMD
-    # The command reaches the model only inside a data block.
     last = script.calls[0][-1].text
     assert data_block("command", CMD) in last and "client text" not in last
 
@@ -131,7 +121,7 @@ async def test_denylisted_command_never_runs(env: Env, fake: FakeClient) -> None
     alice, _owner, session, wp = await setup(env, "cat .env")
     env.providers.add(allow_instruction("cat .env"), shell("cat .env"), answer("Nope"))
     resp = await allow(alice, session.id, wp.id, "cat .env")
-    assert resp.status_code == 201, resp.text  # a real blocked command: admitted
+    assert resp.status_code == 201, resp.text
     await env.runner.drain()
     nodes = await env.nodes(UUID(resp.json()["step_id"]))
     assert [n.kind for n in nodes] == ["blocked", "waypoint"]
@@ -150,7 +140,7 @@ async def test_read_only_mode_still_blocks(env: Env, fake: FakeClient) -> None:
     assert step.mode == "read_only"
     nodes = await env.nodes(step.id)
     assert [n.kind for n in nodes] == ["blocked", "waypoint"]
-    assert fake.calls == []  # no container either
+    assert fake.calls == []
 
 
 async def test_auto_mode_records_the_approval_once(env: Env, fake: FakeClient) -> None:
@@ -165,13 +155,10 @@ async def test_auto_mode_records_the_approval_once(env: Env, fake: FakeClient) -
     assert [n.tool.approved_by for n in nodes[:2] if n.tool] == [owner.id, None]
 
 
-# --- what the API refuses -------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "command",
     [
-        "rm -rf /",  # forged
+        "rm -rf /",
         "",
         " echo hi | cat",
         "echo hi | cat ",
@@ -200,31 +187,30 @@ async def test_command_from_another_step_is_422(env: Env, fake: FakeClient) -> N
     session = await env.session(owner)
     overview = await env.overview(session, owner)
     wa = await blocked_step(env, alice, session, overview, "echo a | cat")
-    wb = await blocked_step(env, alice, session, overview, "echo b | cat")  # sibling of A
-    wc = await blocked_step(env, alice, session, wa, "echo c | cat")  # child of A
+    wb = await blocked_step(env, alice, session, overview, "echo b | cat")
+    wc = await blocked_step(env, alice, session, wa, "echo c | cat")
     other = await env.session(owner)
     wo = await blocked_step(env, alice, other, await env.overview(other, owner), "echo o | cat")
     before = len(await steps(env, session))
 
     refused = [
-        (wc, "echo a | cat"),  # an ancestor step's command
-        (wc, "echo b | cat"),  # a sibling branch's command
-        (wa, "echo c | cat"),  # a child step's command
-        (wb, "echo a | cat"),  # a sibling's command
-        (wc, "echo o | cat"),  # another session's command
+        (wc, "echo a | cat"),
+        (wc, "echo b | cat"),
+        (wa, "echo c | cat"),
+        (wb, "echo a | cat"),
+        (wc, "echo o | cat"),
     ]
     for parent, command in refused:
         resp = await allow(alice, session.id, parent.id, command)
         assert resp.status_code == 422, (parent.id, command)
         assert resp.json()["detail"] == {"reason": "bad_allow_command"}
-    # Another session's waypoint as the parent is a bad parent, whatever the command.
     resp = await allow(alice, session.id, wo.id, "echo o | cat")
     assert resp.json()["detail"] == {"reason": "bad_parent"}
     assert len(await steps(env, session)) == before
 
     env.providers.add(allow_instruction("echo c | cat"), answer("Own step"))
     resp = await allow(alice, session.id, wc.id, "echo c | cat")
-    assert resp.status_code == 201, resp.text  # the waypoint's own step: allowed
+    assert resp.status_code == 201, resp.text
 
 
 async def test_viewer_403_stranger_404_admit_nothing(env: Env, fake: FakeClient) -> None:
@@ -240,8 +226,7 @@ async def test_viewer_403_stranger_404_admit_nothing(env: Env, fake: FakeClient)
 
 async def test_parent_must_be_a_waypoint(env: Env, fake: FakeClient) -> None:
     alice, _owner, session, wp = await setup(env)
-    # A step that blocks CMD, then fails: its error node holds a blocked CMD in its step.
-    env.providers.add("then fail", shell(CMD))  # the script runs out: an error node
+    env.providers.add("then fail", shell(CMD))
     resp = await steer(alice, session.id, wp.id, "then fail")
     await env.runner.drain()
     err_nodes = await env.nodes(UUID(resp.json()["step_id"]))
@@ -252,7 +237,7 @@ async def test_parent_must_be_a_waypoint(env: Env, fake: FakeClient) -> None:
 
     resp = await allow(alice, session.id, err_nodes[-1].id, CMD)
     assert resp.status_code == 422
-    assert resp.json()["detail"] == {"reason": "bad_parent"}  # the parent check runs first
+    assert resp.json()["detail"] == {"reason": "bad_parent"}
     resp = await allow(alice, session.id, root.id, CMD)
     assert resp.status_code == 422
     assert resp.json()["detail"] == {"reason": "bad_parent"}
@@ -270,12 +255,9 @@ async def test_allow_command_on_other_wedges_is_422(
     resp = await allow(alice, session.id, wp.id, CMD, wedge=wedge)
     assert resp.status_code == 422
     assert resp.json()["detail"] == {"reason": "bad_allow_command"}
-    resp = await allow(alice, session.id, wp.id, None)  # allow_blocked without a command
+    resp = await allow(alice, session.id, wp.id, None)
     assert resp.json()["detail"] == {"reason": "bad_allow_command"}
     assert len(await steps(env, session)) == before
-
-
-# --- units ----------------------------------------------------------------------------
 
 
 def _step(wedge: str, allow_command: str | None) -> Step:
@@ -299,7 +281,7 @@ def _step(wedge: str, allow_command: str | None) -> Step:
 
 def test_only_an_allow_blocked_step_is_pre_authorized() -> None:
     assert pre_authorized(_step("allow_blocked", CMD)) == frozenset({CMD})
-    assert pre_authorized(_step("deeper", CMD)) == frozenset()  # stored before T15
+    assert pre_authorized(_step("deeper", CMD)) == frozenset()
     assert pre_authorized(_step("allow_blocked", None)) == frozenset()
 
 

@@ -1,5 +1,3 @@
-"""Step loop (T6): mock-scripted steps against real DB rows and a temp snapshot."""
-
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
@@ -69,7 +67,7 @@ from test_claims_store import overview_waypoint, with_intake
 from test_shell import FakeClient, result
 
 MakeUser = Callable[[], Awaitable[UUID]]
-APP_PY = "".join(f"line {i}\n" for i in range(1, 11))  # 10 lines
+APP_PY = "".join(f"line {i}\n" for i in range(1, 11))
 
 
 @pytest.fixture
@@ -146,8 +144,6 @@ def make_ctx(session: Session, step: Step, provider: Any, snap: Path, **kw: Any)
 
 
 class Recorder(EventBus):
-    """A bus that also records everything published."""
-
     def __init__(self) -> None:
         super().__init__()
         self.published: list[Any] = []
@@ -170,9 +166,6 @@ def finals(nodes: list[GraphNode]) -> list[GraphNode]:
 @pytest.fixture(autouse=True)
 def _fresh_map_cache() -> None:
     loop_mod.clear_repo_map_cache()
-
-
-# --- validate_waypoint (pure) ------------------------------------------------------------
 
 
 def test_validate_waypoint_accepts_a_good_answer() -> None:
@@ -255,9 +248,6 @@ def test_model_facing_schemas_do_not_ask_for_valid() -> None:
     assert "valid" in CodeRef.model_json_schema(mode="serialization")["properties"]
 
 
-# --- steps against the DB ---------------------------------------------------------------
-
-
 async def test_happy_path_tools_then_answer(
     db: AsyncSession, make_user: MakeUser, snapshot: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -299,7 +289,6 @@ async def test_happy_path_tools_then_answer(
     assert final.steer is not None and final.steer.instruction == "Give me an overview"
     assert final.mode == "safe"
     assert await step_status(db, step.id) == "done"
-    # Each node is inserted before its event is published.
     tool_ids = [str(n.id) for n in nodes[:2]]
     for nid in tool_ids:
         assert order.index(f"insert {nid}") < order.index(f"publish {nid}")
@@ -310,7 +299,6 @@ async def test_happy_path_tools_then_answer(
         ("tool_done", 4),
         ("waypoint", 6),
     ]
-    # The second model call saw the first tool result.
     second_messages = provider.calls[1][0]
     assert any("src/app.py" in m.text for m in second_messages if m.role == "user")
 
@@ -756,7 +744,7 @@ async def test_model_cannot_mark_its_own_ref_valid(
 @pytest.mark.parametrize(
     ("turns", "expected"),
     [
-        ([tool("list_dir", path=".")], ERR_PROVIDER),  # script exhausted: ProviderError
+        ([tool("list_dir", path=".")], ERR_PROVIDER),
     ],
 )
 async def test_provider_exception_ends_in_one_error_node(
@@ -825,8 +813,6 @@ async def test_tool_refusals_are_tool_output(
 
 
 class Scripted:
-    """A provider the test feeds one turn at a time; `waiting` fires at each call."""
-
     name = "scripted"
     model = "scripted"
 
@@ -850,7 +836,7 @@ async def test_cancellation_closes_with_error_then_reraises(
     )
     await provider.waiting.get()
     provider.turns.put_nowait(tool("list_dir", path="."))
-    await provider.waiting.get()  # the tool node is committed; the loop waits again
+    await provider.waiting.get()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -881,9 +867,6 @@ async def test_repo_map_is_cached(db: AsyncSession, make_user: MakeUser, snapsho
         loop_mod.repo_map = real
     assert calls == 1
     assert "README.md" in provider.calls[0][0][1].text
-
-
-# --- review fixes: start, close and cancellation edges -----------------------------------
 
 
 async def root_id(db: AsyncSession, session: Session) -> UUID:
@@ -940,7 +923,7 @@ async def test_step_started_elsewhere_is_left_untouched(
     db: AsyncSession, make_user: MakeUser, snapshot: Path
 ) -> None:
     session, step = await new_step(db, make_user)
-    await repo.start_step(db, step.id)  # another runner owns it
+    await repo.start_step(db, step.id)
     bus = Recorder()
     with pytest.raises(StepStateError):
         await run_step(
@@ -976,7 +959,7 @@ async def test_close_at_tip_reads_parent_and_position_in_the_transaction(
         id=uuid4(),
         session_id=session.id,
         step_id=step.id,
-        parent_id=None,  # ignored: the tip is read from the DB
+        parent_id=None,
         kind="error",
         error="x",
         model="mock",
@@ -989,7 +972,6 @@ async def test_close_at_tip_reads_parent_and_position_in_the_transaction(
 async def test_cancel_after_append_commit_keeps_the_chain(
     db: AsyncSession, make_user: MakeUser, snapshot: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cancelled after a tool node committed but before the loop recorded it."""
     committed = asyncio.Event()
     real_append = repo.append_node
 
@@ -1012,7 +994,7 @@ async def test_cancel_after_append_commit_keeps_the_chain(
         await asyncio.wait_for(task, 5)
     nodes = await repo.step_nodes(db, step.id)
     assert [n.kind for n in nodes] == ["tool", "error"]
-    assert nodes[1].parent_id == nodes[0].id  # not a sibling of the tool node
+    assert nodes[1].parent_id == nodes[0].id
     assert [(e.type, e.seq) for e in bus.published] == [("tool_started", 1), ("error", 4)]
     replay = await asyncio.wait_for(
         _collect(
@@ -1040,7 +1022,6 @@ async def _collect(it: Any) -> list[Any]:
 async def test_cancel_during_close_lets_the_close_finish(
     db: AsyncSession, make_user: MakeUser, snapshot: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The close is shielded: cancelling mid-close still lands the waypoint, once."""
     entered, gate = asyncio.Event(), asyncio.Event()
     real_close = repo.close_step_at_tip
 
@@ -1074,8 +1055,6 @@ async def test_cancel_during_close_lets_the_close_finish(
 async def test_double_cancel_during_the_cancel_close_still_one_error_node(
     db: AsyncSession, make_user: MakeUser, snapshot: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A second cancel while the cancel handler's error close runs: the shielded close
-    still lands, once."""
     in_provider, entered, gate, landed = (asyncio.Event() for _ in range(4))
     real_close = repo.close_step_at_tip
 
@@ -1102,20 +1081,17 @@ async def test_double_cancel_during_the_cancel_close_still_one_error_node(
     )
     await asyncio.wait_for(in_provider.wait(), 5)
     task.cancel()
-    await asyncio.wait_for(entered.wait(), 5)  # the cancel handler is closing the step
+    await asyncio.wait_for(entered.wait(), 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, 5)
     gate.set()
     await asyncio.wait_for(landed.wait(), 5)
-    await asyncio.sleep(0)  # let the close task publish after its commit
+    await asyncio.sleep(0)
     nodes = await repo.step_nodes(db, step.id)
     assert [(n.kind, n.error) for n in nodes] == [("error", ERR_CANCELLED)]
     assert await step_status(db, step.id) == "error"
     assert [(e.type, e.seq) for e in bus.published] == [("error", 2)]
-
-
-# --- shell (T13) ----------------------------------------------------------------------------
 
 
 def shell_ctx(
@@ -1194,7 +1170,7 @@ async def test_success_criterion_4_blocked_in_safe_mode(
     assert final.kind == "waypoint"
     nodes = await repo.step_nodes(db, step.id)
     assert [n.kind for n in nodes] == ["blocked", "waypoint"]
-    assert client.calls == []  # never reaches the runner, not even start_step
+    assert client.calls == []
 
 
 async def test_success_criterion_4_ls_runs_as_argv(
@@ -1296,11 +1272,11 @@ async def test_runner_failures_are_tool_output_and_the_step_ends(
     assert [n.kind for n in nodes] == ["tool", "tool", "waypoint"]
     first = nodes[0].tool
     assert first is not None and expected in first.output
-    assert any(expected in m.text for m in provider.calls[1][0])  # the model was told
+    assert any(expected in m.text for m in provider.calls[1][0])
     if client is not None:
         assert client.ops().count("end_step") == ends
         assert client.ops().count("start_step") == 1
-    if expected in (NOTE_KILLED, NOTE_TIMED_OUT, FAIL_NO_ANSWER):  # D5: no sandbox after
+    if expected in (NOTE_KILLED, NOTE_TIMED_OUT, FAIL_NO_ANSWER):
         second = nodes[1].tool
         assert second is not None and second.output == FAIL_ENDED
         assert client is not None and client.ops().count("run") <= 1
@@ -1311,11 +1287,11 @@ async def test_end_step_once_when_the_step_errors(
 ) -> None:
     session, step = await new_step(db, make_user)
     client = FakeClient(end_exc=RunnerError("sandbox_failed", "end failed"))
-    provider = MockProvider([shell("ls")])  # then exhausted: a provider error
+    provider = MockProvider([shell("ls")])
     final = await run_step(
         SameSession(db).maker(), shell_ctx(session, step, provider, snapshot, client), EventBus()
     )
-    assert final.kind == "error" and final.error == ERR_PROVIDER  # end_step's failure hid nothing
+    assert final.kind == "error" and final.error == ERR_PROVIDER
     assert client.ops() == ["start_step", "run", "end_step"]
 
 
@@ -1329,7 +1305,7 @@ async def test_end_step_once_on_cancel(
     task = asyncio.create_task(run_step(SameSession(db).maker(), ctx, EventBus()))
     await provider.waiting.get()
     provider.turns.put_nowait(shell("ls"))
-    await provider.waiting.get()  # the shell node is committed; the loop waits again
+    await provider.waiting.get()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -1396,7 +1372,7 @@ async def test_full_output_up_to_1_mb_is_stored(
     db: AsyncSession, make_user: MakeUser, snapshot: Path
 ) -> None:
     session, step = await new_step(db, make_user)
-    big = ("y" * 1023 + "\n") * 1024  # exactly 1 MB, as the runner caps it
+    big = ("y" * 1023 + "\n") * 1024
     client = FakeClient([result(big, truncated=True)])
     provider = MockProvider([shell("ls"), answer()])
     await run_step(
@@ -1462,10 +1438,8 @@ async def test_tool_started_event_carries_cleaned_args_and_why(
     assert started.type == "tool_started"
     assert started.args == {"command": "ls ?\N{REPLACEMENT CHARACTER}"}
     assert started.why == "w?\N{REPLACEMENT CHARACTER}"
-    started.model_dump_json()  # serialisable for SSE (a lone surrogate would raise)
+    started.model_dump_json()
 
-
-# --- repair of a malformed tool turn (row 7.6) ---------------------------------------
 
 TOOL_CALL_TAG = '{"action": "tool_call", "tool": "read_file", "args": {"path": "src/app.py"}}'
 SEARCH_TAG = '{"action": "search", "query": "main", "why": "find it"}'
@@ -1473,8 +1447,6 @@ ANSWER_TAG_BROKEN = '{"action": "answer", "answer": {"title": "t"}}'
 
 
 class RawScript(MockProvider):
-    """A mock whose script may hold raw strings: each is returned as a malformed reply."""
-
     def __init__(self, script: list[ToolTurn | AnswerTurn | str]) -> None:
         super().__init__([])
         self.script = list(script)
@@ -1493,17 +1465,17 @@ class RawScript(MockProvider):
     [
         (TOOL_CALL_TAG, True),
         (SEARCH_TAG, True),
-        ('{"action": "tool", "tool": "read_file", "args": {}}', True),  # no why
-        ("[1, 2]", True),  # JSON, but unclassifiable
-        ('"hello"', True),  # JSON scalars are unclassifiable too
+        ('{"action": "tool", "tool": "read_file", "args": {}}', True),
+        ("[1, 2]", True),
+        ('"hello"', True),
         ("null", True),
         ("42", True),
-        ('```json\n{"action": "tool_call", "tool": "list_dir"}\n```', False),  # fenced
-        ("[" * 20_000, False),  # too deep for json.loads: RecursionError
+        ('```json\n{"action": "tool_call", "tool": "list_dir"}\n```', False),
+        ("[" * 20_000, False),
         (ANSWER_TAG_BROKEN, False),
-        ('{"action": "respond", "answer": {}}', False),  # answer body under a wrong tag
-        ('{"title": "t", "summary": "s"}', False),  # a bare waypoint
-        ('{"action": "tool_call"', False),  # not JSON
+        ('{"action": "respond", "answer": {}}', False),
+        ('{"title": "t", "summary": "s"}', False),
+        ('{"action": "tool_call"', False),
     ],
 )
 def test_wants_tools_classifies_malformed_replies(raw: str, repairs: bool) -> None:
@@ -1526,7 +1498,6 @@ async def test_malformed_tool_turn_is_repaired_with_tools_on(
     assert '"tool"' in repair[-1].text and '"answer"' in repair[-1].text
     assert "bad action tag" in repair[-1].text
     assert "Tools are still available" in repair[-1].text
-    # The malformed exchange is shown to the repair turn only, never again.
     assert all(m.text != TOOL_CALL_TAG for m in provider.calls[2][0])
     nodes = await repo.step_nodes(db, step.id)
     assert [n.kind for n in nodes] == ["tool", "waypoint"]
@@ -1567,7 +1538,6 @@ async def test_one_repair_per_step(db: AsyncSession, make_user: MakeUser, snapsh
         SameSession(db).maker(), make_ctx(session, step, provider, snapshot), EventBus()
     )
     assert final.kind == "waypoint"
-    # A later malformed tool turn in the same step goes straight to the answer retry.
     assert [s for _m, s in provider.calls] == [AnyTurn, AnyTurn, AnyTurn, AnswerTurn]
     assert "Tools are no longer available" in provider.calls[3][0][-1].text
 
@@ -1603,7 +1573,6 @@ async def test_malformed_answer_turn_keeps_the_answer_retry(
 async def test_a_step_at_its_limit_gets_no_repair(
     db: AsyncSession, make_user: MakeUser, snapshot: Path, max_turns: int
 ) -> None:
-    """The repair counts as a tool turn: with only the last tool turn left, none is made."""
     session, step = await new_step(db, make_user)
     tools: list[ToolTurn | AnswerTurn | str] = [tool("list_dir", path=".")] * (max_turns - 1)
     provider = RawScript([*tools, TOOL_CALL_TAG, answer()])
@@ -1625,7 +1594,6 @@ async def test_repair_counts_against_the_tool_turn_budget(
     db: AsyncSession, make_user: MakeUser, snapshot: Path
 ) -> None:
     session, step = await new_step(db, make_user)
-    # Budget 3: repair (1) + one real tool turn (2) + one more (3), then forced.
     provider = RawScript(
         [TOOL_CALL_TAG, tool("list_dir", path="."), tool("list_dir", path="."), answer()]
     )

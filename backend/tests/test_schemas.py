@@ -1,5 +1,3 @@
-"""Domain models: JSON round-trip, discriminators, Literal values vs SPEC, extra=forbid."""
-
 from datetime import UTC, datetime
 from typing import Any, Literal, get_args
 from uuid import uuid4
@@ -66,51 +64,113 @@ def node(kind: s.NodeKind = "waypoint") -> s.GraphNode:
 
 def doc_session(**over: Any) -> s.Session:
     data: dict[str, Any] = {
-        "id": uuid4(), "owner_id": UID, "source_kind": "upload_pdf", "installation_id": None,
-        "repo_id": None, "repo_full_name": None, "ref": None, "commit_sha": None,
-        "private": True, "status": "ready", "goal": "learn", "intake_submitted_at": NOW,
+        "id": uuid4(),
+        "owner_id": UID,
+        "source_kind": "upload_pdf",
+        "installation_id": None,
+        "repo_id": None,
+        "repo_full_name": None,
+        "ref": None,
+        "commit_sha": None,
+        "private": True,
+        "status": "ready",
+        "goal": "learn",
+        "intake_submitted_at": NOW,
         "created_at": NOW,
-    }  # fmt: skip
+    }
     return s.Session.model_validate(data | over)
 
 
 def models() -> list[BaseModel]:
     settings = s.UserSettings(model="gemini/m")
     step = s.Step(
-        id=uuid4(), session_id=uuid4(), parent_node_id=None, steered_by=UID, wedge="w",
-        instruction="i", allow_command=None, mode="auto", provider="gemini", model="gemini/m",
-        status="running", created_at=NOW, started_at=NOW, closed_at=None,
-    )  # fmt: skip
+        id=uuid4(),
+        session_id=uuid4(),
+        parent_node_id=None,
+        steered_by=UID,
+        wedge="w",
+        instruction="i",
+        allow_command=None,
+        mode="auto",
+        provider="gemini",
+        model="gemini/m",
+        status="running",
+        created_at=NOW,
+        started_at=NOW,
+        closed_at=None,
+    )
     return [
         settings,
         s.User(
-            id=UID, github_id=1, github_login="a", avatar_url="u", settings=settings,
-            private_repo_notice_ack_at=None, document_notice_ack_at=None, created_at=NOW,
+            id=UID,
+            github_id=1,
+            github_login="a",
+            avatar_url="u",
+            settings=settings,
+            private_repo_notice_ack_at=None,
+            document_notice_ack_at=None,
+            created_at=NOW,
         ),
         s.Session(
-            id=uuid4(), owner_id=UID, source_kind="github_repo", installation_id=2, repo_id=3,
-            repo_full_name="o/r", ref="main", commit_sha="abc", private=True, status="ready",
+            id=uuid4(),
+            owner_id=UID,
+            source_kind="github_repo",
+            installation_id=2,
+            repo_id=3,
+            repo_full_name="o/r",
+            ref="main",
+            commit_sha="abc",
+            private=True,
+            status="ready",
             created_at=NOW,
         ),
         doc_session(),
         step,
-        step.model_copy(update={
-            "answers": [s.QuizAnswer(question_id="q1", text="a")], "frame_claim_ids": [UID],
-        }),
+        step.model_copy(
+            update={
+                "answers": [s.QuizAnswer(question_id="q1", text="a")],
+                "frame_claim_ids": [UID],
+            }
+        ),
         s.Document(
-            id=uuid4(), session_id=uuid4(), owner_id=UID, kind="web_url",
-            source_url="https://e.x/a", final_url="https://e.x/b", file_name=None,
-            content_type="text/html", sha256="0" * 64, byte_size=10, page_count=None,
-            title="t", extractor="trafilatura", char_count=9, fetched_at=NOW,
+            id=uuid4(),
+            session_id=uuid4(),
+            owner_id=UID,
+            kind="web_url",
+            source_url="https://e.x/a",
+            final_url="https://e.x/b",
+            file_name=None,
+            content_type="text/html",
+            sha256="0" * 64,
+            byte_size=10,
+            page_count=None,
+            title="t",
+            extractor="trafilatura",
+            char_count=9,
+            fetched_at=NOW,
         ),
         s.Claim(
-            id=uuid4(), session_id=uuid4(), origin="key_point", origin_node_id=uuid4(),
-            key_point_index=0, alias_no=1, text="c", kind="key_point", load_bearing=False,
+            id=uuid4(),
+            session_id=uuid4(),
+            origin="key_point",
+            origin_node_id=uuid4(),
+            key_point_index=0,
+            alias_no=1,
+            text="c",
+            kind="key_point",
+            load_bearing=False,
             created_at=NOW,
         ),
         s.ClaimEvent(
-            id=uuid4(), session_id=uuid4(), claim_id=uuid4(), node_id=uuid4(), step_id=None,
-            kind="declared_known", method="intake", actor="captain", created_at=NOW,
+            id=uuid4(),
+            session_id=uuid4(),
+            claim_id=uuid4(),
+            node_id=uuid4(),
+            step_id=None,
+            kind="declared_known",
+            method="intake",
+            actor="captain",
+            created_at=NOW,
         ),
         s.CheckTarget(claim_alias="c3"),
         s.KeyPoint(text="k", ref_ids=[0]),
@@ -127,7 +187,7 @@ def models() -> list[BaseModel]:
         s.BlockedEvent(seq=4, node=node("blocked")),
         s.WaypointEvent(seq=5, node=node()),
         s.ErrorEvent(seq=6, node=node("error")),
-    ]  # fmt: skip
+    ]
 
 
 @pytest.mark.parametrize("m", models(), ids=lambda m: type(m).__name__)
@@ -140,8 +200,14 @@ def test_round_trip(m: BaseModel) -> None:
 def test_event_discriminator_resolves_each_variant() -> None:
     events = [m for m in models() if type(m).__name__.endswith("Event") and hasattr(m, "seq")]
     assert {e.type for e in events} == {  # type: ignore[attr-defined]
-        "status", "queued", "tool_started", "tool_done", "blocked", "waypoint", "error",
-    }  # fmt: skip
+        "status",
+        "queued",
+        "tool_started",
+        "tool_done",
+        "blocked",
+        "waypoint",
+        "error",
+    }
     for e in events:
         parsed = s.step_event_adapter.validate_json(e.model_dump_json())
         assert type(parsed) is type(e)
@@ -179,22 +245,47 @@ def test_literals_match_spec() -> None:
     assert lits(s.GraphNode.model_fields["kind"].annotation) == lits(s.NodeKind)
     event_types = {
         t.model_fields["type"].default
-        for t in (s.StatusEvent, s.QueuedEvent, s.ToolStartedEvent, s.ToolDoneEvent,
-                  s.BlockedEvent, s.WaypointEvent, s.ErrorEvent)
-    }  # fmt: skip
+        for t in (
+            s.StatusEvent,
+            s.QueuedEvent,
+            s.ToolStartedEvent,
+            s.ToolDoneEvent,
+            s.BlockedEvent,
+            s.WaypointEvent,
+            s.ErrorEvent,
+        )
+    }
     assert event_types == {
-        "status", "queued", "tool_started", "tool_done", "blocked", "waypoint", "error",
-    }  # fmt: skip
+        "status",
+        "queued",
+        "tool_started",
+        "tool_done",
+        "blocked",
+        "waypoint",
+        "error",
+    }
     for cls in (s.StatusEvent, s.QueuedEvent):
         assert get_args(cls.model_fields["type"].annotation) == (cls.model_fields["type"].default,)
-    assert Literal  # keep import used
+    assert Literal
 
 
 def test_default_allowlist_matches_spec() -> None:
     assert s.UserSettings(model="m").allowlist == [
-        "ls", "cat", "head", "tail", "wc", "find", "rg", "grep", "tree",
-        "git status", "git log", "git diff", "git show", "git blame",
-    ]  # fmt: skip
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "wc",
+        "find",
+        "rg",
+        "grep",
+        "tree",
+        "git status",
+        "git log",
+        "git diff",
+        "git show",
+        "git blame",
+    ]
     assert s.UserSettings(model="m").mode == "safe"
 
 
@@ -247,20 +338,20 @@ def _nd(**over: Any) -> dict[str, Any]:
 @pytest.mark.parametrize(
     "over",
     [
-        {"step_id": None},  # non-root without step
-        {"kind": "root"},  # root with step_id (and waypoint)
-        {"kind": "root", "step_id": None},  # root with waypoint payload
-        {"waypoint": None},  # waypoint node without waypoint
-        {"tool": node("tool").tool},  # waypoint node with a tool payload
-        {"kind": "tool"},  # tool node without tool (has waypoint instead)
-        {"kind": "blocked", "waypoint": None},  # blocked without blocked
-        {"kind": "error"},  # error node with payloads
-        {"kind": "error", "waypoint": None, "error": None},  # error node without text
-        {"kind": "error", "waypoint": None, "error": "  "},  # blank error text
-        {"error": "boom"},  # non-error node with error text
-        {"intake": intake()},  # waypoint node with an intake payload
-        {"kind": "intake"},  # intake node without intake (has waypoint instead)
-        {"kind": "intake", "waypoint": None},  # intake node without intake
+        {"step_id": None},
+        {"kind": "root"},
+        {"kind": "root", "step_id": None},
+        {"waypoint": None},
+        {"tool": node("tool").tool},
+        {"kind": "tool"},
+        {"kind": "blocked", "waypoint": None},
+        {"kind": "error"},
+        {"kind": "error", "waypoint": None, "error": None},
+        {"kind": "error", "waypoint": None, "error": "  "},
+        {"error": "boom"},
+        {"intake": intake()},
+        {"kind": "intake"},
+        {"kind": "intake", "waypoint": None},
     ],
 )
 def test_graph_node_rejects_invalid_combos(over: dict[str, Any]) -> None:
@@ -280,11 +371,17 @@ def test_replayable_event_types_are_the_node_bearing_events() -> None:
     node_bearing = {
         t.model_fields["type"].default
         for t in (
-            s.StatusEvent, s.QueuedEvent, s.ToolStartedEvent, s.ToolDoneEvent,
-            s.BlockedEvent, s.WaypointEvent, s.IntakeEvent, s.ErrorEvent,
+            s.StatusEvent,
+            s.QueuedEvent,
+            s.ToolStartedEvent,
+            s.ToolDoneEvent,
+            s.BlockedEvent,
+            s.WaypointEvent,
+            s.IntakeEvent,
+            s.ErrorEvent,
         )
         if "node" in t.model_fields
-    }  # fmt: skip
+    }
     assert node_bearing == s.REPLAYABLE_EVENT_TYPES
 
 
@@ -317,10 +414,10 @@ def test_intake_node_needs_a_step() -> None:
 @pytest.mark.parametrize(
     "over",
     [
-        {"repo_id": 3},  # a document session with a repo field
-        {"source_kind": "github_repo"},  # a repo session without its repo fields
-        {"private": False},  # documents are always private
-        {"shared": True},  # and never shared
+        {"repo_id": 3},
+        {"source_kind": "github_repo"},
+        {"private": False},
+        {"shared": True},
     ],
 )
 def test_session_source_fields(over: dict[str, Any]) -> None:
@@ -363,20 +460,25 @@ def test_claim_numbers_and_origin_kind() -> None:
     for over in (
         {"alias_no": 0},
         {"key_point_index": -1},
-        {"kind": "core"},  # a key_point claim of another kind
+        {"kind": "core"},
         {"origin": "intake_candidate", "key_point_index": None, "kind": "captain"},
         {"origin": "captain_added", "key_point_index": None, "kind": "core"},
     ):
         with pytest.raises(ValidationError):
             s.Claim.model_validate({**claim, **over})
-    s.Claim.model_validate({**claim, "origin": "captain_added", "key_point_index": None,
-                            "kind": "captain"})  # fmt: skip
+    s.Claim.model_validate(
+        {**claim, "origin": "captain_added", "key_point_index": None, "kind": "captain"}
+    )
 
 
 def test_claim_event_declarations_are_intake_only() -> None:
     event = next(m for m in models() if isinstance(m, s.ClaimEvent)).model_dump()
-    checked = {"step_id": UID, "kind": "check_partial", "method": "explain_back",
-               "actor": "model_grader"}  # fmt: skip
+    checked = {
+        "step_id": UID,
+        "kind": "check_partial",
+        "method": "explain_back",
+        "actor": "model_grader",
+    }
     s.ClaimEvent.model_validate({**event, **checked})
     for over in (
         {"step_id": UID},

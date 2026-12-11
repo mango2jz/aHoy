@@ -1,5 +1,3 @@
-"""Migration 0004 downgrade refusal and round trip on a disposable database."""
-
 import asyncio
 from collections.abc import Iterator
 from uuid import uuid4

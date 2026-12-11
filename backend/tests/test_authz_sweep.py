@@ -1,26 +1,3 @@
-"""T22: the route sweep (SPEC -> Authorization). Every route of the real app is enumerated:
-
-- every `/api/*` route except `/api/health` answers 401 when signed out (CSRF headers sent,
-  so the 401 comes from auth, not from the CSRF check);
-- every state-changing route except `/webhooks/github` answers 403 without the CSRF headers;
-- every `/api/*` route with a path parameter (any name, any converter, any method incl.
-  HEAD) must have a SWEEP_TABLE entry, and each entry is exercised for four callers:
-    owner              alice, on her own shared session
-    shared_viewer      bob (can read the repo), on alice's shared session
-    not_shared_viewer  bob, on alice's unshared session
-    stranger           mallory (cannot read the private repo), on alice's unshared session
-
-Document sessions (T46): every SWEEP_TABLE entry answers 404 to bob and to mallory on
-alice's document session, with zero mock-GitHub calls during those requests.
-
-Path parameters are filled by name (FILL_RULES): `id`/`session_id` -> the session,
-`step_id` -> a failed (interrupted) step of it, steered from a waypoint, `node_id` -> its
-root node, `parent_id` (JSON bodies) -> that waypoint, which can be steered. A parameter
-without a rule fails with "add a fill rule". A route added without an entry fails
-`test_every_id_route_has_a_sweep_entry`. Test-only apps
-with dummy routes prove that mechanism and that entries are really exercised.
-"""
-
 import re
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import AsyncExitStack
@@ -55,17 +32,16 @@ CSRF = {"Origin": ORIGIN, "X-Ahoy-CSRF": "1"}
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_API = frozenset({"/api/health"})
 CSRF_EXEMPT = frozenset({"/webhooks/github"})
-PATH_PARAM = re.compile(r"\{(\w+)(?::\w+)?\}")  # {name} or {name:converter}
-# Path parameter name -> which object of the session under test fills it.
+PATH_PARAM = re.compile(r"\{(\w+)(?::\w+)?\}")
 FILL_RULES = {
     "id": "session",
     "session_id": "session",
     "step_id": "step",
     "node_id": "node",
-    "parent_id": "parent",  # a steerable node: the waypoint the failed step steered from
+    "parent_id": "parent",
 }
 ANY_ID = "00000000-0000-4000-8000-000000000000"
-SWEEP_FILE = "README.md"  # in the snapshot seeded for every sweep session (seed_snapshot)
+SWEEP_FILE = "README.md"
 
 
 @dataclass(frozen=True)
@@ -75,13 +51,10 @@ class Expect:
     stranger: int
     not_shared_viewer: int
     google_only: int = 404
-    query: Mapping[str, str] | None = None  # query parameters the route needs
-    # JSON body the route needs; a "{name}" string value is filled like a path parameter.
+    query: Mapping[str, str] | None = None
     json: Mapping[str, Any] | None = None
 
 
-# (path, METHOD) -> expected status per caller. Every id route of the app must be here.
-# T23b adds /api/sessions/{id}; later tasks add theirs with the route.
 SWEEP_TABLE: dict[tuple[str, str], Expect] = {
     ("/api/sessions/{id}", "GET"): Expect(
         owner=200, shared_viewer=200, stranger=404, not_shared_viewer=404
@@ -152,13 +125,10 @@ SWEEP_TABLE: dict[tuple[str, str], Expect] = {
 }
 
 
-# --- route enumeration ----------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class RouteInfo:
-    path: str  # as declared, converters included
-    path_format: str  # as OpenAPI shows it
+    path: str
+    path_format: str
     methods: frozenset[str]
     in_schema: bool
 
@@ -168,7 +138,6 @@ class RouteInfo:
 
 
 def iter_routes(routes: Any, prefix: str = "") -> Iterator[RouteInfo]:
-    """Every route, looking inside included routers (FastAPI 0.165 wraps them)."""
     for route in routes:
         sub = getattr(route, "original_router", None)
         if sub is not None:
@@ -184,7 +153,6 @@ def iter_routes(routes: Any, prefix: str = "") -> Iterator[RouteInfo]:
 
 
 def app_routes(app: FastAPI) -> list[RouteInfo]:
-    """The app's routes, cross-checked against its OpenAPI paths and methods."""
     found = list(iter_routes(app.routes))
     schema: dict[str, set[str]] = {}
     for info in found:
@@ -234,9 +202,6 @@ def check_sweep_table(app: FastAPI, table: Mapping[tuple[str, str], Expect]) -> 
     assert not stale, f"SWEEP_TABLE entries for routes that do not exist: {stale}"
 
 
-# --- app + callers --------------------------------------------------------------------
-
-
 def _settings(cache_dir: Path) -> Settings:
     return Settings(
         _env_file=None,
@@ -252,7 +217,6 @@ def _settings(cache_dir: Path) -> Settings:
 
 
 def make_app(db: AsyncSession, cache_dir: Path) -> FastAPI:
-    """The real app (mock provider + mock GitHub), bound to the test's DB session."""
     app = create_app(_settings(cache_dir), "mock", "mock", "mock")
 
     async def override() -> AsyncIterator[AsyncSession]:
@@ -280,8 +244,6 @@ async def _signed_in(
 async def _fill(
     db: AsyncSession, path: str, session: Session, made: dict[UUID, dict[str, str]]
 ) -> str:
-    """`path` with every parameter replaced by the matching id of `session` (FILL_RULES).
-    `made` remembers the step and node per session across calls."""
     ids = made.setdefault(session.id, {"session": str(session.id)})
     for name in PATH_PARAM.findall(path):
         kind = FILL_RULES.get(name)
@@ -303,15 +265,12 @@ async def _fill(
                 provider="mock",
                 model="mock",
             )
-            # Closed (failed), so its event stream ends after the replay and it can be
-            # dismissed or retried.
             await repo.mark_interrupted(db, step.id)
             ids["step"], ids["parent"] = str(step.id), str(waypoint.id)
     return PATH_PARAM.sub(lambda m: ids[FILL_RULES[m.group(1)]], path)
 
 
 async def _waypoint(db: AsyncSession, session: Session) -> GraphNode:
-    """An Overview step closed with a waypoint off the root (not run)."""
     root = (await repo.load_nodes(db, session.id))[0]
     step = await repo.create_step(
         db,
@@ -348,8 +307,6 @@ async def _waypoint(db: AsyncSession, session: Session) -> GraphNode:
 
 
 async def seed_snapshot(app: FastAPI, session: Session) -> None:
-    """Cache a tiny snapshot under the key every `make_session` session uses (same repo
-    and SHA), so file routes have a file to serve."""
 
     async def fetch(dest: Path) -> None:
         (dest / SWEEP_FILE).write_text("sweep\n")
@@ -379,7 +336,6 @@ async def run_sweep(
     make_session: MakeSession,
     table: Mapping[tuple[str, str], Expect],
 ) -> int:
-    """Exercise every entry for repo viewers and a Google-only caller."""
     sent = 0
     made: dict[UUID, dict[str, str]] = {}
     async with AsyncExitStack() as stack:
@@ -391,12 +347,10 @@ async def run_sweep(
         owner = await auth_store.get_user(db, UUID(me["id"]))
         assert owner is not None
         for (path, method), expect in table.items():
-            # Fresh sessions per entry: an entry may change or delete its session.
             shared = await make_session(owner, shared=True)
             unshared = await make_session(owner)
             public_shared = await make_session(owner, repo_id=7002, shared=True)
             public_unshared = await make_session(owner, repo_id=7002)
-            # The owner goes last, so an owner-only effect cannot hide the others' answers.
             cases = (
                 ("shared_viewer", bob, shared, expect.shared_viewer),
                 ("not_shared_viewer", bob, unshared, expect.not_shared_viewer),
@@ -423,7 +377,6 @@ async def run_sweep(
                     else None
                 )
                 resp = await _send(client, method, url, headers=CSRF, params=params, **extra)
-                # A started step must not share the test's DB session with the next call.
                 runner = getattr(app.state, "runner", None)
                 if runner is not None:
                     await runner.drain()
@@ -437,9 +390,6 @@ async def run_sweep(
 @pytest.fixture
 def app(db: AsyncSession, tmp_path: Path) -> FastAPI:
     return make_app(db, tmp_path / "cache")
-
-
-# --- the real app ---------------------------------------------------------------------
 
 
 def test_route_walk_matches_openapi(app: FastAPI) -> None:
@@ -459,7 +409,7 @@ async def test_api_routes_401_signed_out(app: FastAPI) -> None:
             if not info.path.startswith("/api/") or info.path in PUBLIC_API:
                 continue
             for method in info.methods:
-                url = PATH_PARAM.sub(ANY_ID, info.path)  # any id: auth comes first
+                url = PATH_PARAM.sub(ANY_ID, info.path)
                 resp = await _send(client, method, url, headers=CSRF)
                 assert resp.status_code == 401, f"{method} {info.path}: {resp.status_code}"
                 checked.append((method, info.path))
@@ -512,8 +462,6 @@ async def test_repo_stranger_cannot_read_shared_claims_or_coverage(
 async def test_failed_step_actions_refused_without_mutation(
     app: FastAPI, db: AsyncSession, make_session: MakeSession
 ) -> None:
-    """Dismiss and Retry: 403 for a viewer, 404 for a stranger and for a step of another
-    session (even the owner's); nothing is written on any refusal."""
     made: dict[UUID, dict[str, str]] = {}
     async with AsyncExitStack() as stack:
         alice, bob, mallory = [
@@ -531,8 +479,8 @@ async def test_failed_step_actions_refused_without_mutation(
             cases = (
                 (bob, step, 403),
                 (mallory, step, 404),
-                (alice, foreign, 404),  # another session's step: mismatched
-                (alice, ANY_ID, 404),  # no such step
+                (alice, foreign, 404),
+                (alice, ANY_ID, 404),
             )
             for client, step_id, want in cases:
                 url = f"/api/sessions/{shared.id}/steps/{step_id}/{action}"
@@ -541,9 +489,6 @@ async def test_failed_step_actions_refused_without_mutation(
         for sid in (shared.id, other.id):
             assert await repo.session_steps(db, sid) == before[sid]
             assert await repo.dismissed_step_ids(db, sid) == set()
-
-
-# --- document sessions (T46) ---------------------------------------------------------
 
 
 @pytest.mark.db
@@ -575,7 +520,7 @@ async def test_document_session_404_on_every_route_without_github(
                 resp = await _send(client, method, url, headers=CSRF, params=params, **extra)
                 sent += 1
                 assert resp.status_code == 404, f"{method} {path} as {role}: {resp.status_code}"
-            if method == "GET":  # the 404s above are not just "every document is hidden"
+            if method == "GET":
                 owner_gets += 1
                 resp = await _send(alice, method, url, headers=CSRF, params=params)
                 assert resp.status_code != 404, f"{method} {path} as owner: 404"
@@ -620,9 +565,6 @@ async def test_document_sharing_422_for_owner_nothing_written(
         assert calls.names == []
     stored = await repo.get_session(db, session.id)
     assert stored is not None and stored.shared is False
-
-
-# --- the mechanism, proved on test-only routes ----------------------------------------
 
 
 def _add_dummy_routes(app: FastAPI) -> None:
@@ -718,7 +660,7 @@ async def test_fill_by_param_name(
         await _fill(db, "/api/x/{sid}", session, made)
     path = "/api/x/{session_id:uuid}/{step_id}/{node_id}/{id}"
     url = await _fill(db, path, session, made)
-    assert url == await _fill(db, path, session, made)  # one step per session, reused
+    assert url == await _fill(db, path, session, made)
     _, _, _, sid, step_id, node_id, same = url.split("/")
     assert sid == same == str(session.id)
     root = (await repo.load_nodes(db, session.id))[0]

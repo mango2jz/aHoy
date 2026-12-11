@@ -1,17 +1,3 @@
-"""Extraction (T44): split rules, limits, path checks, and the real `ahoy-extract` container.
-
-The unit tests run in the default suite. The `sandbox` tests need Docker, the sandbox
-image (the runner refuses to start without it) and the extract image:
-
-    docker build -t ahoy-sandbox:local runner/
-    docker build -f runner/extract.Dockerfile -t ahoy-extract:local .
-    uv run pytest tests/test_extract.py -m sandbox
-
-A missing image is a failure, not a skip. The runtime comes from AHOY_SANDBOX_RUNTIME
-(runc locally, runsc in CI). Test-only images built FROM the extract image swap its
-`main.py` for a sleeper, a probe and a garbage writer.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -66,16 +52,13 @@ SIBLING = "ahoy-sibling-secret.txt"
 PARA = "This sentence is long enough to count as real body text in the extractor. " * 3
 
 
-# --- split rules (pure, no parser needed) -------------------------------------------------
-
-
 def test_sniff_by_first_bytes() -> None:
     assert ex.sniff(b"%PDF-1.7\n...") == "pdf"
     assert ex.sniff(b"<!doctype html><p>hi") == "html"
-    assert ex.sniff(b"  %PDF-1.7") == "html"  # magic must be at byte 0
+    assert ex.sniff(b"  %PDF-1.7") == "html"
     assert ex.sniff(b"\x89PNG\r\n\x1a\n\x00\x00") is None
     assert ex.sniff("<p>caf\u00e9</p>".encode()) == "html"
-    assert ex.sniff("<p>caf\u00e9</p>".encode("latin-1")) is None  # not strict UTF-8
+    assert ex.sniff("<p>caf\u00e9</p>".encode("latin-1")) is None
     assert ex.sniff(b"\xff\xd8\xff\xe0JFIF") is None
 
 
@@ -132,10 +115,7 @@ def test_pdf_sections_one_per_page_and_char_count() -> None:
     ]
     assert doc["sections"][0]["paragraphs"] == [{"n": 1, "text": "a b"}, {"n": 2, "text": "c"}]
     assert doc["char_count"] == len("a b") + len("c") + len("dd")
-    ExtractedDocument.model_validate(doc)  # the backend model accepts the shape
-
-
-# --- output checks and limits --------------------------------------------------------------
+    ExtractedDocument.model_validate(doc)
 
 
 def _doc_json(chars: int, *, pages: int | None = None, extra: str = "") -> bytes:
@@ -166,10 +146,10 @@ def test_extractor_refusals_pass_through(reason: str) -> None:
         b"[]",
         b'{"error": "something_else"}',
         b'{"error": "too_large", "x": 1}',
-        b'{"extractor": "x", "title": "", "sections": [], "char_count": 5}',  # count mismatch
+        b'{"extractor": "x", "title": "", "sections": [], "char_count": 5}',
         b'{"extractor": "x", "title": "", "sections": [], "char_count": 0, "extra": 1}',
         b'{"extractor":"x","title":"","sections":[{"id":"s1","title":"","paragraphs":'
-        b'[{"n":2,"text":"a"}]}],"char_count":1}',  # paragraphs not numbered 1..n
+        b'[{"n":2,"text":"a"}]}],"char_count":1}',
         b'{"extractor":"x","title":"","sections":[{"id":"../x","title":"","paragraphs":[]}],'
         b'"char_count":0}',
     ],
@@ -248,9 +228,6 @@ async def test_extracted_json_is_written_and_stable(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("*/.extracted.json.tmp"))
 
 
-# --- runner: path checks and flags -----------------------------------------------------------
-
-
 @pytest.fixture
 def store(tmp_path: Path) -> tuple[Path, UUID, Path]:
     root = (tmp_path / "docs").resolve()
@@ -278,12 +255,12 @@ def test_original_resolves_only_a_regular_file_in_its_session_dir(
     linked_session = uuid4()
     (root / str(linked_session)).symlink_to(root / str(sid))
     refused = [
-        "original.pdf",  # relative
+        "original.pdf",
         str(outside),
-        str(root / str(other) / "original.pdf"),  # another session's file
-        str(root / str(sid) / "link.pdf"),  # symlink
-        str(root / str(sid) / "inner"),  # a directory
-        str(root / str(sid) / "inner" / "f.pdf"),  # not directly in the session dir
+        str(root / str(other) / "original.pdf"),
+        str(root / str(sid) / "link.pdf"),
+        str(root / str(sid) / "inner"),
+        str(root / str(sid) / "inner" / "f.pdf"),
         str(root / str(sid) / ".." / str(other) / "original.pdf"),
         str(root / str(sid) / "missing.pdf"),
         str(root / str(sid) / "a,b=c"),
@@ -293,7 +270,7 @@ def test_original_resolves_only_a_regular_file_in_its_session_dir(
     for path in refused:
         with pytest.raises(DocumentRefused):
             resolve_original(root, sid, path)
-    with pytest.raises(DocumentRefused):  # the session dir itself is a symlink
+    with pytest.raises(DocumentRefused):
         resolve_original(root, linked_session, str(root / str(linked_session) / "original.pdf"))
 
 
@@ -394,8 +371,6 @@ def test_settings_defaults() -> None:
         Settings(_env_file=None, extract_timeout_s=301)
 
 
-# --- sandbox tests: the real image through a real runner ------------------------------------
-
 PROBE = r"""
 import json, os, socket
 r = {}
@@ -448,7 +423,6 @@ ENCRYPT = (
 
 
 def make_pdf(pages: list[list[str]], *, image_only: bool = False) -> bytes:
-    """A minimal valid PDF: one Helvetica text line per entry, or a 1x1 image (no text)."""
     objs: list[bytes] = []
 
     def add(body: bytes) -> int:
@@ -526,8 +500,6 @@ def test_images(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
             pytest.fail(f"image {image} missing (see this module's docstring)")
     images = {"real": EXTRACT_IMAGE}
     for name, script in (("sleep", SLEEPER), ("probe", PROBE), ("garbage", GARBAGE)):
-        # create + cp + commit, not `docker build`: a docker-container buildx builder
-        # cannot see the locally built base image.
         script_file = tmp_path_factory.mktemp(f"img-{name}") / "main.py"
         script_file.write_text(script)
         script_file.chmod(0o644)
@@ -551,7 +523,6 @@ def doc_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @contextlib.contextmanager
 def _runner(doc_root: Path, image: str, timeout_s: float) -> Iterator[RunnerClient]:
-    # Short path: macOS limits Unix socket paths to 104 bytes.
     base = Path(tempfile.mkdtemp(prefix="ahoy-ex-", dir="/tmp"))
     sock = base / "run" / "runner.sock"
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME") or k.startswith("DOCKER_")}
@@ -602,7 +573,6 @@ def real(doc_root: Path, test_images: dict[str, str]) -> Iterator[RunnerClient]:
 
 
 def _place(doc_root: Path, name: str, data: bytes) -> tuple[UUID, Path]:
-    """A session directory holding `name` and a sibling the container must never see."""
     sid = uuid4()
     session_dir = doc_root / str(sid)
     session_dir.mkdir()
@@ -654,7 +624,7 @@ async def test_html_document(real: RunnerClient, doc_root: Path) -> None:
     assert [s.title for s in doc.sections[1:]] == ["First part", "Second part"]
     assert [len(s.paragraphs) for s in doc.sections] == [1, 2, 2]
     text = path.read_text()
-    assert "Copyright footer" not in text and "Sign in" not in text  # boilerplate removed
+    assert "Copyright footer" not in text and "Sign in" not in text
 
 
 @pytest.mark.sandbox
@@ -750,7 +720,7 @@ async def test_sleeping_parser_is_killed_at_the_timeout(
         elapsed = time.monotonic() - started
         assert result.timed_out
         assert timeout_s <= elapsed < timeout_s + 30
-        assert _containers_for(sid) == ""  # killed and removed
+        assert _containers_for(sid) == ""
         with pytest.raises(ExtractError) as err:
             await extract_document(client, sid, original, original.parent)
         assert _reason(err) == "extract_failed"
@@ -768,21 +738,17 @@ async def test_no_network_and_nothing_readable_but_in(
         assert result.exit_code == 0, result
         probe = json.loads(base64.b64decode(result.stdout_b64))
     assert probe["net"] != "connected" and probe["dns"] == "failed"
-    assert probe["routes"] in (None, 0)  # no IPv4 route at all
+    assert probe["routes"] in (None, 0)
     assert probe["in"] == "<p>the original</p>"
-    assert probe["found"] == []  # no sibling of the original, here or in another session
+    assert probe["found"] == []
     system = ("/proc", "/sys", "/dev", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf")
-    # /tmp is our empty read-only tmpfs on both runtimes (gVisor would add a writable one).
-    tmp = "/tmp"  # noqa: S108 - the container's own /tmp
+    tmp = "/tmp"  # noqa: S108
     allowed = ("/", "/in", tmp)
     extra = [m for m in probe["mounts"] if m not in allowed and not m.startswith(system)]
     assert extra == [] and "/in" in probe["mounts"] and tmp in probe["mounts"]
-    assert probe["rootfs_writable"] is False  # neither the root nor /tmp takes a write
+    assert probe["rootfs_writable"] is False
     assert probe["uid"] == 65534
     assert sorted(probe["env"]) == ["LANG", "PATH"]
-
-
-# --- review fixes: early kill over the cap, concurrency, model limits ------------------------
 
 
 def test_stdout_over_cap_kills_the_writer_early() -> None:
@@ -796,8 +762,6 @@ def test_stdout_over_cap_kills_the_writer_early() -> None:
         )
         got.append(asyncio.run(coro))
 
-    # A daemon thread: without the early kill, draining an endless writer never yields to
-    # the event loop, so even the deadline cannot fire; the join timeout fails the test.
     worker = threading.Thread(target=go, daemon=True)
     worker.start()
     worker.join(15)
@@ -870,7 +834,7 @@ async def test_runner_refuses_a_fifth_extract_as_busy(store: tuple[Path, UUID, P
     assert len(docker.calls) == 4
     docker.release.set()
     assert all(r.ok for r in await asyncio.gather(*held))
-    assert (await runner.dispatch(line.encode())).ok  # slots are given back
+    assert (await runner.dispatch(line.encode())).ok
     with pytest.raises(ExtractError) as err:
         await extract_document(FakeClient(RunnerError("busy", "x")), sid, original, root)
     assert err.value.reason == "extract_failed"
@@ -891,9 +855,9 @@ def _html_doc(**over: object) -> dict[str, object]:
     [
         _html_doc(extractor="other/1.0"),
         _html_doc(extractor="trafilatura/"),
-        _html_doc(extractor="pypdf/7.2.0"),  # p<k> ids required for PDF
+        _html_doc(extractor="pypdf/7.2.0"),
         _html_doc(title="x" * 1001),
-        _html_doc(char_count="3"),  # strict: no coercion
+        _html_doc(char_count="3"),
         _html_doc(sections=[{"id": "p1", "title": "H", "paragraphs": []}], char_count=0),
         _html_doc(sections=[{"id": "s1", "title": "x" * 1001, "paragraphs": []}], char_count=0),
         _html_doc(

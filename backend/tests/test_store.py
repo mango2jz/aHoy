@@ -1,5 +1,3 @@
-"""Store API against the real test database, connected as ahoy_app (T36)."""
-
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -52,7 +50,6 @@ WAYPOINT = Waypoint(
     confidence="low",
 )
 
-# What callers put in created_at; the store must replace it with the DB clock.
 CALLER_CLOCK = datetime(2001, 1, 1, tzinfo=UTC)
 
 
@@ -195,9 +192,6 @@ async def test_link_identity_maps_unique_conflict_and_keeps_session_usable(
     assert await auth_store.user_by_google_sub(db, "second-subject") == second
 
 
-# --- field-set parity ----------------------------------------------------------------
-
-
 def _columns(row: type[Any]) -> set[str]:
     return set(row.__table__.columns.keys())
 
@@ -224,9 +218,6 @@ def test_user_fields_match_columns() -> None:
 )
 def test_v6_fields_match_columns(row: type[Any], model: type[Any]) -> None:
     assert _columns(row) == set(model.model_fields)
-
-
-# --- sessions ------------------------------------------------------------------------
 
 
 async def test_create_session_and_set_status(db: AsyncSession, make_user: MakeUser) -> None:
@@ -275,9 +266,6 @@ async def test_create_session_is_atomic_with_its_root(
 async def test_set_session_status_unknown_session(db: AsyncSession) -> None:
     with pytest.raises(repo.NotFoundError):
         await repo.set_session_status(db, uuid4(), "ready")
-
-
-# --- steps ---------------------------------------------------------------------------
 
 
 async def test_create_step_and_open_steps(db: AsyncSession, make_user: MakeUser) -> None:
@@ -369,7 +357,6 @@ async def test_close_step_is_atomic(
     async def fail(*_: object) -> Step:
         raise RuntimeError("crash after the node insert")
 
-    # The node is inserted, then closing the step fails.
     monkeypatch.setattr(repo, "_finish_step", fail)
     with pytest.raises(RuntimeError):
         await repo.close_step(db, step.id, "done", final)
@@ -382,11 +369,11 @@ async def test_close_step_rejects_inconsistent_node(db: AsyncSession, make_user:
     session, root = await with_root(db, make_user)
     step = await new_step(db, session, root.id)
     other = await new_step(db, session, root.id)
-    with pytest.raises(repo.StoreError):  # another step's node
+    with pytest.raises(repo.StoreError):
         await repo.close_step(db, step.id, "done", node(session.id, other.id, root.id, "waypoint"))
-    with pytest.raises(repo.StoreError):  # a tool node cannot end a step
+    with pytest.raises(repo.StoreError):
         await repo.close_step(db, step.id, "done", node(session.id, step.id, root.id, "tool"))
-    with pytest.raises(repo.StoreError):  # not a closed status
+    with pytest.raises(repo.StoreError):
         await repo.close_step(
             db, step.id, "running", node(session.id, step.id, root.id, "waypoint")
         )
@@ -426,9 +413,6 @@ async def test_mark_interrupted_queued_step_hangs_off_parent(
     assert err.parent_id == root.id
 
 
-# --- dismissals ----------------------------------------------------------------------
-
-
 async def failed(db: AsyncSession, session: Session, parent: UUID | None) -> Step:
     step = await new_step(db, session, parent, start=False)
     closed, _ = await repo.mark_interrupted(db, step.id)
@@ -457,7 +441,7 @@ async def test_dismiss_step(db: AsyncSession, make_user: MakeUser) -> None:
     await repo.close_step(db, done.id, "done", node(session.id, done.id, root.id, "waypoint"))
     foreign = await failed(db, other, other_root.id)
 
-    for _ in range(2):  # idempotent
+    for _ in range(2):
         await repo.dismiss_step(db, session.id, step.id, session.owner_id)
     assert await repo.dismissed_step_ids(db, session.id) == {step.id}
     with pytest.raises(repo.StepStateError):
@@ -476,7 +460,7 @@ async def test_create_step_with_dismissal(db: AsyncSession, make_user: MakeUser)
     assert await repo.dismissed_step_ids(db, session.id) == {step.id}
     with pytest.raises(repo.StepHandledError):
         await repo.create_step(db, **retry_kw(session, root.id, step.id))
-    with pytest.raises(repo.StepStateError) as refused:  # queued, not failed
+    with pytest.raises(repo.StepStateError) as refused:
         await repo.create_step(db, **retry_kw(session, root.id, new.id))
     assert not isinstance(refused.value, repo.StepHandledError)
     assert [s.id for s in await repo.session_steps(db, session.id)] == [step.id, new.id]
@@ -499,7 +483,6 @@ async def test_retry_quota_refusal_writes_no_dismissal(
     checked: list[bool] = []
 
     async def refuse(_db: AsyncSession) -> None:
-        # The failed step was checked under the session lock before the quota.
         checked.append(True)
         raise RuntimeError("over quota")
 
@@ -526,9 +509,6 @@ async def test_retry_is_atomic(
         await repo.create_step(db, **retry_kw(session, root.id, step.id))
     assert await repo.dismissed_step_ids(db, session.id) == set()
     assert [s.id for s in await repo.session_steps(db, session.id)] == [step.id]
-
-
-# --- nodes ---------------------------------------------------------------------------
 
 
 async def test_append_and_load_nodes(db: AsyncSession, make_user: MakeUser) -> None:
@@ -569,7 +549,6 @@ async def test_append_node_refuses_root(db: AsyncSession, make_user: MakeUser) -
     bad = node(session.id, uuid4(), None, "tool").model_copy(update={"step_id": None})
     with pytest.raises(repo.StoreError):
         await repo.append_node(db, bad)
-    # The unique index stays as the backstop against a second root.
     with pytest.raises(IntegrityError, match="uq_graph_nodes_one_root"):
         async with db.begin_nested():
             await db.execute(
@@ -605,7 +584,6 @@ async def test_append_node_needs_a_running_step(db: AsyncSession, make_user: Mak
 
 
 async def test_a_node_cannot_be_its_own_parent(db: AsyncSession, make_user: MakeUser) -> None:
-    # The parent FK accepts a self-reference, and root_path would loop on it.
     session, root = await with_root(db, make_user)
     step = await new_step(db, session, root.id)
     for kind, call in (
@@ -635,7 +613,6 @@ async def test_step_nodes_and_children(db: AsyncSession, make_user: MakeUser) ->
 
 
 async def test_root_path_excludes_sibling_branches(db: AsyncSession, make_user: MakeUser) -> None:
-    # root -> w1 -> {left: l1 -> l2, right: r1 -> r2}
     session, root = await with_root(db, make_user)
     s1 = await new_step(db, session, root.id)
     w1 = node(session.id, s1.id, root.id, "waypoint")
@@ -657,49 +634,41 @@ async def test_root_path_excludes_sibling_branches(db: AsyncSession, make_user: 
     assert await repo.root_path(db, uuid4()) == []
 
 
-# --- purge ---------------------------------------------------------------------------
-
-
 async def test_purge(db: AsyncSession, make_user: MakeUser) -> None:
     session, root = await with_root(db, make_user)
     step = await new_step(db, session, root.id)
     await repo.close_step(db, step.id, "done", node(session.id, step.id, root.id, "waypoint"))
     keep, keep_root = await with_root(db, make_user)
 
-    assert await repo.purge(db, keep.owner_id, [session.id]) == 0  # not that owner's
+    assert await repo.purge(db, keep.owner_id, [session.id]) == 0
     assert await repo.purge(db, session.owner_id, [session.id, keep.id]) == 1
     assert await repo.load_nodes(db, session.id) == []
     assert await repo.open_steps(db) == []
     assert [n.id for n in await repo.load_nodes(db, keep.id)] == [keep_root.id]
     assert await repo.purge(db, session.owner_id, []) == 0
-    # A steer racing a purge finds the session gone (not a raw FK error).
     with pytest.raises(repo.NotFoundError, match="session"):
         await new_step(db, session, None, start=False)
 
 
-# --- branch integrity ----------------------------------------------------------------
-
-
 async def test_nodes_attach_only_to_their_own_branch(db: AsyncSession, make_user: MakeUser) -> None:
-    # root -> w1 (step s1); two sibling steps off w1.
     session, root = await with_root(db, make_user)
     s1 = await new_step(db, session, root.id)
     _, w1 = await repo.close_step(db, s1.id, "done", node(session.id, s1.id, root.id, "waypoint"))
     left = await new_step(db, session, w1.id)
     right = await new_step(db, session, w1.id)
     l1 = await repo.append_node(db, node(session.id, left.id, w1.id, "tool"))
-    await repo.append_node(db, node(session.id, left.id, l1.id, "tool"))  # same step: fine
+    await repo.append_node(db, node(session.id, left.id, l1.id, "tool"))
 
     refused = "parent must be"
-    with pytest.raises(repo.StoreError, match=refused):  # a sibling branch's node
+    with pytest.raises(repo.StoreError, match=refused):
         await repo.append_node(db, node(session.id, right.id, l1.id, "tool"))
-    with pytest.raises(repo.StoreError, match=refused):  # the root, but the step is off w1
+    with pytest.raises(repo.StoreError, match=refused):
         await repo.append_node(db, node(session.id, right.id, root.id, "tool"))
     with pytest.raises(repo.StoreError, match="needs a parent"):
         await repo.append_node(db, node(session.id, right.id, None, "tool"))
-    with pytest.raises(repo.StoreError, match=refused):  # final node on a sibling branch
+    with pytest.raises(repo.StoreError, match=refused):
         await repo.close_step(db, right.id, "done", node(session.id, right.id, l1.id, "waypoint"))
-    with pytest.raises(repo.StoreError, match=refused):  # an unknown node
+    with pytest.raises(repo.StoreError, match=refused):
         await repo.append_node(db, node(session.id, right.id, uuid4(), "tool"))
     assert await repo.step_nodes(db, right.id) == []
 
@@ -713,7 +682,6 @@ async def test_overview_step_hangs_off_the_root(db: AsyncSession, make_user: Mak
     _, err = await repo.mark_interrupted(db, overview.id)
     assert err.parent_id == first.id
 
-    # An Overview step with no nodes yet: the error node hangs off the root.
     other, other_root = await with_root(db, make_user)
     queued = await new_step(db, other, None, start=False)
     _, err = await repo.mark_interrupted(db, queued.id)
@@ -725,11 +693,10 @@ async def test_one_overview_step_per_session(db: AsyncSession, make_user: MakeUs
     first = await new_step(db, session, None, wedge="overview")
     with pytest.raises(repo.StoreError, match="already has an Overview step"):
         await new_step(db, session, None, wedge="overview")
-    await new_step(db, session, root.id)  # other wedges are not limited
+    await new_step(db, session, root.id)
     other, _ = await with_root(db, make_user)
-    await new_step(db, other, None, wedge="overview")  # one per session, not one in total
+    await new_step(db, other, None, wedge="overview")
     assert len(await repo.open_steps(db)) == 3
-    # An errored Overview no longer counts: it may be retried.
     await repo.close_step(db, first.id, "error", node(session.id, first.id, root.id, "error"))
     await new_step(db, session, None, wedge="overview")
 
@@ -742,9 +709,6 @@ async def test_create_step_parent_in_another_session(db: AsyncSession, make_user
     with pytest.raises(repo.StoreError, match="does not exist in that session"):
         await new_step(db, session, uuid4())
     assert await repo.open_steps(db) == []
-
-
-# --- cycles --------------------------------------------------------------------------
 
 
 async def _insert_raw(db: AsyncSession, sql: str, **params: Any) -> None:
@@ -770,8 +734,6 @@ async def test_self_parent_is_refused_by_the_database(
 
 
 async def test_root_path_detects_a_cycle(db: AsyncSession, make_user: MakeUser) -> None:
-    # One multi-row INSERT as ahoy_app: the FKs are checked at the end of the statement, so
-    # a -> b -> a is accepted by the database. root_path must stop and refuse it.
     session, root = await with_root(db, make_user)
     step = await new_step(db, session, root.id)
     a, b = uuid4(), uuid4()
@@ -786,9 +748,6 @@ async def test_root_path_detects_a_cycle(db: AsyncSession, make_user: MakeUser) 
     )
     with pytest.raises(repo.StoreError, match="cycle"):
         await repo.root_path(db, a)
-
-
-# --- read transactions ---------------------------------------------------------------
 
 
 async def test_reads_end_their_transaction(db: AsyncSession, make_user: MakeUser) -> None:
@@ -806,8 +765,6 @@ async def test_reads_end_their_transaction(db: AsyncSession, make_user: MakeUser
 
 
 async def test_reads_leave_the_connection_idle(test_database: URL) -> None:
-    # A real pooled connection outside the test transaction, watched from a second engine.
-    # One pooled connection, so the session gets the same backend for every transaction.
     engine = make_engine(test_database, pool_size=1, max_overflow=0)
     watch = make_engine(test_database, poolclass=NullPool)
     try:
@@ -828,9 +785,6 @@ async def test_reads_leave_the_connection_idle(test_database: URL) -> None:
     finally:
         await engine.dispose()
         await watch.dispose()
-
-
-# --- purge retry ---------------------------------------------------------------------
 
 
 class _Deadlock(Exception):
@@ -879,7 +833,7 @@ async def test_check_constraint_names_match_the_migration(db: AsyncSession) -> N
     )
     in_db = {(table, name) for table, name in rows.all()}
 
-    def full(table: str, name: str) -> str:  # the "ck" naming convention, once applied
+    def full(table: str, name: str) -> str:
         prefix = f"ck_{table}_"
         return name if name.startswith(prefix) else prefix + name
 

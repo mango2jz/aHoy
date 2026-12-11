@@ -1,5 +1,3 @@
-"""The 0003 step-dismissal migration round trip on a disposable database."""
-
 import asyncio
 from collections.abc import Iterator
 
