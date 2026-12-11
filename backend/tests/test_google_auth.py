@@ -1,5 +1,3 @@
-"""T62: Google-only sign-in, document use, and provider discovery."""
-
 import asyncio
 import base64
 from collections.abc import AsyncIterator

@@ -1,8 +1,3 @@
-"""Unit tests for `ahoy-runner` that need no Docker: flags, input checks, protocol, D5.
-
-The real-container checks are in test_sandbox.py (`-m sandbox`).
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -59,9 +54,6 @@ def _pairs(args: list[str]) -> list[tuple[str, str]]:
     return list(itertools.pairwise(args))
 
 
-# --- runtime -----------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("env", "runtime", "expected"),
     [
@@ -90,9 +82,6 @@ def test_runtime_allowed(env: str, runtime: str | None, expected: str) -> None:
 def test_runtime_refused(env: str, runtime: str | None) -> None:
     with pytest.raises(RuntimeRefused):
         resolve_runtime(env, runtime)
-
-
-# --- flags -------------------------------------------------------------------------------
 
 
 def test_run_args_safe_mode_flags(tmp_path: Path) -> None:
@@ -126,7 +115,6 @@ def test_run_args_safe_mode_flags(tmp_path: Path) -> None:
     assert "--read-only" in args
     assert args[-3:] == ["img:1", "sleep", "600"]
     assert [a for a in args if a.startswith("/work")] == []
-    # Exactly three env values and no inherited ones.
     assert args.count("--env") == 3
     for forbidden in ("-e", "--env-file", "--privileged", "--cap-add", "-v", "--volume", "--pid"):
         assert forbidden not in args
@@ -189,9 +177,6 @@ def test_docker_cli_env_drops_everything_else() -> None:
     assert env == {"PATH": "/bin", "HOME": "/h", "DOCKER_HOST": "unix:///x"}
 
 
-# --- snapshot ids ------------------------------------------------------------------------
-
-
 @pytest.fixture
 def cache(tmp_path: Path) -> Path:
     root = tmp_path.resolve() / "cache"
@@ -215,10 +200,10 @@ def test_snapshot_resolves_only_real_directories(cache: Path) -> None:
         "",
         "7",
         SHA,
-        f"8/{SHA}",  # symlinked snapshot
-        f"9/{SHA}",  # symlinked repo directory
-        f"10/{SHA}",  # a file
-        f"11/{SHA}",  # missing
+        f"8/{SHA}",
+        f"9/{SHA}",
+        f"10/{SHA}",
+        f"11/{SHA}",
         f"7/.tmp-{SHA}-x",
         f"7/{SHA}/",
         f"7/{SHA}/.git",
@@ -235,9 +220,6 @@ def test_snapshot_resolves_only_real_directories(cache: Path) -> None:
 def test_snapshot_refused(cache: Path, snapshot_id: str) -> None:
     with pytest.raises(SnapshotRefused):
         resolve_snapshot(cache, snapshot_id)
-
-
-# --- denylist re-check -------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -283,9 +265,6 @@ def test_only_the_gates_exact_exclude_pathspecs_are_exempt() -> None:
     assert denylisted_argument(["git", "log", "--", ":(exclude,icase,glob)**/.env* x"], None)
 
 
-# --- protocol ----------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "body",
     [
@@ -305,9 +284,6 @@ def test_invalid_requests_are_refused(body: dict[str, object]) -> None:
     runner = Runner(FakeDocker(Path("/nonexistent")))
     resp = asyncio.run(runner.dispatch(json.dumps(body).encode()))
     assert not resp.ok and resp.error is not None and resp.error.code == "bad_request"
-
-
-# --- runner logic with a fake docker -----------------------------------------------------
 
 
 class FakeDocker(Docker):
@@ -410,9 +386,9 @@ async def test_unknown_step(cache: Path) -> None:
 @pytest.mark.parametrize(
     ("done", "timed_out", "killed"),
     [
-        (Completed(137, b"", False, False, 2100), True, False),  # timeout --signal=KILL
-        (Completed(-9, b"", False, True, 9000), True, False),  # runner's own backstop
-        (Completed(137, b"", False, False, 300), False, True),  # OOM kill before the timeout
+        (Completed(137, b"", False, False, 2100), True, False),
+        (Completed(-9, b"", False, True, 9000), True, False),
+        (Completed(137, b"", False, False, 300), False, True),
     ],
 )
 async def test_timeout_or_kill_ends_the_step_sandbox(
@@ -445,11 +421,10 @@ async def test_command_failure_vs_container_gone(cache: Path) -> None:
 
 
 async def test_sandbox_dead_while_docker_still_says_running(cache: Path) -> None:
-    """gVisor: an OOM kills the whole sandbox; `docker exec` exits 128 and inspect lags."""
     runner, docker, sid = await _started(cache, "auto")
     docker.next = Completed(1, b"", False, False, 10)
     res = await runner.run(_run(sid, argv=["grep", "x"]))
-    assert not res.killed and docker.probes == 0  # an ordinary failure is not probed
+    assert not res.killed and docker.probes == 0
     docker.next = Completed(128, b"fatal: not a git repository\n", False, False, 10)
     res = await runner.run(_run(sid, argv=["git", "log"]))
     assert not res.killed and docker.probes == 1 and docker.removed == []
@@ -489,7 +464,7 @@ async def test_step_lifetime_kills_the_container(cache: Path) -> None:
     assert docker.removed == [sid]
     resp = await runner.dispatch(_run(sid, argv=["ls"]).model_dump_json().encode())
     assert resp.error is not None and resp.error.code == "step_sandbox_ended"
-    await asyncio.sleep(0.08)  # the dead record becomes a tombstone after another lifetime
+    await asyncio.sleep(0.08)
     resp = await runner.dispatch(_run(sid, argv=["ls"]).model_dump_json().encode())
     assert resp.error is not None and resp.error.code == "step_sandbox_ended"
 
@@ -507,12 +482,8 @@ async def test_sandbox_failure_on_start(cache: Path) -> None:
     assert resp.error is not None and resp.error.code == "sandbox_failed"
 
 
-# --- socket server and client ------------------------------------------------------------
-
-
 @pytest.fixture
 def sock_dir() -> Path:
-    # Short path: macOS limits Unix socket paths to 104 bytes.
     return Path(tempfile.mkdtemp(prefix="ahoy-ut-", dir="/tmp")) / "d"
 
 
@@ -540,7 +511,6 @@ async def test_server_round_trip_and_permissions(cache: Path, sock_dir: Path) ->
             await client.start_step(uuid4(), "../../etc", "safe")
         assert err.value.code == "bad_snapshot"
         await client.end_step(sid)
-        # A line over the limit is refused, not read into memory.
         reader, writer = await asyncio.open_unix_connection(str(sock))
         writer.write(b"x" * (MAX_REQUEST_BYTES + 10) + b"\n")
         await writer.drain()
@@ -572,11 +542,11 @@ async def test_client_broken_answer_after_sending_is_runner_timeout(
     received: list[bytes] = []
 
     async def broken(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        received.append(await reader.readline())  # accepts and reads the request ...
+        received.append(await reader.readline())
         if reply is not None:
             writer.write(reply)
             await writer.drain()
-        writer.close()  # ... then hangs up without a usable answer
+        writer.close()
         await writer.wait_closed()
 
     server = await asyncio.start_unix_server(broken, path=str(path))
@@ -621,7 +591,7 @@ async def test_client_timeout_after_sending_is_runner_timeout(
 
     async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         received.append(await reader.readline())
-        await asyncio.sleep(10)  # accepts, reads, never answers
+        await asyncio.sleep(10)
 
     server = await asyncio.start_unix_server(silent, path=str(path))
     monkeypatch.setattr("ahoy.sandbox.runner_client._START_TIMEOUT_S", 0.2)
@@ -640,18 +610,13 @@ def test_prepare_socket_path_refuses_non_socket(sock_dir: Path) -> None:
     (sock_dir / "r.sock").write_text("not a socket")
     with pytest.raises(SystemExit):
         prepare_socket_path(sock_dir / "r.sock")
-    os.chmod(sock_dir, 0o755)  # noqa: S103 - prepare must tighten it
+    os.chmod(sock_dir, 0o755)  # noqa: S103
     (sock_dir / "r.sock").unlink()
     prepare_socket_path(sock_dir / "r.sock")
     assert stat.S_IMODE(sock_dir.stat().st_mode) == 0o700
 
 
-# --- start/end races, tombstones, instances (review round 1) -----------------------------
-
-
 class SlowStart(FakeDocker):
-    """docker run takes a while; `remove` really removes (tracks live containers)."""
-
     def __init__(self, root: Path, delay: float = 0.1) -> None:
         super().__init__(root)
         self.delay = delay
@@ -766,7 +731,6 @@ async def test_prepare_socket_path_refuses_a_live_runner(sock_dir: Path) -> None
     finally:
         server.close()
         await server.wait_closed()
-    # Closed but the file is left behind: stale, so it is removed.
     if not path.exists():
         stale = socket.socket(socket.AF_UNIX)
         stale.bind(str(path))
@@ -778,7 +742,7 @@ async def test_prepare_socket_path_refuses_a_live_runner(sock_dir: Path) -> None
 async def test_unexpected_error_after_docker_run_removes_the_container(cache: Path) -> None:
     class Broken(SlowStart):
         async def start(self, step_id: UUID, snapshot: Path, mode: SandboxMode) -> None:
-            self.live.add(step_id)  # docker run succeeded ...
+            self.live.add(step_id)
             raise RuntimeError("... then something unexpected failed")
 
     docker = Broken(cache, delay=0)

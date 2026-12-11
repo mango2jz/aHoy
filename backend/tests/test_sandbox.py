@@ -1,17 +1,3 @@
-"""Sandbox tests against a real `ahoy-runner` and Docker (spec/sandbox.md -> Tests).
-
-Deselected by default; run with `uv run pytest tests/test_sandbox.py -m sandbox`.
-They need the docker CLI and the image from `runner/Dockerfile`
-(`docker build -t ahoy-sandbox:local runner/`). Missing either is a failure, not a skip,
-so a CI job cannot pass by testing nothing. The runtime comes from
-AHOY_SANDBOX_RUNTIME (runc locally, runsc in CI).
-
-Each check is written so that dropping the flag it guards makes it fail: the "open"
-snapshot is world-writable on the host, so only the read-only mount stops a write; the
-rootfs check reads the mount table, not a permission error; capabilities are read from
-/proc, not inferred from the uid.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -43,7 +29,6 @@ pytestmark = pytest.mark.sandbox
 
 IMAGE = os.environ.get("AHOY_SANDBOX_IMAGE") or DEFAULT_IMAGE
 RUNTIME = os.environ.get("AHOY_SANDBOX_RUNTIME") or "runc"
-# Put in the runner's environment (and this process's): it must never be visible inside.
 SENTINEL_NAME = "AHOY_SANDBOX_TEST_SENTINEL"
 SENTINEL_VALUE = "sentinel-" + uuid4().hex
 OPEN_REPO_ID = 9001
@@ -79,10 +64,6 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 def _make_open_snapshot(cache: Path, repo_id: int, files: dict[str, str]) -> str:
-    """A small git snapshot whose every file and directory is world-writable on the host.
-
-    So inside the sandbox only the read-only bind mount can stop a write to /repo.
-    """
     work = Path(tempfile.mkdtemp(prefix="ahoy-open-"))
     try:
         _git(work, "init", "-q", "--template=", ".")
@@ -101,7 +82,7 @@ def _make_open_snapshot(cache: Path, repo_id: int, files: dict[str, str]) -> str
     finally:
         shutil.rmtree(work, ignore_errors=True)
     for dirpath, _dirnames, filenames in os.walk(dest):
-        os.chmod(dirpath, 0o777)  # noqa: S103 - only the ro mount may stop writes
+        os.chmod(dirpath, 0o777)  # noqa: S103
         for name in filenames:
             full = Path(dirpath) / name
             full.chmod(full.stat().st_mode | 0o666)
@@ -121,7 +102,6 @@ def cache_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="session")
 def demo_snapshot(cache_root: Path) -> str:
-    """The real fixture repo through the real snapshot code path (denylist stripped)."""
     demo = next(r for r in REPOS if r.full_name == "fixture/demo")
     bare = fixture_bare_repos()[demo.full_name]
     sha = subprocess.run(  # noqa: S603
@@ -153,7 +133,6 @@ def open_snapshot(cache_root: Path) -> str:
 
 @pytest.fixture(scope="session")
 def runner_socket(cache_root: Path) -> Iterator[Path]:
-    # Short path: macOS limits Unix socket paths to 104 bytes.
     sock_dir = Path(tempfile.mkdtemp(prefix="ahoy-rt-", dir="/tmp")) / "run"
     sock = sock_dir / "runner.sock"
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME") or k.startswith("DOCKER_")}
@@ -229,17 +208,11 @@ def _env_keys(output: str) -> set[str]:
     return {line.split("=", 1)[0] for line in output.splitlines() if "=" in line}
 
 
-# --- socket ------------------------------------------------------------------------------
-
-
 def test_socket_and_directory_are_private(runner_socket: Path) -> None:
     assert stat.S_IMODE(runner_socket.parent.stat().st_mode) == 0o700
     st = os.lstat(runner_socket)
     assert stat.S_ISSOCK(st.st_mode)
     assert stat.S_IMODE(st.st_mode) == 0o600
-
-
-# --- isolation ---------------------------------------------------------------------------
 
 
 async def test_no_network(client: RunnerClient, open_snapshot: str) -> None:
@@ -262,10 +235,7 @@ async def test_no_network(client: RunnerClient, open_snapshot: str) -> None:
     async with step(client, open_snapshot, "auto") as sid:
         res = await client.run(sid, argv=["python3", "-c", probe])
         assert res.exit_code == 0, res.output
-        # Only loopback (the kernel's tunnel fallback devices may exist, unconfigured):
-        # no ethernet device and no route at all.
         assert "ifaces []" in res.output, res.output
-        # gVisor may not expose /proc/net/route; runc always does.
         assert "routes 0" in res.output or (RUNTIME == "runsc" and "routes n/a" in res.output), (
             res.output
         )
@@ -273,7 +243,6 @@ async def test_no_network(client: RunnerClient, open_snapshot: str) -> None:
         assert "RESOLVED" not in res.output
         assert res.output.count("connect-failed") == 2
         assert "dns-failed" in res.output
-        # curl is not in the image; if it were, it must fail too.
         curl = await sh(client, sid, "curl -sS --max-time 3 http://example.com/; echo rc=$?")
         assert "rc=0" not in curl.output
 
@@ -292,7 +261,6 @@ async def test_environment_is_only_path_home_lang(client: RunnerClient, open_sna
     async with step(client, open_snapshot, "auto") as sid:
         res = await sh(client, sid, "env")
         assert res.exit_code == 0, res.output
-        # dash sets (and exports) PWD itself; nothing else may appear.
         assert _env_keys(res.output) <= {"PATH", "HOME", "LANG", "PWD"}, res.output
         assert SENTINEL_VALUE not in res.output
 
@@ -435,9 +403,6 @@ async def test_denylisted_files_absent_and_refused(
         assert err.value.code == "denylisted"
 
 
-# --- limits ------------------------------------------------------------------------------
-
-
 async def _assert_ended(client: RunnerClient, sid: UUID) -> None:
     with pytest.raises(RunnerError) as err:
         await client.run(sid, argv=["true"])
@@ -456,8 +421,6 @@ async def test_timeout_kills_the_step_sandbox(client: RunnerClient, open_snapsho
 
 async def test_fork_bomb_is_contained(client: RunnerClient, open_snapshot: str) -> None:
     async with step(client, open_snapshot, "auto") as sid:
-        # pids-limit: 200 sleepers cannot all start. runc fails the fork (EAGAIN); gVisor
-        # reports ENOMEM and may take the whole sandbox down, which ends the step.
         res = await sh(client, sid, "for i in $(seq 1 200); do sleep 30 & done; echo started", 8)
         refused = ("Cannot fork", "Resource temporarily unavailable", "Cannot allocate memory")
         assert res.killed or any(m in res.output for m in refused), res.output[-500:]
@@ -488,8 +451,6 @@ async def test_memory_hog_is_killed(client: RunnerClient, open_snapshot: str) ->
 async def test_shell_tool_limits_kill_ends_the_step_sandbox(
     client: RunnerClient, open_snapshot: str
 ) -> None:
-    """T13 through the real runner: a limits kill or timeout is tool output, the step's
-    sandbox stays dead (D5), and `end` removes the container."""
     from ahoy.tools.shell import FAIL_ENDED, NOTE_KILLED, NOTE_TIMED_OUT, StepSandbox, run_shell
 
     box = StepSandbox(client, uuid4(), open_snapshot, "auto")
@@ -606,7 +567,7 @@ async def test_startup_cleanup_only_touches_its_own_instance(
         "AHOY_SANDBOX_IMAGE": IMAGE,
         "AHOY_RUNNER_INSTANCE": "cleanup-test-a",
     }
-    async with step(client, open_snapshot, "safe") as sid:  # the session runner's live step
+    async with step(client, open_snapshot, "safe") as sid:
         proc = subprocess.Popen([sys.executable, "-m", "ahoy.runner.server"], env=env)
         try:
             deadline = time.monotonic() + 60
@@ -648,7 +609,7 @@ async def test_second_runner_on_a_live_socket_is_refused(
         )
         assert done.returncode != 0
         assert "another runner" in done.stderr
-        assert len(_containers(sid)) == 1  # it never ran its cleanup
+        assert len(_containers(sid)) == 1
         assert (await client.run(sid, argv=["true"])).exit_code == 0
 
 
@@ -711,7 +672,7 @@ async def test_end_during_start_leaves_no_container(
     if isinstance(start_result, RunnerError):
         assert start_result.code == "step_sandbox_ended"
     else:
-        assert start_result is None  # the start won the lock; the end then removed it
+        assert start_result is None
     assert _containers(sid) == []
     with pytest.raises(RunnerError) as err:
         await client.run(sid, argv=["true"])

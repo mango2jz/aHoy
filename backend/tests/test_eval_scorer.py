@@ -1,5 +1,3 @@
-"""The eval scorer (T16) on canned model outputs. Never calls a model."""
-
 import asyncio
 import json
 from datetime import UTC, datetime
@@ -120,12 +118,12 @@ def test_tool_turn_is_not_an_answer(snapshot: Path) -> None:
 @pytest.mark.parametrize(
     "ref",
     [
-        ("src/missing.ts", 1, 2),  # missing file
-        ("src/app.ts", 5, 11),  # past the last line
-        ("src/app.ts", 0, 3),  # lines start at 1
-        ("src/app.ts", 4, 3),  # reversed
-        ("config/dev.pem", 1, 1),  # denylisted
-        ("../etc/passwd", 1, 1),  # escapes the snapshot
+        ("src/missing.ts", 1, 2),
+        ("src/app.ts", 5, 11),
+        ("src/app.ts", 0, 3),
+        ("src/app.ts", 4, 3),
+        ("config/dev.pem", 1, 1),
+        ("../etc/passwd", 1, 1),
     ],
 )
 def test_bad_code_ref(snapshot: Path, ref: tuple[str, int, int]) -> None:

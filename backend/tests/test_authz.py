@@ -1,9 +1,3 @@
-"""T22: authorize(), load_session() and the repo-access cache (SPEC -> Authorization, D14).
-
-Runs against mock GitHub: alice and bob can read the private fixture/demo (7001), mallory
-cannot. Spies count the GitHub calls so "no GitHub call before 404" is checked, not assumed.
-"""
-
 import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -26,7 +20,7 @@ from ahoy.harness.schemas import Session, User
 from ahoy.store import auth as auth_store
 from conftest import MakeDocSession, MakeSession, SameSession, SignUp
 
-DEMO = 7001  # private, alice + bob
+DEMO = 7001
 PUBLIC = 7002
 READS = (Action.VIEW, Action.READ_FILES, Action.SUBSCRIBE)
 WRITES = (Action.STEER, Action.ALLOW_BLOCKED, Action.TOGGLE_SHARE, Action.DELETE)
@@ -44,8 +38,6 @@ class Clock:
 
 
 class Spy:
-    """Counts can_read_repo / can_mint_for calls on a MockGitHub (and can make them fail)."""
-
     def __init__(self, gh: MockGitHub) -> None:
         self.read = 0
         self.mint = 0
@@ -114,9 +106,6 @@ async def env(db: AsyncSession, sign_up: SignUp) -> Env:
     return e
 
 
-# --- the table ------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("action", list(Action))
 async def test_owner_allowed_for_every_action(
     env: Env, make_session: MakeSession, action: Action
@@ -139,7 +128,7 @@ async def test_shared_viewer_write_403_after_access_check(
 ) -> None:
     session = await make_session(env.users["alice"], shared=True)
     assert await env.status("bob", session, action) == 403
-    assert env.spy.calls == 2  # access first, so the 403 never reveals a hidden session
+    assert env.spy.calls == 2
 
 
 @pytest.mark.parametrize("action", list(Action))
@@ -165,7 +154,7 @@ async def test_shared_public_repo_visible_to_any_signed_in_user(
 ) -> None:
     session = await make_session(env.users["alice"], repo_id=PUBLIC, shared=True)
     assert await env.status("mallory", session) == 200
-    env.gh.remove_from_installation(PUBLIC)  # part 2 still hides it
+    env.gh.remove_from_installation(PUBLIC)
     env.cache.invalidate(PUBLIC)
     assert await env.status("mallory", session) == 404
 
@@ -180,8 +169,6 @@ async def test_missing_session_404(env: Env) -> None:
 async def test_check_repo_access_shares_the_session_cache_entry(
     env: Env, make_session: MakeSession
 ) -> None:
-    """Session creation asks by (repo, installation) before a session exists; a later
-    load_session for that repo reuses the same cached answer."""
     alice, mallory = env.users["alice"], env.users["mallory"]
     assert await authz.check_repo_access(env.auth, env.db, alice, DEMO, INSTALLATION_ID)
     assert env.spy.calls == 2
@@ -193,8 +180,6 @@ async def test_check_repo_access_shares_the_session_cache_entry(
 async def test_check_repo_access_without_github_token_is_false_without_asking(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A user with no usable GitHub token (Google-only, or GitHub needs reconnecting) has no
-    repo access: False, no GitHub call, nothing cached (Phase 9, spec/auth.md)."""
 
     async def no_token(*_: Any) -> None:
         return None
@@ -216,10 +201,7 @@ async def test_owner_losing_access_hides_but_can_delete(
     assert await env.status("alice", session, Action.DELETE) == 200
     env.gh.restore_access("alice", DEMO)
     env.cache.invalidate_user(env.users["alice"].id)
-    assert await env.status("alice", session) == 200  # reappears
-
-
-# --- document sessions (T46) ---------------------------------------------------------
+    assert await env.status("alice", session) == 200
 
 
 @pytest.mark.parametrize("action", [a for a in Action if a is not Action.ALLOW_BLOCKED])
@@ -256,8 +238,6 @@ async def test_document_non_owner_404_without_github(
 async def test_document_shared_flag_never_lets_others_in(
     env: Env, make_doc_session: MakeDocSession, action: Action
 ) -> None:
-    """The schema and the DB refuse a shared document session; authorize() must not rely
-    on that, so it is handed one built without validation."""
     session = await make_doc_session(env.users["alice"])
     forged = session.model_copy(update={"shared": True})
     with pytest.raises(HTTPException) as info:
@@ -273,7 +253,7 @@ async def test_document_owner_never_loses_access_through_github(
     env.spy.error = GitHubRateLimitedError("rate limited", status=403, retry_after=60)
     for action in (*READS, Action.STEER, Action.TOGGLE_SHARE, Action.DELETE):
         assert await env.status("alice", session, action) == 200
-    env.auth.access = None  # no cache needed either
+    env.auth.access = None
     assert await env.status("alice", session) == 200
     assert env.spy.calls == 0
 
@@ -281,8 +261,6 @@ async def test_document_owner_never_loses_access_through_github(
 async def test_document_sse_recheck_needs_no_github(
     env: Env, make_doc_session: MakeDocSession
 ) -> None:
-    """The SSE stream re-checks with `fresh=True`: the owner keeps the stream with no GitHub
-    call; anyone else is refused."""
     session = await make_doc_session(env.users["alice"])
     loaded = await env.load("alice", session, Action.SUBSCRIBE, fresh=True)
     assert loaded.id == session.id
@@ -295,8 +273,6 @@ async def test_document_sse_recheck_needs_no_github(
 async def test_document_has_repo_access_is_ownership(
     env: Env, make_doc_session: MakeDocSession
 ) -> None:
-    """Session lists (`GET /api/sessions`, inaccessible sessions) ask has_repo_access per
-    session: a document session is the owner's, with no GitHub call."""
     session = await make_doc_session(env.users["alice"])
     assert await authz.has_repo_access(env.auth, env.db, env.users["alice"], session)
     assert not await authz.has_repo_access(env.auth, env.db, env.users["bob"], session)
@@ -321,7 +297,7 @@ async def test_authorize_without_cache_503(env: Env, make_session: MakeSession) 
 
 async def test_refused_token_401_clears_cookie(env: Env, make_session: MakeSession) -> None:
     session = await make_session(env.users["alice"], shared=True)
-    await auth_store.delete_user_auth(env.db, env.users["bob"].id)  # tokens gone
+    await auth_store.delete_user_auth(env.db, env.users["bob"].id)
     with pytest.raises(HTTPException) as info:
         await env.load("bob", session)
     assert info.value.status_code == 401
@@ -338,14 +314,11 @@ async def test_github_down_during_refresh_503_keeps_cookie(
         raise GitHubHTTPError("down", status=502)
 
     env.gh.refresh = down  # type: ignore[method-assign]
-    env.clock.advance(8 * 3600 - 60)  # access token near expiry: refresh needed
+    env.clock.advance(8 * 3600 - 60)
     with pytest.raises(HTTPException) as info:
         await env.load("bob", session)
     assert info.value.status_code == 503
     assert "set-cookie" not in (info.value.headers or {})
-
-
-# --- revocation (success criterion 9) -------------------------------------------------
 
 
 async def test_revocation_hidden_after_ttl_not_before(env: Env, make_session: MakeSession) -> None:
@@ -353,7 +326,7 @@ async def test_revocation_hidden_after_ttl_not_before(env: Env, make_session: Ma
     assert await env.status("bob", session) == 200
     env.gh.revoke_access("bob", DEMO)
     env.clock.advance(299)
-    assert await env.status("bob", session) == 200  # cached
+    assert await env.status("bob", session) == 200
     env.clock.advance(1)
     assert await env.status("bob", session) == 404
 
@@ -368,7 +341,7 @@ async def test_revocation_by_installation_removal_after_ttl(
     env.clock.advance(301)
     assert await env.status("bob", session) == 404
     env.gh.add_to_installation(DEMO)
-    env.clock.advance(301)  # the "no" was cached too
+    env.clock.advance(301)
     assert await env.status("bob", session) == 200
 
 
@@ -381,7 +354,7 @@ async def test_fresh_sees_revocation_and_refreshes_entry(
     with pytest.raises(HTTPException) as info:
         await env.load("bob", session, fresh=True)
     assert info.value.status_code == 404
-    assert await env.status("bob", session) == 404  # the refreshed entry is used
+    assert await env.status("bob", session) == 404
 
 
 async def test_invalidate_repo_is_immediate(env: Env, make_session: MakeSession) -> None:
@@ -408,11 +381,9 @@ async def test_invalidate_user_drops_only_that_user(env: Env, make_session: Make
 async def test_invalidate_user_runs_each_registered_callback_once(
     env: Env, make_session: MakeSession
 ) -> None:
-    """Callbacks (the repo-list cache) hear about every user invalidation, once each, even if
-    registered twice, and the user's access entries are still dropped."""
     seen: list[object] = []
     env.cache.register_user_invalidation(seen.append)
-    env.cache.register_user_invalidation(seen.append)  # same callback again: not added twice
+    env.cache.register_user_invalidation(seen.append)
     await env.load("alice", await make_session(env.users["alice"]))
     assert len(env.cache) == 1
     env.cache.invalidate_user(env.users["alice"].id)
@@ -437,14 +408,11 @@ async def test_invalidate_installation_drops_only_that_installation(
     assert len(env.cache) == 0
 
 
-# --- the cache ------------------------------------------------------------------------
-
-
 async def test_cache_key_includes_installation(env: Env, make_session: MakeSession) -> None:
     good = await make_session(env.users["alice"])
     other = await make_session(env.users["alice"], installation_id=INSTALLATION_ID + 1)
     assert await env.status("alice", good) == 200
-    assert await env.status("alice", other) == 404  # that installation cannot mint
+    assert await env.status("alice", other) == 404
     assert await env.status("alice", good) == 200
 
 
@@ -454,9 +422,9 @@ async def test_hits_and_misses_count_github_calls(env: Env, make_session: MakeSe
     await env.load("bob", session)
     assert (env.spy.read, env.spy.mint) == (1, 1)
     assert await env.status("mallory", session) == 404
-    assert (env.spy.read, env.spy.mint) == (2, 1)  # no user access: mint not asked
+    assert (env.spy.read, env.spy.mint) == (2, 1)
     assert await env.status("mallory", session) == 404
-    assert env.spy.read == 2  # "no" is cached
+    assert env.spy.read == 2
 
 
 @pytest.mark.parametrize(
@@ -478,8 +446,6 @@ async def test_github_errors_503_and_not_cached(
 
 
 class Gate:
-    """A GitHub stand-in whose answers wait for `release`."""
-
     def __init__(self) -> None:
         self.release = asyncio.Event()
         self.calls = 0
@@ -545,8 +511,6 @@ async def test_failed_check_with_no_waiters_is_marked_seen() -> None:
 
 
 class Stepped:
-    """A GitHub stand-in: call i answers `answers[i]` once `events[i]` is set."""
-
     def __init__(self, *answers: bool) -> None:
         self.answers = answers
         self.events: list[asyncio.Event] = []
@@ -573,15 +537,14 @@ async def test_invalidation_during_check_wins() -> None:
     key = (user, DEMO, INSTALLATION_ID)
     old = asyncio.ensure_future(cache.check(key, TOKEN))
     await _settle()
-    cache.invalidate_user(user)  # e.g. a webhook while GitHub is answering
-    new = asyncio.ensure_future(cache.check(key, TOKEN))  # starts its own check
+    cache.invalidate_user(user)
+    new = asyncio.ensure_future(cache.check(key, TOKEN))
     await _settle()
     assert len(gate.events) == 2
     gate.events[1].set()
     assert await new is False
     gate.events[0].set()
     assert await old is True
-    # `old` was asked before the invalidation: its "yes" must not be stored.
     assert cache.cached(key) is False
     assert not cache._inflight and not cache._pending and not cache._stamp
 
@@ -594,7 +557,7 @@ async def test_answer_asked_before_invalidation_is_not_stored() -> None:
     await _settle()
     cache.invalidate(DEMO)
     gate.events[0].set()
-    assert await old is True  # the caller still gets GitHub's answer
+    assert await old is True
     assert cache.cached(key) is None
 
 
@@ -604,7 +567,7 @@ async def test_older_normal_check_never_overwrites_fresh() -> None:
     key = (uuid4(), DEMO, INSTALLATION_ID)
     normal = asyncio.ensure_future(cache.check(key, TOKEN))
     await _settle()
-    fresh = asyncio.ensure_future(cache.check(key, TOKEN, fresh=True))  # SSE re-check
+    fresh = asyncio.ensure_future(cache.check(key, TOKEN, fresh=True))
     await _settle()
     gate.events[1].set()
     assert await fresh is False
@@ -636,14 +599,14 @@ async def test_entries_expire_and_are_bounded() -> None:
     for key in keys:
         await cache.check(key, TOKEN)
     assert len(cache) == 3
-    assert cache.cached(keys[0]) is None  # oldest dropped
+    assert cache.cached(keys[0]) is None
     assert cache.cached(keys[4]) is True
-    await cache.check(keys[2], TOKEN, fresh=True)  # refreshed: now the newest
+    await cache.check(keys[2], TOKEN, fresh=True)
     await cache.check(keys[0], TOKEN)
     assert cache.cached(keys[2]) is True
     assert cache.cached(keys[3]) is None
     clock.advance(300)
-    assert cache.cached(keys[2]) is None  # expired, and dropped on read
+    assert cache.cached(keys[2]) is None
     assert len(cache) == 2
 
 

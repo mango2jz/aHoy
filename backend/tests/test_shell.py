@@ -1,5 +1,3 @@
-"""Shell tool (T13): gate decisions to the runner, output caps, failures as tool output."""
-
 import asyncio
 import tempfile
 from pathlib import Path
@@ -53,8 +51,6 @@ def result(output: str = "ok\n", **over: Any) -> RunResult:
 
 
 class FakeClient:
-    """Records every call; returns `results` in order, or raises the configured errors."""
-
     def __init__(
         self,
         results: list[RunResult] | None = None,
@@ -104,9 +100,6 @@ def decide(cmd: str, mode: CommandMode, pre: frozenset[str] = frozenset()) -> De
     return check(cmd, mode, Policy(), pre)
 
 
-# --- argv vs shell_cmd -------------------------------------------------------------------
-
-
 async def test_safe_runs_argv_and_starts_once() -> None:
     client = FakeClient()
     box = sandbox(client)
@@ -145,9 +138,6 @@ async def test_read_only_never_reaches_the_runner() -> None:
     assert out.output == FAIL_READ_ONLY and client.calls == []
 
 
-# --- results and failures (D3) -------------------------------------------------------------
-
-
 async def test_success_keeps_exit_code_and_output() -> None:
     client = FakeClient([result("a\nb\n", exit_code=2)])
     out = await run_shell(sandbox(client), decide("ls", "safe"))
@@ -175,8 +165,8 @@ async def test_run_errors_become_tool_output(exc: RunnerError, text: str) -> Non
     box = sandbox(client)
     out = await run_shell(box, decide("ls", "safe"))
     assert out.output.startswith(text) and out.exit_code is None and not out.ran
-    assert "secret" not in out.output  # the runner's message never reaches the model
-    assert box.needs_end  # the container was started: end_step is still due
+    assert "secret" not in out.output
+    assert box.needs_end
 
 
 async def test_start_failure_is_tool_output_and_needs_no_end() -> None:
@@ -184,7 +174,7 @@ async def test_start_failure_is_tool_output_and_needs_no_end() -> None:
     box = sandbox(client)
     out = await run_shell(box, decide("ls", "safe"))
     assert out.output.startswith("shell failed: sandbox error (sandbox_failed)")
-    again = await run_shell(box, decide("ls", "safe"))  # no second start for this step
+    again = await run_shell(box, decide("ls", "safe"))
     assert again.output == FAIL_UNAVAILABLE
     assert client.ops() == ["start_step"]
     assert not box.needs_end
@@ -206,7 +196,7 @@ async def test_timeout_or_kill_ends_the_sandbox_for_the_step(
     assert "30 s" in NOTE_TIMED_OUT
     later = await run_shell(box, decide("ls", "safe"))
     assert later.output == FAIL_ENDED
-    assert client.ops() == ["start_step", "run"]  # D5: no call to a dead sandbox
+    assert client.ops() == ["start_step", "run"]
 
 
 async def test_client_side_deadline_never_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -218,7 +208,7 @@ async def test_client_side_deadline_never_hangs(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(shell, "RUN_DEADLINE_S", 0.05)
     client = Hanging()
     box = sandbox(client)
-    out = await asyncio.wait_for(run_shell(box, decide("ls", "safe")), 5)  # fail, never hang
+    out = await asyncio.wait_for(run_shell(box, decide("ls", "safe")), 5)
     assert out.output == FAIL_NO_ANSWER
     assert box.dead and box.needs_end
     await box.end()
@@ -233,12 +223,12 @@ async def test_runner_timeout_is_an_unknown_outcome(where: str) -> None:
     out = await run_shell(box, decide("ls", "safe"))
     assert (out.output, out.exit_code, out.ran) == (FAIL_NO_ANSWER, None, False)
     later = await run_shell(box, decide("ls", "safe"))
-    assert later.output == FAIL_ENDED  # D5: the step's sandbox is given up
+    assert later.output == FAIL_ENDED
     calls = client.ops()
     assert calls == (["start_step"] if where == "start" else ["start_step", "run"])
     assert box.needs_end
     await box.end()
-    assert client.ops() == [*calls, "end_step"]  # a container may exist: always ended
+    assert client.ops() == [*calls, "end_step"]
 
 
 async def test_unavailable_on_start_is_definitely_not_started() -> None:
@@ -251,11 +241,7 @@ async def test_unavailable_on_start_is_definitely_not_started() -> None:
 
 
 def test_run_deadline_is_above_the_runner_timeout() -> None:
-    # runner_client allows the command timeout plus 30 s; ours must not cut it short.
     assert SHELL_TIMEOUT_S + 30 < shell.RUN_DEADLINE_S <= SHELL_TIMEOUT_S + 60
-
-
-# --- end_step ------------------------------------------------------------------------------
 
 
 async def test_end_is_sent_once_and_its_failure_is_swallowed(
@@ -267,7 +253,7 @@ async def test_end_is_sent_once_and_its_failure_is_swallowed(
     await box.end()
     await box.end()
     assert client.ops() == ["start_step", "run", "end_step"]
-    assert "README" not in caplog.text  # command text never logged
+    assert "README" not in caplog.text
 
 
 async def test_cancel_during_start_still_ends() -> None:
@@ -286,24 +272,21 @@ async def test_cancel_during_start_still_ends() -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert box.needs_end  # outcome unknown: the runner's end_step cleans a half start
+    assert box.needs_end
     await box.end()
     assert client.ops() == ["start_step", "end_step"]
-
-
-# --- output caps ---------------------------------------------------------------------------
 
 
 def test_model_output_caps_lines_with_a_marker() -> None:
     text = "".join(f"line {i}\n" for i in range(1, 1001))
     out = model_output(text)
-    assert "line 299\n" in out and "line 300" not in out  # the marker is line 300
+    assert "line 299\n" in out and "line 300" not in out
     assert len(out.splitlines()) == MODEL_MAX_LINES
     assert "[output truncated: 1000 lines" in out
 
 
 def test_model_output_caps_bytes_with_a_marker() -> None:
-    text = "é" * 40_000  # one line, 80 KB of UTF-8
+    text = "é" * 40_000
     out = model_output(text)
     assert len(out.encode()) <= MODEL_MAX_BYTES
     assert out.endswith("KB]") and "[output truncated" in out
@@ -325,16 +308,13 @@ async def test_stored_output_is_at_most_1_mb_and_marked() -> None:
 def test_non_utf8_and_nul_are_made_storable() -> None:
     text = clean_text("a\x00b\ud800c�")
     assert "\x00" not in text
-    text.encode("utf-8")  # no lone surrogate left
+    text.encode("utf-8")
 
 
 def test_clean_args_reaches_nested_strings() -> None:
     args = {"command": "ls\x00", "k\x00": ["a\ud800", {"n": 1, "s": "\x00"}], "b": True}
     out = clean_args(args)
     assert out == {"command": "ls�", "k�": ["a?", {"n": 1, "s": "�"}], "b": True}
-
-
-# --- mock provider trigger -----------------------------------------------------------------
 
 
 def test_demo_script_default_is_unchanged() -> None:
@@ -349,9 +329,6 @@ def test_demo_script_shell_trigger() -> None:
     call = script[1]
     assert isinstance(call, ToolTurn)
     assert call.args == {"command": "git log --oneline"} and call.why
-
-
-# --- review follow-ups -----------------------------------------------------------------------
 
 
 def _within_cap(text: str) -> bool:
@@ -369,7 +346,7 @@ def test_model_copy_keeps_the_timeout_note_of_a_long_output() -> None:
 
 
 def test_model_copy_keeps_the_notes_of_a_huge_multibyte_line() -> None:
-    stored = shell.stored_output(result("é" * 1_500_000, truncated=True, killed=True))  # 3 MB
+    stored = shell.stored_output(result("é" * 1_500_000, truncated=True, killed=True))
     assert len(stored.encode()) <= STORED_MAX_BYTES
     seen = model_output(stored)
     assert seen.endswith(f"{NOTE_STORED_CAP}\n{NOTE_KILLED}") and "[output truncated" in seen
@@ -377,14 +354,14 @@ def test_model_copy_keeps_the_notes_of_a_huge_multibyte_line() -> None:
 
 
 async def test_a_dropped_connection_after_sending_still_ends_the_sandbox() -> None:
-    path = Path(tempfile.mkdtemp(prefix="ahoy-sh-", dir="/tmp")) / "r.sock"  # short path
+    path = Path(tempfile.mkdtemp(prefix="ahoy-sh-", dir="/tmp")) / "r.sock"
     seen: list[str] = []
 
     async def runner(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         line = (await reader.readline()).decode()
         op = line.split('"op":"', 1)[1].split('"', 1)[0]
         seen.append(op)
-        if op != "run":  # start_step and end_step answer ok; run hangs up
+        if op != "run":
             writer.write(b'{"ok": true}\n')
             await writer.drain()
         writer.close()
@@ -425,14 +402,14 @@ async def test_a_second_cancel_does_not_stop_end_step() -> None:
 
     task = asyncio.create_task(step())
     await asyncio.sleep(0)
-    task.cancel()  # first cancel: the finally starts end_step
+    task.cancel()
     await in_flight.wait()
-    task.cancel()  # second cancel while end_step is in flight
+    task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert len(shell._ending) == 1  # the in-flight end is still referenced
+    assert len(shell._ending) == 1
     release.set()
     for _ in range(10):
         await asyncio.sleep(0)
     assert client.ops() == ["start_step", "run", "end_step", "end_done"]
-    assert not shell._ending  # and released once done
+    assert not shell._ending

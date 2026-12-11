@@ -1,5 +1,3 @@
-"""Google OIDC token verification and provider-bound pre-auth behavior."""
-
 import base64
 import json
 import time

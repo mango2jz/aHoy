@@ -1,25 +1,3 @@
-"""Shared test setup.
-
-- AHOY_ENV=test for the whole run (Settings defaults to prod, which needs an https origin).
-- The test database: once per run, connected as ahoy_owner through TEST_MIGRATION_DATABASE_URL,
-  create a database of its own and migrate it to head. Its name is the configured `*_test`
-  name plus the pid (`ahoy_test_<pid>`), or AHOY_TEST_DB_NAME. That keeps concurrent runs on
-  one machine apart; pids are unique only within one pid namespace, so containers or
-  machines sharing a Postgres server must each set their own AHOY_TEST_DB_NAME (the stale
-  cleanup below would otherwise drop another host's live database). It is dropped at the
-  end of the run, and leftovers whose pid is not alive on this host are dropped at the start
-  (both best effort). See .env.example. Each DB test then gets `db`, an ahoy_app
-  AsyncSession (TEST_DATABASE_URL, same server, run database) inside an outer transaction
-  that is rolled back afterwards.
-  The session joins it with SAVEPOINTs, so code under test may commit and roll back freely.
-- DB tests are marked `db` (use `pytestmark = pytest.mark.db`). If Postgres is unreachable
-  they skip with the reason, unless AHOY_REQUIRE_DB=1 (CI), which makes that an error.
-  Other tests never connect.
-- `SameSession` hands the test's one session to code that opens its own (AuthState's
-  sessionmaker). `sign_up` and `make_session` create mock-GitHub users (with stored tokens)
-  and sessions on the mock repos.
-"""
-
 import asyncio
 import inspect
 import itertools
@@ -48,10 +26,8 @@ from ahoy.store.models import SessionRow
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
-# docker-compose.yml dev defaults. CI overrides both variables.
 DEFAULT_MIGRATION_URL = "postgresql+asyncpg://ahoy_owner:ahoy_owner_dev@127.0.0.1:5432/ahoy_test"
 DEFAULT_APP_URL = "postgresql+asyncpg://ahoy_app:ahoy_app_dev@127.0.0.1:5432/ahoy_test"
-# Drop/create run from this database; PUBLIC may connect to it on a stock server.
 MAINTENANCE_DB = "postgres"
 CONNECT_TIMEOUT_S = 3
 _TARGET_QUERY_KEYS = frozenset({"database", "dbname", "host", "port", "user", "dsn"})
@@ -78,8 +54,6 @@ def _test_urls() -> tuple[URL, URL]:
         async_url(os.environ.get("TEST_MIGRATION_DATABASE_URL", DEFAULT_MIGRATION_URL))
     )
     app = make_url(async_url(os.environ.get("TEST_DATABASE_URL", DEFAULT_APP_URL)))
-    # asyncpg takes query parameters as connect arguments, so ?database=, ?host= and the like
-    # would point the run somewhere else than the checks below see.
     for url in (owner, app):
         overrides = sorted(set(url.query) & _TARGET_QUERY_KEYS)
         if overrides:
@@ -91,7 +65,6 @@ def _test_urls() -> tuple[URL, URL]:
             "TEST_DATABASE_URL and TEST_MIGRATION_DATABASE_URL name different servers"
         )
     name = owner.database or ""
-    # The database is dropped: refuse anything that is not clearly a test database.
     if not name.endswith("_test"):
         raise pytest.UsageError(
             f"TEST_MIGRATION_DATABASE_URL must name a *_test database: {name!r}"
@@ -111,9 +84,7 @@ _RUN_DB_NAME = re.compile(r"[a-z0-9_]+_test(_[0-9]+)?")
 
 
 def _run_db_name(base: str) -> str:
-    """This run's database: AHOY_TEST_DB_NAME, else `<base>_<pid>`."""
     name = os.environ.get("AHOY_TEST_DB_NAME") or f"{base}_{os.getpid()}"
-    # It is dropped: refuse anything that is not clearly a test database.
     if not _RUN_DB_NAME.fullmatch(name):
         raise pytest.UsageError(f"AHOY_TEST_DB_NAME must look like *_test or *_test_<n>: {name!r}")
     return name
@@ -121,13 +92,13 @@ def _run_db_name(base: str) -> str:
 
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
-        return True  # never signal a process group; treat as in use
+        return True
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except OSError:
-        return True  # e.g. PermissionError: exists, owned by someone else
+        return True
     return True
 
 
@@ -141,7 +112,6 @@ def _maintenance_engine(owner: URL) -> Any:
 
 
 async def _drop_stale(conn: Any, base: str) -> None:
-    """Drop `<base>_<pid>` databases of runs that are gone (pids on this host). Best effort."""
     rows = await conn.execute(text("SELECT datname FROM pg_database"))
     pattern = re.compile(re.escape(base) + r"_([0-9]+)")
     for (datname,) in rows.all():
@@ -150,7 +120,7 @@ async def _drop_stale(conn: Any, base: str) -> None:
             continue
         try:
             await conn.execute(text(f"DROP DATABASE IF EXISTS {_quote(datname)} WITH (FORCE)"))
-        except Exception:  # another run may be dropping it too
+        except Exception:
             await conn.rollback()
 
 
@@ -171,7 +141,7 @@ async def _recreate(owner: URL, base: str) -> None:
         async with engine.connect() as conn:
             try:
                 await _drop_stale(conn, base)
-            except Exception:  # cleanup must never block the run
+            except Exception:
                 await conn.rollback()
             await conn.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
             await conn.execute(text(f"CREATE DATABASE {name}"))
@@ -179,7 +149,6 @@ async def _recreate(owner: URL, base: str) -> None:
             await conn.execute(text(f"GRANT CONNECT ON DATABASE {name} TO ahoy_app, ahoy_owner"))
     finally:
         await engine.dispose()
-    # Same as deploy/db/bootstrap.sh (already the default on Postgres 15+).
     engine = create_async_engine(owner, poolclass=NullPool)
     try:
         async with engine.begin() as conn:
@@ -191,7 +160,6 @@ async def _recreate(owner: URL, base: str) -> None:
 def _migrate(owner: URL) -> None:
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.attributes["configure_logger"] = False
-    # ConfigParser interpolates %, so escape it in the password.
     cfg.set_main_option(
         "sqlalchemy.url", owner.render_as_string(hide_password=False).replace("%", "%%")
     )
@@ -204,7 +172,6 @@ def _unreachable(exc: BaseException) -> bool:
 
 @pytest.fixture(scope="session")
 def test_database() -> Iterator[URL]:
-    """Create and migrate this run's test database; yields the ahoy_app URL. Dropped after."""
     owner, app = _test_urls()
     base = owner.database or ""
     name = _run_db_name(base)
@@ -227,13 +194,12 @@ def test_database() -> Iterator[URL]:
     finally:
         try:
             asyncio.run(_drop(owner))
-        except Exception as exc:  # best effort: the next run's stale cleanup retries
+        except Exception as exc:
             print(f"could not drop test database {name}: {exc!r}")
 
 
 @pytest.fixture
 async def db(test_database: URL) -> AsyncIterator[AsyncSession]:
-    """An ahoy_app session in an outer transaction that is rolled back after the test."""
     engine = make_engine(test_database, poolclass=NullPool)
     try:
         async with engine.connect() as conn:
@@ -252,7 +218,6 @@ async def db(test_database: URL) -> AsyncIterator[AsyncSession]:
 
 @pytest.fixture
 def make_user(db: AsyncSession) -> Callable[[], Awaitable[UUID]]:
-    """Insert a users row (ahoy_app may) and return its id. Not committed past the test."""
     counter = itertools.count(1)
 
     async def make() -> UUID:
@@ -271,9 +236,6 @@ def make_user(db: AsyncSession) -> Callable[[], Awaitable[UUID]]:
 
 
 class SameSession:
-    """A sessionmaker stand-in that hands out the test's one (rolled-back) session and
-    leaves closing it to the `db` fixture."""
-
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
@@ -295,8 +257,6 @@ MakeSession = Callable[..., Awaitable[Session]]
 
 
 class GitHubCalls:
-    """Counts every call to the app's mock GitHub (one object is user and app client)."""
-
     def __init__(self, app: Any) -> None:
         self.names: list[str] = []
         gh = app.state.github_user
@@ -317,7 +277,6 @@ class GitHubCalls:
 
 @pytest.fixture
 def sign_up(db: AsyncSession) -> SignUp:
-    """Sign a mock-GitHub user (alice, bob, mallory) up: user row plus stored tokens."""
 
     async def make(auth: AuthState, name: str) -> User:
         gh = cast(MockGitHub, auth.github)
@@ -332,7 +291,6 @@ def sign_up(db: AsyncSession) -> SignUp:
 
 @pytest.fixture
 def make_session(db: AsyncSession) -> MakeSession:
-    """Create a ready session owned by `owner` on a mock repo (default: private fixture/demo)."""
 
     async def make(
         owner: User,
@@ -369,8 +327,6 @@ MakeDocSession = Callable[[User], Awaitable[Session]]
 
 @pytest.fixture
 def make_doc_session(db: AsyncSession) -> MakeDocSession:
-    """Create a ready document session (web_url, no repo fields) owned by `owner`. No
-    documents row: authorization needs only the session."""
 
     async def make(owner: User) -> Session:
         session, _root = await repo.create_session(

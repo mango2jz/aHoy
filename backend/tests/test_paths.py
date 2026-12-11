@@ -6,7 +6,6 @@ from ahoy.sandbox.paths import PathError, Snapshot, is_denylisted, resolve
 
 
 def build_repo(tmp_path: Path) -> Snapshot:
-    """A snapshot with planted symlinks; `outside/` holds files that must never be reached."""
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.txt").write_text("TOPSECRET outside\n")
@@ -31,7 +30,6 @@ def build_repo(tmp_path: Path) -> Snapshot:
     return Snapshot(repo)
 
 
-# (path, expected reason). The same table drives the tool tests in test_tools_fs.py.
 ESCAPES: list[tuple[str, str]] = [
     ("inner_link_out", "symlink_escape"),
     ("etc_dir/passwd", "symlink_escape"),
@@ -57,8 +55,8 @@ ESCAPES: list[tuple[str, str]] = [
     ("src/.GIT/HEAD", "git_dir"),
     (".git", "git_dir"),
     ("gitlink", "git_dir"),
-    ("src/\udcff.py", "invalid"),  # lone surrogate: not UTF-8
-    ("a" * 300, "invalid"),  # ENAMETOOLONG must surface as PathError, not OSError
+    ("src/\udcff.py", "invalid"),
+    ("a" * 300, "invalid"),
 ]
 
 ALLOWED: list[tuple[str, str]] = [

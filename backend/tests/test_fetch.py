@@ -1,7 +1,3 @@
-"""The SSRF-safe fetcher (spec/sources.md -> Fetching a URL, Tests -> Fetcher). No real network:
-every request goes to a recording mock transport, and every test asserts none of them went to
-a non-global address."""
-
 from __future__ import annotations
 
 import asyncio
@@ -40,8 +36,6 @@ def settings(**kw: Any) -> Settings:
 
 
 class Resolver:
-    """host -> addresses; a list of answers is returned one per call (DNS rebinding)."""
-
     def __init__(self, answers: dict[str, list[str] | list[list[str]]]) -> None:
         self.answers = answers
         self.calls: list[str] = []
@@ -67,13 +61,11 @@ class Recorder(httpx.MockTransport):
 
     def assert_all_public(self) -> None:
         for request in self.requests:
-            ip = ipaddress.ip_address(request.url.host)  # always an IP literal, never a name
+            ip = ipaddress.ip_address(request.url.host)
             assert ip.is_global and not ip.is_multicast
 
 
 class Body(httpx.AsyncByteStream):
-    """A body streamed in network-sized chunks (`content=` would be pre-read by httpx)."""
-
     def __init__(self, data: bytes, chunk: int = 16 * 1024) -> None:
         self.data, self.chunk = data, chunk
 
@@ -113,9 +105,6 @@ async def refused(url: str, answers: list[str], reason: str = "url_not_public") 
     assert transport.requests == []
     assert "example" not in str(result) and SECRET not in str(result)
     assert result.__suppress_context__
-
-
-# --- Success path, pinning, headers -----------------------------------------------------
 
 
 async def test_fetch_html_pins_ip_with_host_and_sni() -> None:
@@ -158,9 +147,6 @@ async def test_public_ipv4_mapped_connects_to_unwrapped_ipv4() -> None:
     assert transport.requests[0].url.host == PUBLIC
 
 
-# --- Refused address classes ------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "address",
     [
@@ -168,10 +154,10 @@ async def test_public_ipv4_mapped_connects_to_unwrapped_ipv4() -> None:
         "172.16.0.1",
         "192.168.1.1",
         "127.0.0.1",
-        "169.254.169.254",  # cloud metadata
-        "100.64.0.1",  # carrier-grade NAT
-        "0.0.0.0",  # noqa: S104 - unspecified
-        "240.0.0.1",  # reserved
+        "169.254.169.254",
+        "100.64.0.1",
+        "0.0.0.0",  # noqa: S104
+        "240.0.0.1",
     ],
 )
 async def test_refuses_ipv4_non_global(address: str) -> None:
@@ -199,8 +185,6 @@ async def test_refuses_nat64(address: str) -> None:
 
 
 def test_nat64_sample_is_otherwise_global() -> None:
-    # Guards the NAT64 test: without the explicit refusal this address passes is_global.
-    # (2002::/16 is already non-global in Python 3.13's table; it is refused explicitly too.)
     assert ipaddress.ip_address("64:ff9b::5db8:d70e").is_global
 
 
@@ -229,7 +213,6 @@ async def test_refuses_mixed_public_and_private_resolution() -> None:
     ],
 )
 async def test_refuses_private_literal_hosts(url: str) -> None:
-    # 2130706433 is 127.0.0.1 in decimal: the resolver is what turns it into an address.
     result, transport = await run(url, Resolver({"2130706433": ["127.0.0.1"]}))
     assert isinstance(result, FetchError) and result.reason == "url_not_public"
     assert transport.requests == []
@@ -237,9 +220,6 @@ async def test_refuses_private_literal_hosts(url: str) -> None:
 
 async def test_refuses_empty_resolution() -> None:
     await refused("https://example.org/", [], reason="fetch_failed")
-
-
-# --- Scheme, port, userinfo -------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -270,11 +250,7 @@ async def test_explicit_default_ports_are_allowed() -> None:
     assert got.kind == "html" and transport.requests[0].url.scheme == "http"
 
 
-# --- Redirects --------------------------------------------------------------------------
-
-
 def redirects(chain: dict[str, str]) -> Callable[[httpx.Request], httpx.Response]:
-    """Redirect by request Host header; the last host serves HTML."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         target = chain.get(request.headers["host"])
@@ -327,7 +303,7 @@ async def test_relative_redirect_resolved_against_host_url() -> None:
     assert got.final_url == "https://a.example/next/doc?x=1"
     assert [r.headers["host"] for r in transport.requests] == ["a.example", "a.example"]
     assert str(transport.requests[1].url) == f"https://{PUBLIC}/next/doc?x=1"
-    assert resolver.calls == ["a.example", "a.example"]  # once per hop
+    assert resolver.calls == ["a.example", "a.example"]
 
 
 async def test_three_redirects_followed_fourth_refused() -> None:
@@ -348,12 +324,7 @@ async def test_redirect_loop_refused() -> None:
     assert isinstance(result, FetchError) and result.reason == "fetch_failed"
 
 
-# --- DNS rebinding, proxies -------------------------------------------------------------
-
-
 async def test_dns_rebinding_connects_to_first_checked_ip() -> None:
-    # First lookup public, any later one private: only one lookup per hop is made, and the
-    # connection goes to the checked IP, never re-resolved by the HTTP client.
     resolver = Resolver({"rebind.example": [[PUBLIC], ["127.0.0.1"]]})
     got, transport = await run("https://rebind.example/doc", resolver)
     assert got.kind == "html"
@@ -373,8 +344,6 @@ async def test_dns_rebinding_across_redirect_hop_rechecked() -> None:
 
 
 async def test_proxy_environment_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The default path: the fetcher builds its own transport (patched here to record, with
-    # no network) and the client must not mount an env proxy nor read .netrc.
     for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy"):
         monkeypatch.setenv(name, "http://proxy.invalid:3128")
     monkeypatch.setenv("NETRC", "/nonexistent")
@@ -402,14 +371,11 @@ async def test_proxy_environment_ignored(monkeypatch: pytest.MonkeyPatch) -> Non
     (client,) = clients
     assert client.trust_env is False and client.follow_redirects is False
     assert client.timeout.connect == 10.0
-    assert not client._mounts  # no proxy transport mounted from the environment
+    assert not client._mounts
     (req,) = recorder.requests
     assert req.url.host == PUBLIC and "proxy-authorization" not in req.headers
     assert "authorization" not in req.headers
     recorder.assert_all_public()
-
-
-# --- Size, time, type -------------------------------------------------------------------
 
 
 async def test_gzip_bomb_cut_at_20mb_decoded() -> None:
@@ -424,7 +390,6 @@ async def test_gzip_bomb_cut_at_20mb_decoded() -> None:
 
 
 def test_decoder_output_bounded_per_chunk() -> None:
-    # Without zlib's max_length a 64 KiB chunk of a bomb inflates to ~64 MB in one call.
     bomb = gzip.compress(b"\0" * (MAX_BYTES + 5 * 1024 * 1024))
     out = _Decoder("gzip").feed(bomb[:_CHUNK], 10)
     assert len(out) <= 10 + 2
@@ -482,7 +447,6 @@ async def test_slow_drip_hits_whole_fetch_timeout() -> None:
 
     loop = asyncio.get_running_loop()
     start = loop.time()
-    # The outer wait_for only stops a broken fetcher from hanging the suite.
     result, _ = await asyncio.wait_for(
         run(
             "https://example.org/",
@@ -523,7 +487,7 @@ async def test_xhtml_is_html() -> None:
         (HTML, "application/octet-stream"),
         (HTML, "text/plain"),
         (HTML, ""),
-        (b"\xff\xfe\xfa\x00binary", "text/html"),  # declared HTML, does not decode as text
+        (b"\xff\xfe\xfa\x00binary", "text/html"),
         (b"<html>\x00\x00</html>", "text/html"),
     ],
 )
@@ -556,9 +520,6 @@ async def test_transport_error_is_fetch_failed_without_url() -> None:
     assert result.__cause__ is None and result.__suppress_context__
 
 
-# --- arXiv ------------------------------------------------------------------------------
-
-
 async def test_arxiv_abs_rewritten_to_pdf() -> None:
     got, transport = await run(
         "https://arxiv.org/abs/2401.01234v2",
@@ -576,16 +537,13 @@ async def test_other_arxiv_paths_untouched() -> None:
     assert transport.requests[0].url.path == "/list/cs.AI/recent"
 
 
-# --- The URL never leaks ----------------------------------------------------------------
-
-
 async def test_url_absent_from_logs_and_errors(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     resolver = Resolver({"example.org": [PUBLIC], "internal.example": ["10.0.0.1"]})
     url = f"https://example.org/private/path?token={SECRET}"
     messages: list[str] = []
 
-    got, _ = await run(url, resolver)  # success
+    got, _ = await run(url, resolver)
     assert got.kind == "html"
     for handler in (
         redirects({"example.org": f"http://internal.example/x?token={SECRET}"}),
@@ -610,9 +568,6 @@ async def test_url_absent_from_logs_and_errors(caplog: pytest.LogCaptureFixture)
     assert logging.getLogger("httpcore").level == logging.WARNING
 
 
-# --- Mock path --------------------------------------------------------------------------
-
-
 async def test_mock_fetcher_serves_fixture_in_test() -> None:
     fetcher = make_fetcher(settings(), mock=True)
     assert isinstance(fetcher, MockFetcher)
@@ -628,7 +583,6 @@ async def test_mock_fetcher_still_refuses_bad_urls(url: str) -> None:
     with pytest.raises(FetchError) as info:
         await MockFetcher(settings())(url)
     assert info.value.reason == "url_not_public"
-    # No httpx exception (whose text may hold the URL) is chained to what callers see.
     assert info.value.__context__ is None and info.value.__cause__ is None
 
 

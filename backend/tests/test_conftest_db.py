@@ -1,6 +1,3 @@
-"""The test-database setup when Postgres is unreachable: skip by default, fail with
-AHOY_REQUIRE_DB=1. Runs one DB test in a child pytest against a closed port."""
-
 import os
 import subprocess
 import sys
@@ -75,7 +72,6 @@ APP = "postgresql+asyncpg://ahoy_app:x@127.0.0.1:5432/ahoy_test"
 def test_test_database_urls_are_checked(
     monkeypatch: pytest.MonkeyPatch, owner: str, app: str, message: str
 ) -> None:
-    # The conftest drops this database, so URLs that could aim elsewhere are refused.
     from conftest import _test_urls
 
     monkeypatch.setenv("TEST_MIGRATION_DATABASE_URL", owner)

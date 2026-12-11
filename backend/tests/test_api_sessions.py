@@ -1,9 +1,3 @@
-"""T23b: POST/GET /api/sessions and background preparation (SPEC -> Creating a session).
-
-Runs against mock GitHub (fixture/demo 7001 private, fixture/public 7002 public). The
-background preparation is awaited through `app.state.preparer.tasks`, never slept on.
-"""
-
 import asyncio
 import shutil
 import subprocess
@@ -33,7 +27,7 @@ from test_api_repos import CSRF, gh_of, make_api_app, signed_in
 
 pytestmark = pytest.mark.db
 
-DEMO = 7001  # private
+DEMO = 7001
 PUBLIC = 7002
 
 
@@ -46,7 +40,7 @@ async def settle(app: FastAPI) -> None:
     prep: Preparer = app.state.preparer
     while prep.tasks:
         await asyncio.gather(*list(prep.tasks))
-    await app.state.runner.drain()  # the Overview step that `ready` started
+    await app.state.runner.drain()
 
 
 async def user_of(db: AsyncSession, client: httpx.AsyncClient) -> User:
@@ -89,9 +83,6 @@ async def create(client: httpx.AsyncClient, **body: Any) -> httpx.Response:
     return await client.post("/api/sessions", json=body, headers=CSRF)
 
 
-# --- creation ------------------------------------------------------------------------
-
-
 async def test_public_repo_preparing_then_ready(app: FastAPI, db: AsyncSession) -> None:
     async with AsyncExitStack() as stack:
         alice = await signed_in(stack, app, "alice")
@@ -110,7 +101,7 @@ async def test_public_repo_preparing_then_ready(app: FastAPI, db: AsyncSession) 
         assert got["status"] == "ready" and got["status_reason"] is None
         cache = app.state.repo_cache
         assert cache.size_of(PUBLIC, head) > 0
-        assert cache.leases_of(PUBLIC, head) == 0  # the lease is only held while preparing
+        assert cache.leases_of(PUBLIC, head) == 0
         root = (await repo.load_nodes(db, UUID(body["id"])))[0]
         assert root.kind == "root" and root.model == "mock"
 
@@ -151,8 +142,8 @@ async def test_access_revoked_is_404(app: FastAPI) -> None:
     gh = gh_of(app)
     async with AsyncExitStack() as stack:
         alice = await signed_in(stack, app, "alice")
-        await alice.get("/api/repos")  # the listing is cached with the repo in it
-        gh.remove_from_installation(PUBLIC)  # the installation can no longer mint
+        await alice.get("/api/repos")
+        gh.remove_from_installation(PUBLIC)
         resp = await create(alice, repo_id=PUBLIC)
         assert resp.status_code == 404 and resp.json()["detail"] == "repo_not_found"
 
@@ -170,9 +161,6 @@ async def test_create_503_when_github_down(app: FastAPI) -> None:
         gh.tree = down  # type: ignore[method-assign]
         del gh.resolve_ref
         assert (await create(alice, repo_id=PUBLIC)).status_code == 503
-
-
-# --- size checks ---------------------------------------------------------------------
 
 
 async def expect_422(client: httpx.AsyncClient, reason: str, **body: Any) -> dict[str, Any]:
@@ -198,7 +186,6 @@ async def test_too_many_source_files(app: FastAPI) -> None:
         use_tree(gh, synthetic([f"src/f{i}.py" for i in range(501)]))
         detail = await expect_422(alice, "too_many_files")
         assert detail["source_files"] == 501 and detail["limit"] == 500
-        # vendored and binary files do not count
         ignored = [
             *(f"node_modules/x/{i}.js" for i in range(100)),
             *(f"web/vendor/{i}.go" for i in range(100)),
@@ -219,7 +206,6 @@ async def test_repo_too_large(app: FastAPI) -> None:
     gh = gh_of(app)
     async with AsyncExitStack() as stack:
         alice = await signed_in(stack, app, "alice")
-        # binary files still count towards the byte total
         use_tree(gh, synthetic(["a.py", "big.zip"], size=100 * 1024 * 1024 + 1))
         detail = await expect_422(alice, "repo_too_large")
         assert detail["bytes"] == 2 * (100 * 1024 * 1024 + 1)
@@ -228,7 +214,7 @@ async def test_repo_too_large(app: FastAPI) -> None:
 def test_source_file_rules() -> None:
     assert is_source_file("src/app.py")
     assert is_source_file("README")
-    assert is_source_file("builder/x.py")  # only whole directory names are vendored
+    assert is_source_file("builder/x.py")
     for path in (
         "node_modules/a.js",
         "a/node_modules/b.js",
@@ -247,15 +233,11 @@ def test_source_file_rules() -> None:
         assert not is_source_file(path), path
     tree = synthetic([f"src/f{i}.py" for i in range(400)])
     assert tree_refusal(tree) is None
-    # directories and submodules are not files: 601 entries, 400 of them blobs
     tree.entries += [TreeEntry(path=f"d{i}", type="tree", mode="040000") for i in range(101)]
     tree.entries += [
         TreeEntry(path=f"m{i}", type="commit", mode="160000", size=10**9) for i in range(100)
     ]
     assert tree_refusal(tree) is None
-
-
-# --- refs ----------------------------------------------------------------------------
 
 
 async def test_pasted_sha_on_default_branch(app: FastAPI) -> None:
@@ -273,7 +255,6 @@ async def test_pasted_sha_on_default_branch(app: FastAPI) -> None:
 
 async def test_pasted_sha_not_on_default_branch(app: FastAPI) -> None:
     gh = gh_of(app)
-    # A commit object no branch reaches (like a fork's commit GitHub would still resolve).
     stray = bare_git(gh, "commit-tree", "main^{tree}", "-p", "main", "-m", "fork-only")
     async with AsyncExitStack() as stack:
         alice = await signed_in(stack, app, "alice")
@@ -284,7 +265,7 @@ async def test_pasted_sha_not_on_default_branch(app: FastAPI) -> None:
 async def test_branch_or_tag_off_default_branch_accepted(app: FastAPI) -> None:
     gh = gh_of(app)
     stray = bare_git(gh, "commit-tree", "main^{tree}", "-p", "main", "-m", "side")
-    names = ("cafe1234", "feature/x")  # a hex-looking branch name is still a branch
+    names = ("cafe1234", "feature/x")
     for name in names:
         bare_git(gh, "update-ref", f"refs/heads/{name}", stray)
     bare_git(gh, "update-ref", "refs/tags/v-side", stray)
@@ -312,7 +293,6 @@ async def test_pull_style_ref_off_default_branch_refused(app: FastAPI) -> None:
         async with AsyncExitStack() as stack:
             alice = await signed_in(stack, app, "alice")
             await expect_422(alice, "ref_not_on_default_branch", ref="refs/pull/1/head")
-            # a pull ref whose commit is on the default branch is fine
             resp = await create(alice, repo_id=PUBLIC, ref="refs/pull/2/head")
             assert resp.status_code == 201 and resp.json()["commit_sha"] == older
             await settle(app)
@@ -327,7 +307,7 @@ async def test_visibility_comes_from_github_not_the_listing(app: FastAPI) -> Non
         alice = await signed_in(stack, app, "alice")
         listed = (await alice.get("/api/repos")).json()["repos"]
         assert next(r for r in listed if r["id"] == PUBLIC)["private"] is False
-        gh.set_private(PUBLIC, True)  # inside the 60 s listing window
+        gh.set_private(PUBLIC, True)
         try:
             resp = await create(alice, repo_id=PUBLIC)
             assert resp.status_code == 409
@@ -347,13 +327,10 @@ async def test_bad_refs(app: FastAPI) -> None:
             await expect_422(alice, "bad_ref", ref=ref)
         await expect_422(alice, "ref_not_found", ref="no-such-branch")
         resp = await create(alice, repo_id=PUBLIC, ref="x" * 256)
-        assert resp.status_code == 422  # body validation
+        assert resp.status_code == 422
         resp = await create(alice, repo_id=PUBLIC, ref="  ")
         assert resp.status_code == 201 and resp.json()["ref"] == "main"
         await settle(app)
-
-
-# --- background preparation ----------------------------------------------------------
 
 
 async def test_fetch_failure_sets_failed_with_safe_reason(app: FastAPI) -> None:
@@ -441,7 +418,7 @@ async def test_recovered_session_stays_failed_when_preparation_finishes(
         sid = (await create(alice, repo_id=PUBLIC)).json()["id"]
         await started.wait()
         prep: Preparer = app.state.preparer
-        assert await prep.recover() == 1  # e.g. a second process starting up
+        assert await prep.recover() == 1
         release.set()
         await settle(app)
         got = (await alice.get(f"/api/sessions/{sid}")).json()
@@ -467,9 +444,6 @@ async def test_shutdown_cancels_preparation(app: FastAPI) -> None:
         assert all(t.done() for t in tasks) and not prep.tasks
 
 
-# --- list and read -------------------------------------------------------------------
-
-
 async def test_list_hides_sessions_without_access(
     app: FastAPI, db: AsyncSession, make_session: MakeSession
 ) -> None:
@@ -480,10 +454,9 @@ async def test_list_hides_sessions_without_access(
         first = await make_session(owner, repo_id=DEMO)
         second = await make_session(owner, repo_id=PUBLIC)
         bob = await signed_in(stack, app, "bob")
-        await make_session(await user_of(db, bob), repo_id=PUBLIC)  # not alice's
+        await make_session(await user_of(db, bob), repo_id=PUBLIC)
         listed = (await alice.get("/api/sessions")).json()
-        assert [s["id"] for s in listed] == [str(second.id), str(first.id)]  # newest first
-        # The document label is document-only: always null for repo sessions.
+        assert [s["id"] for s in listed] == [str(second.id), str(first.id)]
         assert all(s["doc_title"] is s["doc_host"] is s["doc_file_name"] is None for s in listed)
         gh.revoke_access("alice", DEMO)
         app.state.auth.access.invalidate(DEMO)
@@ -514,9 +487,9 @@ async def test_sign_in_drops_a_cached_denial(
         alice = await signed_in(stack, app, "alice")
         session = await make_session(await user_of(db, alice))
         gh.revoke_access("alice", DEMO)
-        assert (await alice.get(f"/api/sessions/{session.id}")).status_code == 404  # cached
-        gh.restore_access("alice", DEMO)  # e.g. the App was just installed for her
-        assert (await alice.get(f"/api/sessions/{session.id}")).status_code == 404  # still
+        assert (await alice.get(f"/api/sessions/{session.id}")).status_code == 404
+        gh.restore_access("alice", DEMO)
+        assert (await alice.get(f"/api/sessions/{session.id}")).status_code == 404
         resp = await alice.get("/auth/mock/login", params={"user": "alice"})
         assert resp.status_code == 303
         assert (await alice.get(f"/api/sessions/{session.id}")).status_code == 200
@@ -547,9 +520,6 @@ async def test_get_session_owner_shared_stranger(
         assert (await bob.get(f"/api/sessions/{unshared.id}")).status_code == 404
         assert (await mallory.get(f"/api/sessions/{shared.id}")).status_code == 404
         assert (await alice.get(f"/api/sessions/{UUID(int=1)}")).status_code == 404
-
-
-# --- ETag / 304 on GET /api/sessions/{id} (spec/sources.md -> API) ---------------------
 
 
 async def test_get_session_etag_and_304(
@@ -612,15 +582,15 @@ async def test_get_session_etag_changes_with_the_session(
             provider="mock",
             model="mock",
         )
-        await changed()  # a new step
+        await changed()
         await repo.start_step(db, step.id)
-        await changed()  # a step status
+        await changed()
         await repo.mark_interrupted(db, step.id)
-        await changed()  # a new node (and the step closes)
+        await changed()
         await db.execute(update(SessionRow).where(SessionRow.id == session.id).values(shared=True))
-        await changed()  # shared
+        await changed()
         await repo.set_session_status(db, session.id, "failed", "x")
-        await changed()  # the session status
+        await changed()
 
 
 async def test_get_session_etag_never_skips_authz(
@@ -633,7 +603,7 @@ async def test_get_session_etag_never_skips_authz(
         session = await make_session(await user_of(db, alice))
         url = f"/api/sessions/{session.id}"
         etag = (await alice.get(url)).headers["etag"]
-        for client in (bob, mallory):  # unshared non-owner, stranger
+        for client in (bob, mallory):
             for header in (etag, "*"):
                 got = await client.get(url, headers={"If-None-Match": header})
                 assert got.status_code == 404 and "etag" not in got.headers

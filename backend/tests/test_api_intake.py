@@ -1,5 +1,3 @@
-"""T49: intake submission and dedicated Intake/Overview retries."""
-
 import asyncio
 from pathlib import Path
 from typing import Any
@@ -271,7 +269,6 @@ async def test_intake_retry_after_failure_and_refuses_done_or_live(env: Env) -> 
 
 
 async def failed_overview(env: Env, session: Session, owner: User) -> Step:
-    """Make the queued Overview step through the store, then simulate startup interruption."""
     await env.intake(session, owner)
     async with env.sm() as db:
         overview = await repo.submit_intake(

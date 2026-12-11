@@ -1,5 +1,3 @@
-"""The built frontend is served from the API origin (T18a)."""
-
 from pathlib import Path
 
 import pytest
@@ -79,7 +77,7 @@ def test_post_is_not_answered_by_index(dist: Path, tmp_path: Path) -> None:
     r = c.post("/some/route", headers=headers)
     assert r.status_code == 404
     assert r.json() == {"detail": "Not Found"}
-    assert INDEX not in c.post("/some/route").text  # no CSRF headers: 403 before routing
+    assert INDEX not in c.post("/some/route").text
 
 
 def test_head_is_served(dist: Path, tmp_path: Path) -> None:

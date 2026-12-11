@@ -1,5 +1,3 @@
-"""Role grants from the 0001 and 0002 migrations, checked as ahoy_app against the test database."""
-
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID, uuid4
@@ -21,14 +19,12 @@ async def scalar(db: AsyncSession, sql: str, **params: Any) -> Any:
 
 
 async def denied(db: AsyncSession, sql: str, **params: Any) -> None:
-    """`sql` fails with permission denied; the savepoint keeps the test transaction usable."""
     with pytest.raises(DBAPIError, match="permission denied"):
         async with db.begin_nested():
             await db.execute(text(sql), params)
 
 
 async def refused(db: AsyncSession, sql: str, **params: Any) -> None:
-    """`sql` fails a constraint or trigger; the savepoint keeps the test usable."""
     with pytest.raises(DBAPIError):
         async with db.begin_nested():
             await db.execute(text(sql), params)
@@ -41,7 +37,6 @@ async def identity_update_refused(db: AsyncSession, sql: str, identity: str, **p
 
 
 async def graph(db: AsyncSession, owner: UUID) -> tuple[UUID, UUID, UUID]:
-    """A session with a root, one closed step and its waypoint. Returns (session, step, node)."""
     session, root = await repo.create_session(
         db,
         owner_id=owner,
@@ -227,12 +222,7 @@ async def test_deleting_a_user_needs_purge_first(db: AsyncSession, make_user: Ma
     assert await scalar(db, "SELECT count(*) FROM users WHERE id = :id", id=owner) == 0
 
 
-# --- v6: documents, claims, claim events (0002) -------------------------------------------
-
-
 async def v6_graph(db: AsyncSession, owner: UUID) -> tuple[UUID, UUID, UUID, UUID]:
-    """A document session with its document, an intake node, a claim and a claim event.
-    Returns (session, document, claim, claim event)."""
     session, root = await repo.create_session(
         db,
         owner_id=owner,
@@ -378,7 +368,7 @@ async def test_purge_removes_v6_rows(db: AsyncSession, make_user: MakeUser) -> N
     owner = await make_user()
     doomed, _, _, _ = await v6_graph(db, owner)
     kept, _, _, _ = await v6_graph(db, owner)
-    assert await repo.purge(db, await make_user(), [doomed]) == 0  # another owner
+    assert await repo.purge(db, await make_user(), [doomed]) == 0
     assert await v6_counts(db, doomed) == (1, 1, 1)
 
     assert await repo.purge(db, owner, [doomed]) == 1

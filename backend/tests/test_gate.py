@@ -1,6 +1,3 @@
-"""Gate tests: every mode, chaining, the Safe-mode flag denylist, the file denylist,
-git exclude pathspecs and pre-authorization (SPEC success criterion 4)."""
-
 from typing import Any
 
 import pytest
@@ -16,8 +13,6 @@ EXCLUDES = list(GIT_EXCLUDE_PATHSPECS)
 def safe(cmd: str, pre: frozenset[str] = NONE, policy: Policy = POLICY) -> Decision:
     return check(cmd, "safe", policy, pre)
 
-
-# --- Success criterion 4 ---------------------------------------------------------
 
 CRITERION_4_SAFE = [
     "ls; rm -rf x",
@@ -49,8 +44,6 @@ def test_auto_blocks_cat_env_by_name() -> None:
     assert d.blocked and "denylisted" in d.reason
 
 
-# --- Safe: chaining, redirection, substitution, parsing ---------------------------
-
 SAFE_BLOCKED_SYNTAX = [
     "ls && rm x",
     "ls || rm x",
@@ -74,8 +67,6 @@ SAFE_BLOCKED_SYNTAX = [
 def test_safe_blocks_syntax(cmd: str) -> None:
     assert safe(cmd).blocked
 
-
-# --- Safe: allowlist -----------------------------------------------------------------
 
 SAFE_NOT_ALLOWLISTED = [
     "rm -rf x",
@@ -140,10 +131,17 @@ def test_flag_rules_apply_to_custom_absolute_path_entry() -> None:
     assert safe("/usr/bin/find . -delete", policy=policy).blocked
 
 
-# --- Safe-mode flag denylist: one or more tests per row ------------------------------
-
-FIND_FLAGS = ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0",
-              "-fprintf", "-fls"]  # fmt: skip
+FIND_FLAGS = [
+    "-exec",
+    "-execdir",
+    "-ok",
+    "-okdir",
+    "-delete",
+    "-fprint",
+    "-fprint0",
+    "-fprintf",
+    "-fls",
+]
 
 
 @pytest.mark.parametrize("flag", FIND_FLAGS)
@@ -207,7 +205,6 @@ GIT_FLAGS = [
     "git diff --outp=/tmp/x",
     "git log --upload-pack=sh",
     "git show --open-files-in-pager=sh",
-    # beyond SPEC: --full-diff shows every file of a matched commit, ignoring the excludes
     "git log -p --full-diff -- README",
     "git show --full-diff HEAD",
 ]
@@ -271,8 +268,6 @@ def test_git_blame_gets_no_excludes_and_status_does() -> None:
     assert safe("git status -s").argv == ["git", "status", "-s", "--", *EXCLUDES]
 
 
-# --- File denylist by name (Safe) ----------------------------------------------------
-
 SAFE_DENYLISTED_NAMES = [
     "cat .env",
     "cat ./.env",
@@ -303,8 +298,6 @@ def test_safe_blocks_denylisted_names(cmd: str) -> None:
     d = safe(cmd)
     assert d.blocked and "denylisted" in d.reason
 
-
-# --- Auto ----------------------------------------------------------------------------
 
 AUTO_RUNS = [
     "npm test",
@@ -345,9 +338,6 @@ def test_auto_blocks_denylisted_names(cmd: str) -> None:
     assert d.blocked and "denylisted" in d.reason
 
 
-# --- Pre-authorization ---------------------------------------------------------------
-
-
 def test_pre_authorized_exact_string_runs_via_shell() -> None:
     cmd = "cat a | sh"
     d = safe(cmd, frozenset({cmd}))
@@ -385,9 +375,6 @@ def test_pre_authorization_does_not_apply_in_read_only() -> None:
     assert check("rm -rf x", "read_only", POLICY, frozenset({"rm -rf x"})).blocked
 
 
-# --- Misc ----------------------------------------------------------------------------
-
-
 def test_unknown_mode_fails_closed() -> None:
     bogus: Any = "yolo"
     assert check("ls", bogus, POLICY, NONE).blocked
@@ -399,10 +386,26 @@ def test_decision_blocked_property() -> None:
 
 
 def test_default_allowlist_matches_spec() -> None:
-    assert Policy().allowlist == gate.DEFAULT_SAFE_ALLOWLIST == (
-        "ls", "cat", "head", "tail", "wc", "find", "rg", "grep", "tree",
-        "git status", "git log", "git diff", "git show", "git blame",
-    )  # fmt: skip
+    assert (
+        Policy().allowlist
+        == gate.DEFAULT_SAFE_ALLOWLIST
+        == (
+            "ls",
+            "cat",
+            "head",
+            "tail",
+            "wc",
+            "find",
+            "rg",
+            "grep",
+            "tree",
+            "git status",
+            "git log",
+            "git diff",
+            "git show",
+            "git blame",
+        )
+    )
 
 
 def test_names_denylisted_path_helper() -> None:

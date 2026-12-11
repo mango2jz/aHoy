@@ -1,5 +1,3 @@
-"""Seed a completed mock Overview step into the isolated E2E database."""
-
 import argparse
 import asyncio
 import os

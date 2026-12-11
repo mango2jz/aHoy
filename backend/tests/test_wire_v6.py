@@ -1,10 +1,3 @@
-"""T41: the v6 wire models through the providers and the step loop.
-
-Answer turns typed by wedge, harness-set fields never on the wire (both wire modes), refs
-checked and key-point basis set, an Intake step closing with one intake node, and the
-mock provider's script for every step kind.
-"""
-
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -66,7 +59,7 @@ MakeUser = Callable[[], Awaitable[UUID]]
 WIRES: list[WireMode] = ["union", "flat"]
 ANSWER_MODELS: list[type[BaseModel]] = [AnswerTurn, QuizAnswerTurn, GradingAnswerTurn, IntakeTurn]
 TURN_MODELS: list[type[BaseModel]] = [AnyTurn, AnyQuizTurn, AnyGradingTurn, AnyIntakeTurn]
-README = "".join(f"readme line {i}\n" for i in range(1, 26))  # 25 lines, like the fixture
+README = "".join(f"readme line {i}\n" for i in range(1, 26))
 
 
 def _walk(node: Any) -> list[dict[str, Any]]:
@@ -75,9 +68,6 @@ def _walk(node: Any) -> list[dict[str, Any]]:
     if isinstance(node, dict):
         return [node, *(d for v in node.values() for d in _walk(v))]
     return []
-
-
-# --- schemas and wedges (pure) -----------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -162,7 +152,6 @@ def _flat_ref(ref: dict[str, Any]) -> dict[str, Any]:
 
 
 def _wire_text(turn: BaseModel, wire: WireMode) -> str:
-    """A turn as the model would write it on `wire` (no harness-set fields)."""
     data = json.loads(turn.model_dump_json())
 
     def clean(node: Any) -> Any:
@@ -192,13 +181,13 @@ def test_each_kind_parses_in_its_own_schema(wedge: str, wire: WireMode) -> None:
 @pytest.mark.parametrize(
     ("reply_wedge", "step_wedge"),
     [
-        ("quiz", "deeper"),  # quiz fields in a deeper step
-        ("explain_back", "deeper"),  # verdicts in a deeper step
-        ("intake", "deeper"),  # an intake answer in a waypoint schema
-        ("deeper", "intake"),  # a waypoint answer in an intake schema
+        ("quiz", "deeper"),
+        ("explain_back", "deeper"),
+        ("intake", "deeper"),
+        ("deeper", "intake"),
         ("quiz", "intake"),
-        ("deeper", "quiz"),  # a quiz step without a quiz
-        ("deeper", "explain_back"),  # a grading step without verdicts
+        ("deeper", "quiz"),
+        ("deeper", "explain_back"),
     ],
 )
 def test_wrong_kind_of_answer_is_rejected(
@@ -249,9 +238,6 @@ def test_quiz_target_shape(target: dict[str, Any]) -> None:
         QuizAnswerTurn.model_validate(body)
 
 
-# --- refs and basis (pure) ---------------------------------------------------------------
-
-
 @pytest.fixture
 def snapshot(tmp_path: Path) -> Path:
     root = tmp_path / "snap"
@@ -265,7 +251,7 @@ def test_basis_from_ref_ids(snapshot: Path) -> None:
         title="t",
         summary="s",
         key_points=[
-            KeyPoint(text="verified", ref_ids=[1, 0]),  # one valid ref is enough
+            KeyPoint(text="verified", ref_ids=[1, 0]),
             KeyPoint(text="unverified", ref_ids=[1]),
             KeyPoint(text="out of range", ref_ids=[7, -1]),
             KeyPoint(text="inference"),
@@ -274,7 +260,7 @@ def test_basis_from_ref_ids(snapshot: Path) -> None:
         refs=[
             CodeRef.model_validate(_code()),
             CodeRef.model_validate(_code(path="missing.py")),
-            DocRef.model_validate(_doc()),  # wrong kind in a repo session
+            DocRef.model_validate(_doc()),
         ],
         next_moves=[],
         confidence="high",
@@ -397,9 +383,6 @@ def test_quiz_waypoint_round_trips_through_a_node() -> None:
     assert isinstance(graded, GradingAnswerTurn)
     data = json.loads(node.model_dump_json()) | {"waypoint": graded.answer.model_dump()}
     assert isinstance(GraphNode.model_validate(data).waypoint, GradingWaypoint)
-
-
-# --- the loop (DB) -----------------------------------------------------------------------
 
 
 async def _step(db: AsyncSession, make_user: MakeUser, wedge: str) -> tuple[Session, Step]:
@@ -539,7 +522,6 @@ async def test_intake_step_ends_in_one_intake_node_off_the_root(
     root = next(n for n in await repo.load_nodes(db, session.id) if n.kind == "root")
     assert nodes[0].parent_id == root.id and nodes[1].parent_id == nodes[0].id
     assert await step_status(db, step.id) == "done"
-    # The final node rides its own `intake` event (T48), which ends the stream.
     assert isinstance(bus.published[-1], IntakeEvent)
     assert bus.published[-1].node.kind == "intake"
     assert isinstance(node_event(final, 4), IntakeEvent)
@@ -549,7 +531,6 @@ async def test_intake_step_ends_in_one_intake_node_off_the_root(
 async def test_quiz_fields_in_a_deeper_step_end_in_an_error_node(
     db: AsyncSession, make_user: MakeUser, snapshot: Path
 ) -> None:
-    """A provider that hands back the wrong answer kind twice: retry, then an error node."""
     session, step = await _step(db, make_user, "deeper")
     provider = MockProvider([demo_answer("quiz"), demo_answer("intake")])
     final = await run_step(
@@ -573,11 +554,7 @@ async def test_wrong_kind_then_right_kind_is_accepted(
     assert provider.calls[1][1] is IntakeTurn
 
 
-# --- fix round: harness-set fields, refs framing, repair note, steer answers --------------
-
-
 def _hostile(turn: BaseModel, wire: WireMode) -> str:
-    """`turn` on `wire`, with the model writing every harness-set field itself."""
     data = json.loads(_wire_text(turn, wire))
     claim = str(uuid4())
 
@@ -621,13 +598,12 @@ def test_harness_set_keys_match_the_models() -> None:
 @pytest.mark.parametrize("wire", WIRES)
 @pytest.mark.parametrize("wedge", ["deeper", "intake", "quiz", "explain_back", "quiz_answer"])
 def test_model_sent_harness_set_fields_are_ignored(wedge: str, wire: WireMode) -> None:
-    """Accepted on both wires (the flat wire does not reject `valid`) and reset."""
     answer = demo_answer(wedge)
     text = _hostile(answer, wire)
     assert '"claim_id"' in text or wedge in ("deeper", "intake")
     for schema in (any_turn_for(wedge), answer_turn_for(wedge)):
         turn = parse_turn_text(text, schema, wire)
-        assert turn == answer  # every harness-set field back at its default
+        assert turn == answer
         dumped = turn.model_dump_json()
         assert '"source_verified"' not in dumped
         if isinstance(turn, (QuizAnswerTurn, GradingAnswerTurn)):
@@ -645,7 +621,7 @@ def test_scrub_resets_nested_fields() -> None:
     )
     clean = scrub_harness_set(dirty)
     assert clean.answer.quiz[0].claim_id is None and clean.answer.refs[0].valid is True
-    assert scrub_harness_set(turn) is turn  # nothing to reset: unchanged
+    assert scrub_harness_set(turn) is turn
 
 
 @pytest.mark.db
@@ -718,7 +694,7 @@ def test_refs_sit_in_a_data_block_and_invalid_ones_are_marked() -> None:
     block_end = rest.index("<<<end refs id=")
     assert hostile in rest[:block_end] and hostile not in head
     assert "README.md:1-5 (unverified)" in rest[:block_end]
-    assert "s1 paragraphs 1-1:" in rest[:block_end]  # valid: no mark
+    assert "s1 paragraphs 1-1:" in rest[:block_end]
 
 
 @pytest.mark.parametrize(

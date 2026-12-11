@@ -1,5 +1,3 @@
-"""Repo snapshot cache: single-flight fetch, leases, LRU eviction, adoption."""
-
 from __future__ import annotations
 
 import asyncio
@@ -29,8 +27,6 @@ class Clock:
 
 
 class FakeFetch:
-    """Writes `size` bytes into the destination, counting calls; optional gate/failure."""
-
     def __init__(self, size: int = 100, *, read_only: bool = True) -> None:
         self.size = size
         self.read_only = read_only
@@ -98,7 +94,6 @@ async def test_concurrent_leases_share_one_fetch(tmp_path: Path) -> None:
 
     tasks = [asyncio.create_task(one()) for _ in range(10)]
     await fetch.entered.wait()
-    # Mid-fetch: the work happens in a temp sibling; nothing under the final name yet.
     assert not (tmp_path / "1" / SHA_A).exists()
     assert [p.name.startswith(".tmp-") for p in (tmp_path / "1").iterdir()] == [True]
     fetch.gate.set()
@@ -124,12 +119,12 @@ async def test_failed_fetch_reaches_all_waiters_leaves_nothing_and_retries(tmp_p
 
     tasks = [asyncio.create_task(one()) for _ in range(5)]
     await fetch.entered.wait()
-    await asyncio.sleep(0)  # let every waiter join the fetch
+    await asyncio.sleep(0)
     fetch.gate.set()
     results = await asyncio.gather(*tasks, return_exceptions=True)
     assert all(isinstance(r, GitHubError) for r in results)
     assert fetch.calls == 1
-    assert list((tmp_path / "1").iterdir()) == []  # no final dir, no temp dir
+    assert list((tmp_path / "1").iterdir()) == []
     assert cache.size_of(1, SHA_A) is None
     assert cache.leases_of(1, SHA_A) == 0
 
@@ -151,7 +146,7 @@ async def test_cancelled_waiter_does_not_cancel_shared_fetch(tmp_path: Path) -> 
     first = asyncio.create_task(one())
     second = asyncio.create_task(one())
     await fetch.entered.wait()
-    await asyncio.sleep(0)  # let `second` join the fetch
+    await asyncio.sleep(0)
     first.cancel()
     fetch.gate.set()
     assert await second == tmp_path / "1" / SHA_A
@@ -167,7 +162,6 @@ async def test_lru_eviction_order(tmp_path: Path) -> None:
     for sha in (SHA_A, SHA_B):
         async with cache.lease(1, sha, fetch):
             pass
-    # Touch A: B is now least recently used.
     async with cache.lease(1, SHA_A, fetch):
         pass
     async with cache.lease(1, SHA_C, fetch):
@@ -181,12 +175,10 @@ async def test_eviction_never_removes_leased_entry(tmp_path: Path) -> None:
     cache = RepoCache(tmp_path, 150, clock=Clock())
     fetch = FakeFetch(100)
     async with cache.lease(1, SHA_A, fetch):
-        # A is oldest but leased; fetching B goes over budget and must not touch A.
         async with cache.lease(1, SHA_B, fetch):
             assert visible(tmp_path) == [f"1/{SHA_A}", f"1/{SHA_B}"]
-            await cache.evict()  # everything leased: stays over budget, no error
+            await cache.evict()
             assert cache.total_bytes == 200
-        # B released, A still leased: B goes.
         await cache.evict()
         assert visible(tmp_path) == [f"1/{SHA_A}"]
     assert fetch.calls == 2
@@ -220,7 +212,7 @@ async def test_startup_adopts_and_cleans_temp(tmp_path: Path) -> None:
     make(f"2/.tmp-evict-{SHA_A}-dead", 10)
     old = (tmp_path / "1" / SHA_A).stat().st_mtime - 100
     os.utime(tmp_path / "1" / SHA_A, (old, old))
-    (tmp_path / "notes").mkdir()  # unrelated: left alone
+    (tmp_path / "notes").mkdir()
 
     cache = RepoCache(tmp_path, 1_000)
     await cache.start()
@@ -234,7 +226,6 @@ async def test_startup_adopts_and_cleans_temp(tmp_path: Path) -> None:
         pass
     assert fetch.calls == 0
 
-    # Adopted entries are evictable, oldest mtime first.
     cache2 = RepoCache(tmp_path, 50)
     await cache2.start()
     assert visible(tmp_path) == [f"2/{SHA_B}"]
@@ -262,7 +253,7 @@ async def test_real_snapshot_through_cache(tmp_path: Path, monkeypatch: pytest.M
         calls += 1
         await gh.fetch_snapshot(DEMO, sha, dest, 1)
 
-    cache = RepoCache(tmp_path, 1)  # tiny budget: over it whenever unleased
+    cache = RepoCache(tmp_path, 1)
 
     async def snap() -> None:
         async with cache.lease(DEMO.id, sha, fetch) as path:
@@ -273,7 +264,7 @@ async def test_real_snapshot_through_cache(tmp_path: Path, monkeypatch: pytest.M
 
     await asyncio.gather(snap(), snap(), snap())
     assert calls == 1
-    await cache.drain()  # release scheduled eviction; the read-only tree is removed
+    await cache.drain()
     assert list((tmp_path / str(DEMO.id)).iterdir()) == []
     await snap()
     assert calls == 2
@@ -336,8 +327,6 @@ async def test_fetch_raising_cancelled_error_is_a_snapshot_error(tmp_path: Path)
 
 
 async def test_immediate_retry_after_failure_fetches_again(tmp_path: Path) -> None:
-    """A lease made the instant the failed fetch task finishes (before its done-callback
-    runs) must start a new fetch, not await the finished task and get its old error."""
     cache = RepoCache(tmp_path, 10_000)
     await cache.start()
     key = (1, SHA_A)
@@ -363,7 +352,7 @@ async def test_immediate_retry_after_failure_fetches_again(tmp_path: Path) -> No
             await asyncio.sleep(0)
         while not task.done():
             await asyncio.sleep(0)
-        async with cache.lease(*key, fetch) as path:  # same loop step as completion
+        async with cache.lease(*key, fetch) as path:
             return path
 
     path, _ = await asyncio.gather(second(), first())
@@ -376,8 +365,7 @@ async def test_release_shrinks_over_budget_cache(tmp_path: Path) -> None:
     fetch = FakeFetch(100)
     async with cache.lease(1, SHA_A, fetch):
         async with cache.lease(1, SHA_B, fetch):
-            assert cache.total_bytes == 200  # both leased: over budget
-        # B released: background eviction removes it (A still leased).
+            assert cache.total_bytes == 200
         await cache.drain()
         assert visible(tmp_path) == [f"1/{SHA_A}"]
 
@@ -403,7 +391,7 @@ async def test_lease_during_eviction_delete_refetches(
     monkeypatch.setattr(repo_cache, "remove_snapshot", slow_remove)
     cache._entries[(1, SHA_B)] = repo_cache._Entry(size=100, last_used=(0.5, -1))
     (tmp_path / "1" / SHA_B).mkdir()
-    evicting = asyncio.create_task(cache.evict())  # B is LRU: renamed, slow delete
+    evicting = asyncio.create_task(cache.evict())
     await deleting.wait()
     assert not (tmp_path / "1" / SHA_B).exists()
     async with cache.lease(1, SHA_B, fetch) as path:
@@ -431,7 +419,7 @@ async def test_eviction_rename_failure_keeps_key_usable(
     monkeypatch.setattr(Path, "rename", bad_rename)
     async with cache.lease(1, SHA_B, fetch):
         pass
-    await cache.evict()  # rename keeps failing: logged, no error
+    await cache.evict()
     monkeypatch.undo()
     assert cache.size_of(1, SHA_A) == 100
     async with cache.lease(1, SHA_A, fetch) as path:
@@ -480,7 +468,7 @@ async def test_drain_cancel_leaves_eviction_running(
 
     monkeypatch.setattr(repo_cache, "remove_snapshot", slow_remove)
     async with cache.lease(1, SHA_A, fetch):
-        pass  # release: over budget, background eviction starts
+        pass
     await deleting.wait()
     drainer = asyncio.create_task(cache.drain())
     await asyncio.sleep(0)

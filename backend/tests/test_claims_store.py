@@ -1,10 +1,3 @@
-"""Claim store calls (T42) against the real test database, connected as ahoy_app.
-
-Intake node + candidate claims, intake submission, grading nodes with key-point claims and
-check events, per-path claims, and alias numbers. The concurrency tests use two real
-connections on committed data, removed afterwards through purge().
-"""
-
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime
@@ -71,7 +64,7 @@ def final(step: Step, kind: str = "waypoint") -> GraphNode:
             "id": uuid4(),
             "session_id": step.session_id,
             "step_id": step.id,
-            "parent_id": None,  # the store hangs it at the step's tip
+            "parent_id": None,
             "kind": kind,
             "mode": "read_only",
             "model": "m",
@@ -117,7 +110,7 @@ async def with_intake(db: AsyncSession, owner: UUID) -> tuple[Session, GraphNode
     node, claims, position = await repo.insert_intake_node_with_claims(
         db, step.id, final(step, "intake")
     )
-    assert position == 1  # the step's first node
+    assert position == 1
     return session, node, claims
 
 
@@ -134,7 +127,6 @@ async def submit(db: AsyncSession, session: Session, marks: list[IntakeMark], **
 
 
 async def counts(db: AsyncSession, session_id: UUID) -> tuple[int, int, int]:
-    """(claims, claim events, steps) of the session."""
 
     async def n(table: Any) -> int:
         stmt = select(func.count()).select_from(table).where(table.session_id == session_id)
@@ -152,7 +144,6 @@ async def submitted_at(db: AsyncSession, session_id: UUID) -> datetime | None:
 async def overview_waypoint(
     db: AsyncSession, session: Session, claims: list[Claim]
 ) -> tuple[GraphNode, Claim]:
-    """Submit (first claim known), run the Overview to a waypoint; (waypoint, that claim)."""
     overview = await submit(db, session, [IntakeMark(claims[0].id, "known")])
     await repo.start_step(db, overview.id)
     _step, wp, _k = await repo.close_step_at_tip(db, overview.id, "done", final(overview))
@@ -177,9 +168,6 @@ async def grade(
 
 def status_of(rows: list[Any], claim_id: UUID) -> str:
     return next(r.status for r in rows if r.claim.id == claim_id)
-
-
-# --- intake ------------------------------------------------------------------------------
 
 
 async def test_intake_node_writes_candidate_claims(db: AsyncSession, make_user: MakeUser) -> None:
@@ -277,7 +265,6 @@ async def test_another_sessions_captain_added_claim_is_refused(
     await submit(db, session, [], added=[AddedClaim("Mine.", "known")])
     added = (await repo.claims_on_path(db, session.id, node.id))[-1].claim
     assert added.origin == "captain_added"
-    # Only intake candidates may be marked; a captain_added claim id is refused.
     second, _n, _c = await with_intake(db, session.owner_id)
     with pytest.raises(repo.IntakeValidationError):
         await submit(db, second, [IntakeMark(added.id, "known")])
@@ -314,14 +301,10 @@ async def test_submit_by_another_user_is_not_found(db: AsyncSession, make_user: 
     assert await submitted_at(db, session.id) is None
 
 
-# --- checks and per-path status ----------------------------------------------------------
-
-
 async def test_path_status_and_sibling_isolation(db: AsyncSession, make_user: MakeUser) -> None:
     session, _intake, claims = await with_intake(db, await make_user())
     wp, known = await overview_waypoint(db, session, claims)
 
-    # Branch A: a pass on the declared claim and on the waypoint's key point 0.
     kp0 = KeyPointClaim(wp.id, 0, "a.")
     a1, a1_claims, a1_events = await grade(
         db,
@@ -334,7 +317,6 @@ async def test_path_status_and_sibling_isolation(db: AsyncSession, make_user: Ma
     assert {(e.node_id, e.method, e.actor) for e in a1_events} == {
         (a1.id, "quiz_answer", "model_grader")
     }
-    # Deeper in A: a second pass (another step) and a key-point claim of A's own waypoint.
     a2_point = KeyPointClaim(a1.id, 1, "b.")
     a2, _c, _e = await grade(
         db,
@@ -344,7 +326,6 @@ async def test_path_status_and_sibling_isolation(db: AsyncSession, make_user: Ma
         [CheckEvent(known.id, "check_passed")],
         wedge="explain_back",
     )
-    # Branch B: nothing checked.
     b1, _c, _e = await grade(db, session, wp.id, [], [])
 
     on_a1 = await repo.claims_on_path(db, session.id, a1.id)
@@ -353,16 +334,13 @@ async def test_path_status_and_sibling_isolation(db: AsyncSession, make_user: Ma
     assert status_of(on_a1, known.id) == "passed_once"
     assert status_of(on_a2, known.id) == "validated"
     assert status_of(on_b1, known.id) == "declared_known"
-    # B sees only the intake declaration, never A's events.
     assert [e.kind for r in on_b1 if r.claim.id == known.id for e in r.events] == ["declared_known"]
     a2_claim = next(r.claim for r in on_a2 if r.claim.key_point_index == 1)
     assert a2_claim.origin_node_id == a1.id
     assert a2_claim.id not in {r.claim.id for r in on_b1}
-    # The waypoint's key-point claim is on B's path too, but unassessed there.
     assert status_of(on_b1, a1_claims[0].id) == "unassessed"
     assert status_of(on_a1, a1_claims[0].id) == "passed_once"
 
-    # A later failure on A's path challenges it.
     a3, _c, _e = await grade(db, session, a2.id, [], [CheckEvent(known.id, "check_failed")])
     assert status_of(await repo.claims_on_path(db, session.id, a3.id), known.id) == "challenged"
 
@@ -375,7 +353,6 @@ async def test_quiz_node_makes_key_point_claims_without_events(
     points = [KeyPointClaim(wp.id, 0, "a."), KeyPointClaim(wp.id, 1, "b.")]
     _quiz, made, events = await grade(db, session, wp.id, points, [], wedge="quiz")
     assert [c.key_point_index for c in made] == [0, 1] and events == []
-    # A second quiz on the same waypoint reuses them.
     _quiz2, again, _e = await grade(db, session, wp.id, points[::-1], [], wedge="quiz")
     assert [c.id for c in again] == [made[1].id, made[0].id]
     with pytest.raises(repo.StoreError):
@@ -474,14 +451,13 @@ async def test_events_must_name_claims_on_the_path(db: AsyncSession, make_user: 
     b1, _c, _e = await grade(db, session, wp.id, [], [])
     before = await counts(db, session.id)
     for points, events in (
-        ([], [CheckEvent(a2_claims[0].id, "check_passed")]),  # a sibling branch's claim
-        ([KeyPointClaim(a1.id, 0, "a.")], []),  # a key point off the path
-        ([], [CheckEvent(KeyPointRef(wp.id, 0), "check_passed")]),  # not listed
-        ([], [CheckEvent(uuid4(), "check_passed")]),  # no such claim
+        ([], [CheckEvent(a2_claims[0].id, "check_passed")]),
+        ([KeyPointClaim(a1.id, 0, "a.")], []),
+        ([], [CheckEvent(KeyPointRef(wp.id, 0), "check_passed")]),
+        ([], [CheckEvent(uuid4(), "check_passed")]),
     ):
         with pytest.raises(repo.StoreError):
             await grade(db, session, b1.id, points, events)
-    # Each refused call rolled back whole; only the open steps it created remain.
     claims_n, events_n, steps_n = await counts(db, session.id)
     assert (claims_n, events_n, steps_n) == (before[0], before[1], before[2] + 4)
 
@@ -496,7 +472,7 @@ async def test_alias_retry_after_a_lost_race(
 
     async def stale_first(db: AsyncSession, session_id: UUID) -> int:
         calls.append(1)
-        return 1 if len(calls) == 1 else await real(db, session_id)  # 1 is taken
+        return 1 if len(calls) == 1 else await real(db, session_id)
 
     monkeypatch.setattr(repo, "_next_alias_no", stale_first)
     _node, made, _e = await grade(db, session, wp.id, [KeyPointClaim(wp.id, 0, "a.")], [])
@@ -583,9 +559,6 @@ async def test_close_step_at_tip_and_composites_share_positions(
         await repo.insert_grading_node(db, step.id, final(step), [], [])
 
 
-# --- concurrency (two real connections, committed data) ----------------------------------
-
-
 @pytest.fixture
 async def sm(test_database: URL) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     engine = make_engine(test_database, poolclass=NullPool)
@@ -599,7 +572,6 @@ async def sm(test_database: URL) -> AsyncIterator[async_sessionmaker[AsyncSessio
 async def waypoint(
     sm: async_sessionmaker[AsyncSession],
 ) -> AsyncIterator[tuple[Session, GraphNode]]:
-    """A committed session with an intake node and a done Overview waypoint; purged after."""
     async with sm() as db:
         uid = uuid4()
         await db.execute(
@@ -664,7 +636,7 @@ async def test_concurrent_inserts_get_distinct_alias_numbers(
         *(_grade_on(sm, session, wp.id, [KeyPointClaim(wp.id, i, "k.")]) for i in range(4))
     )
     numbers = [made[0].alias_no for made in results]
-    assert sorted(numbers) == [6, 7, 8, 9]  # five candidates came first
+    assert sorted(numbers) == [6, 7, 8, 9]
     async with sm() as db:
         rows = await repo.claims_on_path(db, session.id, wp.id)
     stable = {r.claim.id: r.claim.alias_no for r in rows}

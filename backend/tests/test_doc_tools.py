@@ -1,5 +1,3 @@
-"""Document tools (T47): outline, read_section, search over an ExtractedDocument."""
-
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -34,9 +32,9 @@ def test_load_extracted_validates_and_caches(tmp_path: Path) -> None:
     path.write_text(doc.model_dump_json())
     loaded = doc_tools.load_extracted(tmp_path, sid)
     assert loaded == doc
-    assert doc_tools.load_extracted(str(tmp_path), sid) is loaded  # cached
+    assert doc_tools.load_extracted(str(tmp_path), sid) is loaded
     path.write_text(json.dumps({"nope": 1}))
-    with pytest.raises(ValueError):  # invalid content (mtime changed) is refused
+    with pytest.raises(ValueError):
         doc_tools.load_extracted(tmp_path, sid)
 
 

@@ -1,9 +1,3 @@
-"""T35: token crypto, login sessions (cookie), refresh under a per-user lock, logout, /api/me.
-
-Sign-in is driven through `sessions.start` from a test-only route that does what T20's
-callback will do with a mock-GitHub user: exchange a code, read the user, upsert, start.
-"""
-
 import asyncio
 import base64
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -31,10 +25,7 @@ from ahoy.store import auth as auth_store
 from ahoy.store.db import make_engine, make_sessionmaker
 from conftest import SameSession
 
-NEAR_EXPIRY = timedelta(hours=7, minutes=56)  # mock tokens live 8 h; refresh margin is 5 min
-
-
-# --- crypto (no database) ------------------------------------------------------------
+NEAR_EXPIRY = timedelta(hours=7, minutes=56)
 
 
 def test_encrypt_round_trip_with_fresh_nonce() -> None:
@@ -96,7 +87,6 @@ def test_derive_subkey() -> None:
         crypto.derive_subkey(key, b"")
 
 
-# Default APP_ORIGIN; state-changing requests need it plus X-Ahoy-CSRF (security.py).
 CSRF = {"Origin": "http://127.0.0.1:5173", "X-Ahoy-CSRF": "1"}
 
 
@@ -110,9 +100,6 @@ def test_app_startup_rejects_malformed_key() -> None:
     with pytest.raises(ConfigError, match="TOKEN_ENCRYPTION_KEY") as info:
         create_app(_settings(token_encryption_key=bad), "mock", "mock")
     assert bad not in str(info.value)
-
-
-# --- app fixtures --------------------------------------------------------------------
 
 
 class Clock:
@@ -190,9 +177,6 @@ async def _count(db: AsyncSession, table: str) -> int:
     count = int(result.scalar_one())
     await db.commit()
     return count
-
-
-# --- sign-in, cookie, storage --------------------------------------------------------
 
 
 @pytest.mark.db
@@ -305,7 +289,6 @@ async def test_no_plaintext_token_in_db(
     assert stored is not None
     assert stored.access_token.get_secret_value() == secrets_[0]
     assert stored.refresh_token.get_secret_value() == secrets_[1]
-    # The rows are bound to the user: another user id (AAD) cannot decrypt them.
     row = (await db.execute(text("SELECT * FROM github_tokens"))).one()
     await db.commit()
     with pytest.raises(crypto.CryptoError):
@@ -321,7 +304,6 @@ async def test_no_plaintext_token_in_db(
 async def test_swapped_token_columns_do_not_decrypt(
     harness: Harness, client: httpx.AsyncClient, db: AsyncSession
 ) -> None:
-    """The field name is in the AAD: access and refresh ciphertexts cannot be swapped."""
     await harness.sign_in(client)
     uid = harness.users[0]
     await db.execute(
@@ -336,7 +318,6 @@ async def test_swapped_token_columns_do_not_decrypt(
     await db.commit()
     with pytest.raises(crypto.CryptoError):
         await auth_store.get_tokens(db, harness.auth.key, uid)
-    # The app treats undecryptable tokens as signed out.
     assert (await client.get("/api/me")).status_code == 401
     assert await _count(db, "auth_sessions") == 0
 
@@ -348,11 +329,10 @@ async def test_new_cookie_value_every_sign_in(
     first = await harness.sign_in(client)
     second = await harness.sign_in(client)
     assert first != second
-    assert await _count(db, "auth_sessions") == 1  # the replaced cookie's row is gone
+    assert await _count(db, "auth_sessions") == 1
     assert (await client.get("/api/me")).status_code == 200
     client.cookies.set(sessions.SESSION_COOKIE_DEV, first)
     assert (await client.get("/api/me")).status_code == 401
-    # A second browser gets its own session; both stay valid.
     async with harness.client() as other:
         third = await harness.sign_in(other)
         assert third not in (first, second)
@@ -368,17 +348,14 @@ async def test_upsert_user_by_github_id(db: AsyncSession) -> None:
     second = await auth_store.upsert_user(db, renamed, default_model="m2")
     assert second.id == first.id
     assert second.github_login == "new" and second.avatar_url == ""
-    assert second.settings.model == "m1"  # settings are kept
-
-
-# --- signed out, expiry, logout ------------------------------------------------------
+    assert second.settings.model == "m1"
 
 
 @pytest.mark.db
 async def test_me_401_signed_out(client: httpx.AsyncClient) -> None:
     resp = await client.get("/api/me")
     assert resp.status_code == 401
-    assert "set-cookie" not in resp.headers  # no cookie sent, nothing to clear
+    assert "set-cookie" not in resp.headers
     client.cookies.set(sessions.SESSION_COOKIE_DEV, "garbage")
     resp = await client.get("/api/me")
     assert resp.status_code == 401
@@ -417,12 +394,12 @@ async def test_steady_state_request_only_reads(
         statements.clear()
         assert (await client.get("/api/me")).status_code == 200
         writes = {"INSERT", "UPDATE", "DELETE"} & set(statements)
-        assert statements and not writes  # a live session lookup only reads
-        assert await last_seen() == signed_in  # within TOUCH_INTERVAL: no write
+        assert statements and not writes
+        assert await last_seen() == signed_in
         harness.clock.advance(timedelta(seconds=30))
         statements.clear()
         assert (await client.get("/api/me")).status_code == 200
-        assert "DELETE" not in statements and "UPDATE" in statements  # touch only
+        assert "DELETE" not in statements and "UPDATE" in statements
         assert await last_seen() == harness.clock()
     finally:
         event.remove(sync_engine, "before_cursor_execute", record)
@@ -432,7 +409,7 @@ async def test_steady_state_request_only_reads(
 async def test_idle_timeout(harness: Harness, client: httpx.AsyncClient, db: AsyncSession) -> None:
     await harness.sign_in(client)
     harness.clock.advance(timedelta(days=6))
-    assert (await client.get("/api/me")).status_code == 200  # touches last_seen_at
+    assert (await client.get("/api/me")).status_code == 200
     harness.clock.advance(timedelta(days=6, hours=23))
     assert (await client.get("/api/me")).status_code == 200
     harness.clock.advance(timedelta(days=7))
@@ -448,9 +425,9 @@ async def test_absolute_lifetime(
     for _ in range(4):
         harness.clock.advance(timedelta(days=6))
         assert (await client.get("/api/me")).status_code == 200
-    harness.clock.advance(timedelta(days=5, hours=23))  # 29 d 23 h
+    harness.clock.advance(timedelta(days=5, hours=23))
     assert (await client.get("/api/me")).status_code == 200
-    harness.clock.advance(timedelta(hours=1))  # 30 d
+    harness.clock.advance(timedelta(hours=1))
     assert (await client.get("/api/me")).status_code == 401
     assert await _count(db, "auth_sessions") == 0
 
@@ -465,7 +442,6 @@ async def test_logout(harness: Harness, client: httpx.AsyncClient, db: AsyncSess
     assert await _count(db, "auth_sessions") == 0
     client.cookies.set(sessions.SESSION_COOKIE_DEV, value)
     assert (await client.get("/api/me")).status_code == 401
-    # Logging out while signed out is harmless.
     client.cookies.clear()
     assert (await client.post("/auth/logout", headers=CSRF)).status_code == 204
 
@@ -481,12 +457,7 @@ async def test_delete_user_auth(
     assert (await client.get("/api/me")).status_code == 401
 
 
-# --- refresh -------------------------------------------------------------------------
-
-
 def _count_refresh(monkeypatch: pytest.MonkeyPatch, h: "Harness", delay: float = 0.0) -> list[int]:
-    """Count refresh calls. New tokens expire 8 h after the test clock (GitHub's time is the
-    app's time), not after the real clock the mock uses."""
     calls: list[int] = []
     gh = h.github
     original: Callable[[SecretStr], Awaitable[UserTokens]] = gh.refresh
@@ -527,7 +498,6 @@ async def test_refresh_failure_ends_session(
     async with harness.client() as other:
         await harness.sign_in(other)
     assert await _count(db, "auth_sessions") == 2
-    # Revoking the grant kills the refresh token too, so the refresh is refused.
     await harness.github.revoke_grant(harness.issued[0].access_token)
     harness.clock.advance(NEAR_EXPIRY)
     resp = await client.get("/api/me")
@@ -585,7 +555,7 @@ async def test_expired_refresh_token_ends_session(
     resp = await client.get("/api/me")
     assert resp.status_code == 401
     _assert_cleared(resp)
-    assert calls == []  # GitHub is not asked with a dead refresh token
+    assert calls == []
     assert await _count(db, "auth_sessions") == 0
     assert await _count(db, "github_tokens") == 0
 
@@ -624,7 +594,6 @@ async def sm(test_database: URL) -> AsyncIterator[async_sessionmaker[AsyncSessio
 async def test_concurrent_near_expiry_refreshes_once(
     sm: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two requests on separate connections (committed data) notice the expiry together."""
     h = _make_app()
     h.auth.sessionmaker = sm
     calls = _count_refresh(monkeypatch, h, delay=0.1)
@@ -648,7 +617,6 @@ async def test_concurrent_near_expiry_refreshes_once(
 async def test_cancelled_request_still_saves_refreshed_tokens(
     sm: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The client goes away mid-refresh: GitHub already rotated, so the new pair is saved."""
     h = _make_app()
     h.auth.sessionmaker = sm
     calls = _count_refresh(monkeypatch, h, delay=0.2)
@@ -663,7 +631,7 @@ async def test_cancelled_request_still_saves_refreshed_tokens(
             request.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await request
-            assert h.auth.tasks  # the refresh is still running
+            assert h.auth.tasks
             await asyncio.gather(*h.auth.tasks)
             async with sm() as db:
                 stored = await auth_store.get_tokens(db, h.auth.key, h.users[0])

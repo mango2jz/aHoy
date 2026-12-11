@@ -1,6 +1,3 @@
-"""Claim status derivation (spec/claims.md -> Status derivation): hand cases and a property
-test over every event sequence up to length 6 (no new dependency)."""
-
 import itertools
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -20,8 +17,8 @@ KINDS = (
     "check_failed",
 )
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
-ON = uuid4()  # a node on the path
-OFF = uuid4()  # a node in a sibling branch
+ON = uuid4()
+OFF = uuid4()
 PATH = frozenset({ON})
 STEPS = [uuid4() for _ in range(6)]
 
@@ -43,9 +40,6 @@ def ev(i: int, kind: str, *, on: bool = True, step: UUID | None = None) -> Ev:
 
 def seq(*kinds: str) -> list[Ev]:
     return [ev(i, k) for i, k in enumerate(kinds)]
-
-
-# --- hand cases --------------------------------------------------------------------------
 
 
 def test_no_events_is_unassessed() -> None:
@@ -72,7 +66,6 @@ def test_pass_then_fail_is_challenged() -> None:
 
 def test_partial_counts_as_not_passed() -> None:
     assert derive_status(seq("check_passed", "check_partial"), PATH) == "challenged"
-    # Only passes after the latest partial count.
     assert derive_status(seq("check_passed", "check_partial", "check_passed"), PATH) == (
         "passed_once"
     )
@@ -95,7 +88,7 @@ def test_order_is_created_at_then_id_not_input_order() -> None:
         Ev(UUID(int=2), ON, STEPS[0], "check_failed", T0),
         Ev(UUID(int=1), ON, STEPS[1], "check_passed", T0),
     ]
-    assert derive_status(tied, PATH) == "challenged"  # same time: the larger id is later
+    assert derive_status(tied, PATH) == "challenged"
 
 
 def test_off_path_events_are_ignored() -> None:
@@ -104,14 +97,7 @@ def test_off_path_events_are_ignored() -> None:
     assert derive_status([ev(0, "check_passed", on=False)], PATH) == "unassessed"
 
 
-# --- property test -----------------------------------------------------------------------
-# An independent oracle: one predicate per rule, written from the spec text, without the
-# first-match ordering. Exactly one must hold for every sequence.
-
-
 class Seen:
-    """What the oracle reads: the on-path events in order, and the checks among them."""
-
     def __init__(self, events: Sequence[Ev]) -> None:
         self.on = sorted(
             (e for e in events if e.node_id in PATH), key=lambda e: (e.created_at, e.id)
@@ -139,7 +125,7 @@ ORACLE: dict[ClaimStatus, Callable[[Seen], bool]] = {
 }
 
 MAX_LEN = 6
-FULL_MASK_LEN = 4  # every on/off assignment up to this length; sampled masks above it
+FULL_MASK_LEN = 4
 
 
 def _masks(n: int, full: bool) -> Iterator[tuple[bool, ...]]:
@@ -152,14 +138,14 @@ def _masks(n: int, full: bool) -> Iterator[tuple[bool, ...]]:
         return
     yield (False,) * n
     yield tuple(i % 2 == 1 for i in range(n))
-    yield tuple(i != n - 1 for i in range(n))  # the latest event off-path
+    yield tuple(i != n - 1 for i in range(n))
     yield tuple(i != 0 for i in range(n))
 
 
 StepOf = Callable[[int], UUID]
 STEP_SCHEMES: dict[str, StepOf] = {
     "distinct": lambda i: STEPS[i],
-    "pairs": lambda i: STEPS[i // 2],  # two events per step
+    "pairs": lambda i: STEPS[i // 2],
     "one_step": lambda i: STEPS[0],
 }
 
@@ -180,8 +166,6 @@ def test_every_sequence_matches_exactly_one_rule(scheme: str) -> None:
     count = 0
     for n in range(MAX_LEN + 1):
         for kinds in itertools.product(KINDS, repeat=n):
-            # The on/off spread is enumerated with distinct steps; the step schemes that
-            # repeat step ids are what the other runs vary.
             for mask in _masks(n, full=scheme == "distinct"):
                 events = [
                     Ev(

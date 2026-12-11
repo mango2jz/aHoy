@@ -1,5 +1,3 @@
-"""T61: GitHub token gating for Google-capable accounts."""
-
 import asyncio
 import secrets
 from collections.abc import AsyncIterator
@@ -515,7 +513,6 @@ async def test_link_and_gating_commit_orders_preserve_signed_in_linked_user(
                 assert await check == 401
                 await link
             async with maker() as link_db:
-                # Link confirmation rotates/reopens the cookie after its commit.
                 cookie = secrets.token_urlsafe(32)
                 await auth_store.create_auth_session(link_db, hash_cookie(cookie), user.id)
 

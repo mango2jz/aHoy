@@ -1,11 +1,3 @@
-"""T7: steer API, step events (SSE) and the step runner, on committed rows.
-
-Requests, the runner and the SSE streams run concurrently, so this file uses the real
-sessionmaker on this run's test database (not the rolled-back shared session) and removes
-every row it made afterwards. Mock provider and mock GitHub throughout. Steps are held at
-explicit gates (asyncio events); the only timer is the SSE re-check interval.
-"""
-
 import asyncio
 import contextlib
 import json
@@ -76,22 +68,17 @@ pytestmark = pytest.mark.db
 
 ORIGIN = "http://127.0.0.1:5173"
 CSRF = {"Origin": ORIGIN, "X-Ahoy-CSRF": "1"}
-DEMO = 7001  # private: alice and bob can read it, mallory cannot
+DEMO = 7001
 PUBLIC = 7002
 SHA = "0" * 40
-WAIT = 20  # seconds: a bound on every wait, never a pace
+WAIT = 20
 USERS = ("alice", "bob", "mallory")
 
 Maker = async_sessionmaker[AsyncSession]
 
 
-# --- scripted providers ---------------------------------------------------------------
-
-
 @dataclass
 class Gate:
-    """A pause in a script: `reached` is set when the step gets there, then it waits."""
-
     reached: asyncio.Event = field(default_factory=asyncio.Event)
     release: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -155,8 +142,6 @@ def grade(
 
 
 class Providers:
-    """Per-instruction scripts for the runner; anything else gets the demo script."""
-
     def __init__(self) -> None:
         self.scripts: dict[str, Scripted] = {}
 
@@ -168,9 +153,6 @@ class Providers:
         return self.scripts.pop(step.instruction, None) or MockProvider(
             demo_script(wedge=step.wedge)
         )
-
-
-# --- fixtures -------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -240,8 +222,6 @@ class Env:
         return session
 
     async def overview(self, session: Session, owner: User) -> GraphNode:
-        """Run an Overview step (demo script) off the root to its waypoint: a shortcut that
-        skips the Intake step (`intake_then_overview` is the real flow)."""
         async with self.sm() as db:
             step = await self.runner.admit(
                 db,
@@ -255,7 +235,6 @@ class Env:
         return (await self.nodes(step.id))[-1]
 
     async def intake(self, session: Session, owner: User) -> GraphNode:
-        """Run the session's Intake step (demo script) to its final node."""
         async with self.sm() as db:
             await self.runner.start_intake(db, session, owner)
             [step] = [s for s in await repo.session_steps(db, session.id) if s.wedge == "intake"][
@@ -265,8 +244,6 @@ class Env:
         return (await self.nodes(step.id))[-1]
 
     async def intake_then_overview(self, session: Session, owner: User) -> GraphNode:
-        """The real flow: the Intake step, an empty (Skip) intake submission, which inserts
-        the Overview step off the intake node, then that step run to its waypoint."""
         intake = await self.intake(session, owner)
         assert intake.kind == "intake"
         async with self.sm() as db:
@@ -333,7 +310,7 @@ async def env(sm: Maker, tmp_path: Path) -> AsyncIterator[Env]:
     )
     app = create_app(settings, "mock", "mock")
     auth: AuthState = app.state.auth
-    auth.sessionmaker = sm  # get_db, the preparer and the runner all use it
+    auth.sessionmaker = sm
     providers = Providers()
     app.state.runner.provider_for = providers
     await _cleanup(sm)
@@ -345,9 +322,6 @@ async def env(sm: Maker, tmp_path: Path) -> AsyncIterator[Env]:
         await app.state.preparer.shutdown(WAIT)
         await app.state.runner.shutdown()
         await _cleanup(sm)
-
-
-# --- SSE helpers ----------------------------------------------------------------------
 
 
 @dataclass
@@ -376,7 +350,6 @@ def events_url(step_id: UUID | str) -> str:
 
 
 async def until(cond: Callable[[], bool]) -> None:
-    """Yield to the loop until `cond()` holds (bounded)."""
 
     async def spin() -> None:
         while not cond():
@@ -404,9 +377,6 @@ async def steer(
 
 def kinds(events: list[Sse]) -> list[tuple[str, str]]:
     return [(e.event, e.id) for e in events]
-
-
-# --- create -> ready -> Overview ------------------------------------------------------
 
 
 async def test_ready_session_starts_intake_seen_live(env: Env) -> None:
@@ -459,22 +429,18 @@ async def test_ready_session_starts_intake_seen_live(env: Env) -> None:
 
 
 async def test_intake_starts_once(env: Env) -> None:
-    """A second ready transition cannot happen, and a second admit is refused."""
     alice = await env.client("alice")
     owner = await env.user(alice)
     session = await env.session(owner, status="preparing")
     prep: Preparer = env.app.state.preparer
-    await prep.prepare(session)  # the cached snapshot: ready, Intake admitted
-    await prep.prepare(session)  # no longer preparing: nothing happens
+    await prep.prepare(session)
+    await prep.prepare(session)
     await env.runner.drain()
     async with env.sm() as db:
         steps = await repo.session_steps(db, session.id)
-        await prep.start_intake(session)  # refused by the one-live-Intake index; logged
+        await prep.start_intake(session)
         assert len(await repo.session_steps(db, session.id)) == 1
     assert [(s.wedge, s.parent_node_id, s.status) for s in steps] == [("intake", None, "done")]
-
-
-# --- steering ---------------------------------------------------------------------------
 
 
 async def test_steer_from_overview_context_excludes_siblings(env: Env) -> None:
@@ -490,7 +456,7 @@ async def test_steer_from_overview_context_excludes_siblings(env: Env) -> None:
     a_id = UUID(resp.json()["step_id"])
     await env.runner.drain()
     a_step = await env.step(a_id)
-    assert a_step.instruction == "SIBLING_A please"  # stripped
+    assert a_step.instruction == "SIBLING_A please"
     assert a_step.parent_node_id == overview.id and a_step.status == "done"
 
     b = env.providers.add("then B", list_dir(), answer("Second"))
@@ -505,13 +471,12 @@ async def test_steer_from_overview_context_excludes_siblings(env: Env) -> None:
     assert b_nodes[0].parent_id == overview.id
     assert b_nodes[-1].waypoint is not None and b_nodes[-1].waypoint.title == "Second"
     seen = "\n".join(m.text for call in b.calls for m in call)
-    assert "Mock answer" in seen  # the Overview, on B's path
-    assert "SIBLING_A" not in seen  # the sibling branch never leaks in
+    assert "Mock answer" in seen
+    assert "SIBLING_A" not in seen
     async with env.sm() as db:
         path = await repo.root_path(db, b_nodes[-1].id)
     assert [n.kind for n in path] == ["root", "tool", "waypoint", "tool", "waypoint"]
 
-    # Steering from the new waypoint works too (only waypoints can be steered).
     resp = await steer(alice, session.id, b_nodes[-1].id, "deeper still")
     assert resp.status_code == 201
     await env.runner.drain()
@@ -527,7 +492,7 @@ async def test_steer_validation_and_states(env: Env) -> None:
     async with env.sm() as db:
         root = (await repo.load_nodes(db, session.id))[0]
 
-    bad = [root.id, other_wp.id, uuid4()]  # wrong kind, another session, missing
+    bad = [root.id, other_wp.id, uuid4()]
     answers = [await steer(alice, session.id, p, "x") for p in bad]
     assert {r.status_code for r in answers} == {422}
     assert {json.dumps(r.json()) for r in answers} == {
@@ -545,9 +510,9 @@ async def test_steer_validation_and_states(env: Env) -> None:
         f"/api/sessions/{session.id}/steer",
         json={"parent_id": str(overview.id), "wedge": "deeper", "instruction": "x"},
     )
-    assert resp.status_code == 403  # CSRF
+    assert resp.status_code == 403
     async with env.sm() as db:
-        assert len(await repo.session_steps(db, session.id)) == 1  # nothing was admitted
+        assert len(await repo.session_steps(db, session.id)) == 1
 
 
 async def test_explore_uses_a_parent_direction_verbatim(env: Env) -> None:
@@ -974,9 +939,6 @@ async def test_viewer_403_stranger_404(env: Env) -> None:
         assert len(await repo.session_steps(db, session.id)) == 1
 
 
-# --- the event stream -----------------------------------------------------------------
-
-
 async def test_mid_step_subscriber_gets_status_replay_then_live(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -985,7 +947,7 @@ async def test_mid_step_subscriber_gets_status_replay_then_live(
 
     async def step_nodes(db: AsyncSession, step_id: UUID) -> list[GraphNode]:
         nodes = await real_step_nodes(db, step_id)
-        replayed.set()  # the stream has read what it replays
+        replayed.set()
         return nodes
 
     alice = await env.client("alice")
@@ -996,7 +958,7 @@ async def test_mid_step_subscriber_gets_status_replay_then_live(
     gate = Gate()
     env.providers.add("mid", list_dir(), gate, list_dir(), answer("Done"))
     step_id = UUID((await steer(alice, session.id, overview.id, "mid")).json()["step_id"])
-    await asyncio.wait_for(gate.reached.wait(), WAIT)  # the first tool node is persisted
+    await asyncio.wait_for(gate.reached.wait(), WAIT)
 
     stream = subscribe(env, alice, step_id)
     await asyncio.wait_for(replayed.wait(), WAIT)
@@ -1004,8 +966,8 @@ async def test_mid_step_subscriber_gets_status_replay_then_live(
     events = parse_sse((await done(stream)).text)
     assert kinds(events) == [
         ("status", "0"),
-        ("tool_done", "2"),  # replayed
-        ("tool_started", "3"),  # live from here
+        ("tool_done", "2"),
+        ("tool_started", "3"),
         ("tool_done", "4"),
         ("waypoint", "6"),
     ]
@@ -1022,7 +984,6 @@ async def test_mid_step_subscriber_gets_status_replay_then_live(
 
 
 async def test_live_and_replay_overlap_sends_each_node_once(env: Env) -> None:
-    """Released before the replay read: nodes both replayed and published go out once."""
     alice = await env.client("alice")
     owner = await env.user(alice)
     session = await env.session(owner)
@@ -1036,7 +997,7 @@ async def test_live_and_replay_overlap_sends_each_node_once(env: Env) -> None:
     gate.release.set()
     events = parse_sse((await done(stream)).text)
     node_ids = [int(e.id) for e in events if e.event != "status" and e.event != "tool_started"]
-    assert node_ids == [2, 4, 6]  # every persisted node exactly once, in order
+    assert node_ids == [2, 4, 6]
     assert [int(e.id) for e in events] == sorted(int(e.id) for e in events)
 
 
@@ -1051,7 +1012,6 @@ async def test_last_event_id_resume(env: Env) -> None:
     full = parse_sse((await alice.get(url)).text)
     assert kinds(full) == [("status", "0"), ("tool_done", "2"), ("waypoint", "4")]
     resumed = parse_sse((await alice.get(url, headers={"Last-Event-ID": "2"})).text)
-    # status carries the resume cursor as its id, so it never rewinds lastEventId
     assert kinds(resumed) == [("status", "2"), ("waypoint", "4")]
     assert resumed[0].data["seq"] == 0 and resumed[0].data["status"] == "done"
     for bad in ("abc", "-5", ""):
@@ -1070,27 +1030,25 @@ def test_parse_last_event_id() -> None:
 
 
 async def test_guarded_rechecks_before_a_waiting_event() -> None:
-    """A due re-check runs before the next event even when events never stop coming."""
     log: list[str] = []
 
     async def steady() -> AsyncIterator[AnyStepEvent]:
-        while True:  # an event is always ready: no gap for the timer to fall into
+        while True:
             yield StatusEvent(seq=0, status="running")
 
     async def still_allowed() -> bool:
         log.append("check")
-        return log.count("check") <= 3  # access is lost at the 4th check
+        return log.count("check") <= 3
 
     async def consume() -> None:
-        async for _ in guarded(steady(), still_allowed, 0.0):  # every event is past due
+        async for _ in guarded(steady(), still_allowed, 0.0):
             log.append("event")
 
-    await asyncio.wait_for(consume(), WAIT)  # without the re-check it would never end
+    await asyncio.wait_for(consume(), WAIT)
     assert log == ["check", "event"] * 3 + ["check"]
 
 
 async def test_guarded_rechecks_once_per_interval() -> None:
-    """After a check the next one waits a full interval: a steady flow is no hot loop."""
     checks = 0
 
     async def steady() -> AsyncIterator[AnyStepEvent]:
@@ -1114,7 +1072,6 @@ async def test_guarded_rechecks_once_per_interval() -> None:
 async def test_github_unavailable_keeps_the_stream_open(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A re-check that meets a GitHub outage (503) is not a revocation."""
     env.app.state.sse_recheck_s = 0.05
     sent = 0
     real_sse = events_api._sse
@@ -1135,7 +1092,7 @@ async def test_github_unavailable_keeps_the_stream_open(
 
     monkeypatch.setattr(events_api, "_sse", counting_sse)
     stream = subscribe(env, alice, step_id)
-    await until(lambda: sent == 2)  # status + tool_done are out before GitHub goes down
+    await until(lambda: sent == 2)
 
     outage = True
     failed = 0
@@ -1149,7 +1106,7 @@ async def test_github_unavailable_keeps_the_stream_open(
         return await real_can_read(token, repo_id)
 
     monkeypatch.setattr(env.gh, "can_read_repo", can_read_repo)
-    await until(lambda: failed >= 3 or stream.done())  # several re-checks met the outage
+    await until(lambda: failed >= 3 or stream.done())
     assert not stream.done()
     assert env.app.state.bus.subscriber_count(step_id) == 1
 
@@ -1157,7 +1114,7 @@ async def test_github_unavailable_keeps_the_stream_open(
     gate.release.set()
     events = parse_sse((await done(stream)).text)
     assert kinds(events)[:2] == [("status", "0"), ("tool_done", "2")]
-    assert events[-1].event == "waypoint"  # sent after the outage: the stream stayed open
+    assert events[-1].event == "waypoint"
 
 
 async def test_revoked_access_closes_the_stream(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1167,7 +1124,7 @@ async def test_revoked_access_closes_the_stream(env: Env, monkeypatch: pytest.Mo
 
     def counting_sse(event: AnyStepEvent, cursor: int) -> ServerSentEvent:
         nonlocal sent
-        sent += 1  # a stream has handed this event to the response
+        sent += 1
         return real_sse(event, cursor)
 
     alice, bob = await env.client("alice"), await env.client("bob")
@@ -1182,12 +1139,9 @@ async def test_revoked_access_closes_the_stream(env: Env, monkeypatch: pytest.Mo
     monkeypatch.setattr(events_api, "_sse", counting_sse)
     viewer = subscribe(env, bob, step_id)
     owner_stream = subscribe(env, alice, step_id)
-    # Both streams have sent status + tool_done: revoke only then. (Waiting only for the
-    # replays to be read is not enough: a re-check in flight across the revoke ends the
-    # viewer's stream before it sends what it read.)
     await until(lambda: sent == 4)
     env.gh.revoke_access("bob", DEMO)
-    resp = await done(viewer)  # ends while the step is still running
+    resp = await done(viewer)
     assert resp.status_code == 200
     assert kinds(parse_sse(resp.text)) == [("status", "0"), ("tool_done", "2")]
     assert not owner_stream.done()
@@ -1196,9 +1150,6 @@ async def test_revoked_access_closes_the_stream(env: Env, monkeypatch: pytest.Mo
     gate.release.set()
     owner_events = parse_sse((await done(owner_stream)).text)
     assert owner_events[-1].event == "waypoint"
-
-
-# --- lifecycle --------------------------------------------------------------------------
 
 
 async def test_restart_marks_open_steps_interrupted(env: Env) -> None:
@@ -1225,7 +1176,7 @@ async def test_restart_marks_open_steps_interrupted(env: Env) -> None:
             assert (await env.step(step_id)).status == "interrupted"
             [node] = await env.nodes(step_id)
             assert (node.kind, node.error, node.parent_id) == ("error", "interrupted", overview.id)
-        assert (await env.step(overview.step_id or uuid4())).status == "done"  # untouched
+        assert (await env.step(overview.step_id or uuid4())).status == "done"
         events = parse_sse((await alice.get(events_url(running.id))).text)
         assert kinds(events) == [("status", "0"), ("error", "2")]
         assert events[0].data["status"] == "interrupted"
@@ -1234,7 +1185,6 @@ async def test_restart_marks_open_steps_interrupted(env: Env) -> None:
 async def test_cancel_session_cancels_running_step_and_closes_streams(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """What session deletion (T29) does before purging."""
     replays = 0
     real_step_nodes = repo.step_nodes
 
@@ -1254,7 +1204,6 @@ async def test_cancel_session_cancels_running_step_and_closes_streams(
     await asyncio.wait_for(gate.reached.wait(), WAIT)
     monkeypatch.setattr(repo, "step_nodes", step_nodes)
     stream = subscribe(env, alice, step_id)
-    # Cancel only after the replay was read: a close during the read sends nothing.
     await until(lambda: replays == 1 and env.app.state.bus.subscriber_count(step_id) == 1)
 
     await env.runner.cancel_session(session.id)
@@ -1273,7 +1222,7 @@ async def test_shutdown_closes_every_running_step(env: Env) -> None:
     owner = await env.user(alice)
     gates, step_ids = [], []
     sessions = [await env.session(owner) for _ in range(2)]
-    overviews = [await env.overview(s, owner) for s in sessions]  # drains: before any hold
+    overviews = [await env.overview(s, owner) for s in sessions]
     for i, (session, overview) in enumerate(zip(sessions, overviews, strict=True)):
         gate = Gate()
         env.providers.add(f"hold {i}", gate, answer("never"))
@@ -1294,7 +1243,7 @@ async def test_snapshot_failure_ends_in_one_error_node(env: Env) -> None:
     owner = await env.user(alice)
     session = await env.session(owner)
     overview = await env.overview(session, owner)
-    broken = await env.session(owner, repo_id=PUBLIC)  # SHA 000... does not exist there
+    broken = await env.session(owner, repo_id=PUBLIC)
     async with env.sm() as db:
         step = await env.runner.admit(
             db, broken, owner, parent_node_id=None, wedge="overview", instruction="x"
@@ -1328,19 +1277,17 @@ async def test_submit_after_the_task_ended_does_not_run_again(env: Env) -> None:
     assert overview.step_id is not None
     step = await env.step(overview.step_id)
     again = env.providers.add(step.instruction, answer("again"))
-    env.runner.submit(step, session, owner)  # the store refuses: the step is not queued
+    env.runner.submit(step, session, owner)
     await env.runner.drain()
-    assert again.calls == []  # never ran
+    assert again.calls == []
     assert [n.kind for n in await env.nodes(step.id)] == ["tool", "waypoint"]
     assert (await env.step(step.id)).status == "done"
 
 
 async def test_startup_starts_a_missing_intake(env: Env) -> None:
-    """A ready session whose Intake step was never admitted (crash) gets it at startup; an
-    Overview is never started by recovery."""
     alice = await env.client("alice")
     owner = await env.user(alice)
-    session = await env.session(owner)  # ready, no steps
+    session = await env.session(owner)
     with_intake = await env.session(owner)
     await env.intake(with_intake, owner)
     preparing = await env.session(owner, status="preparing")
@@ -1349,17 +1296,14 @@ async def test_startup_starts_a_missing_intake(env: Env) -> None:
         await env.runner.drain()
         async with env.sm() as db:
             [step] = await repo.session_steps(db, session.id)
-            assert len(await repo.session_steps(db, with_intake.id)) == 1  # not twice
+            assert len(await repo.session_steps(db, with_intake.id)) == 1
             assert await repo.session_steps(db, preparing.id) == []
         assert step.parent_node_id is None and step.status == "done"
         assert (step.wedge, step.instruction) == ("intake", INTAKE_INSTRUCTION)
         assert [n.kind for n in await env.nodes(step.id)][-1] == "intake"
-        async with env.sm() as db:  # a second admit is refused quietly
+        async with env.sm() as db:
             await env.runner.start_intake(db, session, owner)
             assert len(await repo.session_steps(db, session.id)) == 1
-
-
-# --- failed steps: dismiss and retry (failure notice) -----------------------------------
 
 
 def final_node(session: Session, step: Step, parent_id: UUID, **kw: Any) -> GraphNode:
@@ -1386,8 +1330,6 @@ async def failed_step(
     allow_command: str | None = None,
     error: str | None = None,
 ) -> Step:
-    """A closed failed step: `interrupted` (error node "interrupted"), or `error` with an
-    error node saying `error`."""
     async with env.sm() as db:
         step = await repo.create_step(
             db,
@@ -1411,7 +1353,6 @@ async def failed_step(
 
 
 async def stub_waypoint(env: Env, session: Session) -> GraphNode:
-    """An Overview step closed with a waypoint off the root, without running it."""
     async with env.sm() as db:
         root = (await repo.load_nodes(db, session.id))[0]
         step = await repo.create_step(
@@ -1513,16 +1454,16 @@ async def test_dismiss(env: Env) -> None:
 
     assert (await dismiss(bob, session.id, failed.id)).status_code == 403
     assert (await dismiss(mallory, session.id, failed.id)).status_code == 404
-    assert await dismissed(env, session.id) == set()  # no mutation on refusal
+    assert await dismissed(env, session.id) == set()
 
-    for _ in range(2):  # idempotent
+    for _ in range(2):
         resp = await dismiss(alice, session.id, failed.id)
         assert resp.status_code == 204 and resp.content == b""
     assert await dismissed(env, session.id) == {failed.id}
 
     resp = await dismiss(alice, session.id, overview.step_id)
     assert resp.status_code == 409 and reason(resp) == "not_failed"
-    for step_id in (other_failed.id, uuid4()):  # another session's step, no step
+    for step_id in (other_failed.id, uuid4()):
         assert (await dismiss(alice, session.id, step_id)).status_code == 404
     assert await dismissed(env, other.id) == set()
 
@@ -1537,7 +1478,7 @@ async def test_retry_admits_one_step_and_dismisses(env: Env) -> None:
     session = await env.session(owner, shared=True)
     overview = await env.intake_then_overview(session, owner)
     failed = await failed_step(env, session, overview.id, wedge="quiz", instruction="ask me")
-    async with env.sm() as db:  # the owner's current mode applies, not the stored one
+    async with env.sm() as db:
         await auth_store.set_user_settings(
             db, owner.id, UserSettings(mode="read_only", model=owner.settings.model)
         )
@@ -1582,9 +1523,6 @@ async def test_concurrent_retries_with_one_quota_slot_admit_one(env: Env) -> Non
     env.runner.limits = Limits(user_max_daily_steps=used + 1, user_max_running_steps=10)
     before = await step_ids(env, session.id)
 
-    # Two requests, two independent DB connections (NullPool sessionmaker), forced to
-    # overlap: a third connection holds the session row lock that create_step takes first,
-    # both retries queue on it, then it is released.
     waiting = text(
         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
         " AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()"
@@ -1604,11 +1542,11 @@ async def test_concurrent_retries_with_one_quota_slot_admit_one(env: Env) -> Non
             await asyncio.wait_for(both_blocked(), WAIT)
             assert not any(t.done() for t in tasks)
         finally:
-            await holder.rollback()  # release the lock
+            await holder.rollback()
         a, b = await asyncio.wait_for(asyncio.gather(*tasks), WAIT)
     assert sorted([a.status_code, b.status_code]) == [201, 409]
     refused = a if a.status_code == 409 else b
-    assert reason(refused) == "already_handled"  # checked before the quota: not 429
+    assert reason(refused) == "already_handled"
     await env.runner.drain()
     assert len(await step_ids(env, session.id)) == len(before) + 1
     assert await dismissed(env, session.id) == {failed.id}
@@ -1633,28 +1571,26 @@ async def test_retry_over_quota_writes_nothing(env: Env) -> None:
     resp = await retry(alice, session.id, failed.id)
     assert resp.status_code == 429 and reason(resp) == "quota_exceeded"
     assert await step_ids(env, session.id) == before
-    assert await dismissed(env, session.id) == set()  # the notice stays
+    assert await dismissed(env, session.id) == set()
 
 
 async def test_retry_unsupported(env: Env) -> None:
     alice = await env.client("alice")
     owner = await env.user(alice)
     session = await env.session(owner)
-    # Failed Intake and Overview steps first: a done Overview allows no second one.
     intake = await failed_step(env, session, None, wedge="intake")
     over = await failed_step(env, session, None, wedge=OVERVIEW_WEDGE)
     overview = await env.overview(session, owner)
     quiz_answer = await failed_step(env, session, overview.id, wedge="quiz_answer")
     first = await failed_step(env, session, overview.id)
     [error] = await env.nodes(first.id)
-    legacy = await failed_step(env, session, error.id)  # a pre-v6.2 steer of an error node
+    legacy = await failed_step(env, session, error.id)
     before = await step_ids(env, session.id)
 
     for step in (intake, over, quiz_answer, legacy):
         resp = await retry(alice, session.id, step.id)
         assert resp.status_code == 409, (step.wedge, resp.text)
         assert reason(resp) == "retry_unsupported"
-        # Dismiss is still offered for every one of them.
         assert (await dismiss(alice, session.id, step.id)).status_code == 204
     assert await step_ids(env, session.id) == before
 
@@ -1664,7 +1600,7 @@ async def test_retry_allow_blocked(env: Env) -> None:
     owner = await env.user(alice)
     session = await env.session(owner)
     overview = await env.overview(session, owner)
-    command = "echo " + "x" * 2500  # over SteerRequest's 2000 cap: never re-validated
+    command = "echo " + "x" * 2500
     failed = await failed_step(
         env,
         session,
@@ -1685,7 +1621,6 @@ async def test_retry_allow_blocked(env: Env) -> None:
     )
     await env.runner.drain()
 
-    # The action is ALLOW_BLOCKED, so a document session answers 422.
     async with env.sm() as db:
         doc, _root = await repo.create_session(
             db,

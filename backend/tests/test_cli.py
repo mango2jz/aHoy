@@ -11,7 +11,6 @@ ARGV = ["serve", "--github", "mock", "--provider", "mock"]
 
 @pytest.fixture(autouse=True)
 def isolate(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Never read .env files, and never start a real server.
     monkeypatch.setattr(cli, "Settings", lambda: Settings(_env_file=None))
 
     def no_server(*args: object, **kwargs: object) -> None:

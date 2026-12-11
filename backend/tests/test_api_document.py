@@ -1,5 +1,3 @@
-"""T54: the document API returns only bounded, extracted paragraph text."""
-
 from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import UUID

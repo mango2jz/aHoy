@@ -1,5 +1,3 @@
-"""T39 offline half: the v6 wire schemas and the probe CLI, without calling Gemini."""
-
 import json
 from pathlib import Path
 from typing import Any, cast
@@ -48,7 +46,6 @@ DOC = {
 
 
 def _flat(ref: dict[str, Any]) -> dict[str, Any]:
-    """The same ref as Gemini writes it on the flat wire (other kind's fields null)."""
     keys = ("path", "start_line", "end_line", "section_id", "start_par", "end_par", "quote")
     return dict.fromkeys(keys) | ref
 
@@ -124,7 +121,6 @@ def test_union_wire_requires_ref_kind() -> None:
 
 @pytest.mark.parametrize("model", MODELS)
 def test_flat_wire_is_accepted_by_sdk_response_schema(model: type[BaseModel]) -> None:
-    """The SDK's client-side `response_schema` conversion (no network) takes the flat twin."""
     config = build_probe_config(model, "flat", None)
     assert config.response_schema == types.Schema.model_validate(wire_schema(model, "flat"))
     schema = _transformers.t_schema(genai.Client(api_key="offline"), config.response_schema)
@@ -144,8 +140,8 @@ def test_flat_ref_round_trip(ref: dict[str, Any], cls: type[BaseModel]) -> None:
 @pytest.mark.parametrize(
     "ref",
     [
-        {"kind": "code", "path": "a.py", "start_line": 1, "note": "x"},  # no end_line
-        {"kind": "doc", "section_id": "s1", "start_par": 1, "end_par": 1, "note": "x"},  # no quote
+        {"kind": "code", "path": "a.py", "start_line": 1, "note": "x"},
+        {"kind": "doc", "section_id": "s1", "start_par": 1, "end_par": 1, "note": "x"},
     ],
 )
 def test_flat_ref_missing_field_for_kind_fails(ref: dict[str, Any]) -> None:
@@ -196,14 +192,12 @@ def test_cli_parser_without_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
         ["--probe", "--wire", "flat", "--model", "gemini-x", "--record", str(tmp_path)]
     )
     assert (args.probe, args.wire, args.model, args.record) == (True, "flat", "gemini-x", tmp_path)
-    assert main([]) == 2  # no --probe: help only, no network
+    assert main([]) == 2
 
 
 def test_cli_probe_without_key_exits_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No key: exit 2 before any client exists. Independent of the environment and of
-    other tests: settings are pinned keyless and building a provider fails the test."""
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setenv("AHOY_NO_ENV_FILE", "1")  # keep a developer's .env key out of it
+    monkeypatch.setenv("AHOY_NO_ENV_FILE", "1")
     monkeypatch.setattr(probe_v6, "Settings", lambda: Settings(_env_file=None, gemini_api_key=None))
 
     def no_client(*_a: Any, **_k: Any) -> Any:

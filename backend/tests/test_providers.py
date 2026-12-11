@@ -1,9 +1,3 @@
-"""Providers: mock replay, Turn schemas, and Gemini parsing against synthetic fixtures.
-
-The fixtures in fixtures/gemini/ are synthetic (hand-built in the google-genai response
-shape), not recorded. No test calls the network.
-"""
-
 import asyncio
 import json
 from pathlib import Path
@@ -56,11 +50,8 @@ ANSWER = AnswerTurn(action="answer", answer=WAYPOINT)
 
 def load(name: str) -> types.GenerateContentResponse:
     body: dict[str, Any] = json.loads((FIXTURES / f"{name}.json").read_text())
-    body.pop("_synthetic", None)  # only hand-built fixtures carry this label
+    body.pop("_synthetic", None)
     return types.GenerateContentResponse.model_validate(body)
-
-
-# --- schemas ---------------------------------------------------------------
 
 
 def test_turn_union_discriminates_on_action() -> None:
@@ -114,9 +105,6 @@ def test_inconsistent_flat_turn_is_rejected(flat: dict[str, Any]) -> None:
         FlatTurn.model_validate(flat).to_turn()
 
 
-# --- mock --------------------------------------------------------------------
-
-
 def test_mock_replays_script_then_raises() -> None:
     mock = MockProvider([TOOL, ANSWER])
     msgs = [Message(role="user", text="go")]
@@ -146,9 +134,6 @@ def test_mock_prompt_log_only_outside_prod(
         assert not log.exists()
 
 
-# --- gemini parsing (synthetic fixtures) -------------------------------------
-
-
 @pytest.mark.parametrize(
     ("fixture", "wire", "kind"),
     [
@@ -156,9 +141,7 @@ def test_mock_prompt_log_only_outside_prod(
         ("synthetic_union_answer", "union", AnswerTurn),
         ("synthetic_flat_tool", "flat", ToolTurn),
         ("synthetic_flat_answer", "flat", AnswerTurn),
-        # A real response from gemini-3.5-flash, recorded by --probe on 2026-11-25.
         ("recorded_union_tool", "union", ToolTurn),
-        # The recorded answer of that probe, reshaped by hand to the v6 waypoint (T41).
         ("synthetic_v6_union_answer", "union", AnswerTurn),
     ],
 )
@@ -248,7 +231,6 @@ def _raise(exc: Exception) -> Any:
     ],
 )
 def test_gemini_failures_are_provider_errors_without_the_key(handler: Any) -> None:
-    """Every failure is a ProviderError and the API key never shows. No network: mock transport."""
     provider = GeminiProvider(Settings(_env_file=None, gemini_api_key=SecretStr(CANARY_KEY)))
     provider._client = genai.Client(
         api_key=CANARY_KEY,
@@ -264,7 +246,6 @@ def test_gemini_failures_are_provider_errors_without_the_key(handler: Any) -> No
 
 
 def _arms(schema: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Every object schema (the root and each $defs entry) that has an `action` property."""
     found = dict(schema.get("$defs", {}))
     found["<root>"] = schema
     return {n: d for n, d in found.items() if "action" in d.get("properties", {})}
@@ -289,7 +270,6 @@ def test_union_wire_schema_pins_action_with_const_and_enum(turn_schema: Any) -> 
     [("recorded_union_tool", "ToolTurn"), ("synthetic_v6_union_answer", "AnswerTurn")],
 )
 def test_recorded_turns_match_the_wire_enum(fixture: str, arm: str) -> None:
-    """The real recorded Gemini replies carry exactly the tag their arm's enum allows."""
     reply = json.loads(load(fixture).text or "")
     action = _arms(wire_json_schema(AnyTurn))[arm]["properties"]["action"]
     assert reply["action"] in action["enum"]

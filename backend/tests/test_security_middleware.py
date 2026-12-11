@@ -1,5 +1,3 @@
-"""CSRF, security headers and trusted proxies (security.py). No database needed."""
-
 import logging
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -19,7 +17,6 @@ CSRF = {"Origin": ORIGIN, "X-Ahoy-CSRF": "1"}
 
 @pytest.fixture(autouse=True)
 def _restore_raise_exceptions() -> Iterator[None]:
-    """A prod app sets logging.raiseExceptions = False process-wide; undo it after each test."""
     saved = logging.raiseExceptions
     yield
     logging.raiseExceptions = saved
@@ -72,9 +69,6 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
         yield c
 
 
-# --- CSRF ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
 async def test_state_changing_needs_origin_and_header(
     client: httpx.AsyncClient, method: str
@@ -82,11 +76,11 @@ async def test_state_changing_needs_origin_and_header(
     ok = await client.request(method, "/api/echo", headers=CSRF)
     assert ok.status_code == 200, ok.text
     for headers in (
-        {},  # nothing
-        {"X-Ahoy-CSRF": "1"},  # missing Origin
-        {"Origin": ORIGIN},  # same origin, no header
-        {"Origin": "https://evil.example", "X-Ahoy-CSRF": "1"},  # cross origin
-        {"Origin": ORIGIN + "/", "X-Ahoy-CSRF": "1"},  # not exactly equal
+        {},
+        {"X-Ahoy-CSRF": "1"},
+        {"Origin": ORIGIN},
+        {"Origin": "https://evil.example", "X-Ahoy-CSRF": "1"},
+        {"Origin": ORIGIN + "/", "X-Ahoy-CSRF": "1"},
         {"Origin": "null", "X-Ahoy-CSRF": "1"},
         {"Origin": ORIGIN, "X-Ahoy-CSRF": "0"},
         {"Origin": ORIGIN, "X-Ahoy-CSRF": "true"},
@@ -98,19 +92,15 @@ async def test_state_changing_needs_origin_and_header(
 
 
 async def test_csrf_runs_before_the_app(client: httpx.AsyncClient) -> None:
-    # A route that does not exist still gets 403, not 404: the app never ran.
     resp = await client.post("/api/nope", headers={"Origin": "https://evil.example"})
     assert resp.status_code == 403
-    # Logout is not exempt.
     assert (await client.post("/auth/logout")).status_code == 403
 
 
 async def test_webhook_exempt(client: httpx.AsyncClient) -> None:
-    # The real route runs (401: no webhook secret configured), not the CSRF check (403).
     resp = await client.post("/webhooks/github", headers={"Origin": "https://evil.example"})
     assert resp.status_code == 401
     assert (await client.post("/webhooks/github")).status_code == 401
-    # Exact path only.
     assert (await client.post("/webhooks/github/x")).status_code == 403
 
 
@@ -118,9 +108,6 @@ async def test_webhook_exempt(client: httpx.AsyncClient) -> None:
 async def test_safe_methods_unaffected(client: httpx.AsyncClient, method: str) -> None:
     resp = await client.request(method, "/api/echo", headers={"Origin": "https://evil.example"})
     assert resp.status_code != 403
-
-
-# --- security headers ---------------------------------------------------------------
 
 
 def _assert_headers(resp: httpx.Response, *, hsts: bool) -> None:
@@ -175,15 +162,12 @@ async def test_hsts_only_in_prod() -> None:
     async with _client(_app(ahoy_env="dev")) as c:
         _assert_headers(await c.get("/api/health"), hsts=False)
     prod = _app()
-    # --github mock refuses prod, so swap the settings in before the stack is built.
     prod.ahoy_settings = _settings(ahoy_env="prod", app_origin="https://ahoy.example")  # type: ignore[attr-defined]
     async with _client(prod) as c:
         _assert_headers(await c.get("/api/health"), hsts=True)
         _assert_headers(await c.get("/no/such/page"), hsts=True)
-        _assert_headers(await c.post("/api/echo"), hsts=True)  # the CSRF 403 too
+        _assert_headers(await c.post("/api/echo"), hsts=True)
 
-
-# --- trusted proxies ----------------------------------------------------------------
 
 FORWARDED = {"X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "https"}
 

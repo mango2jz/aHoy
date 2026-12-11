@@ -1,5 +1,3 @@
-"""Doc-ref checks (T47): check_doc_ref, and document steps through the loop."""
-
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -64,12 +62,11 @@ def test_normalize_quote() -> None:
 @pytest.mark.parametrize(
     "over",
     [
-        {},  # whitespace and case differ
+        {},
         {"quote": "FOX JUMPS."},
-        # ligature in the document, plain in the quote
         {"start_par": 3, "end_par": 3, "quote": "official finding"},
-        {"start_par": 3, "end_par": 3, "quote": "official \ufb01nding"},  # ligature in both
-        {"start_par": 1, "end_par": 2, "quote": "jumps. over the lazy"},  # spans two paragraphs
+        {"start_par": 3, "end_par": 3, "quote": "official \ufb01nding"},
+        {"start_par": 1, "end_par": 2, "quote": "jumps. over the lazy"},
         {"section_id": "s2", "quote": "second section"},
     ],
 )
@@ -88,16 +85,13 @@ def test_good_refs_pass(over: dict[str, Any]) -> None:
         {"start_par": 4, "end_par": 4},
         {"quote": ""},
         {"quote": "  \n "},
-        {"quote": "x" * 301},  # over the 300-character limit
-        {"quote": "lazy dog"},  # real text, but in paragraph 2 while the ref says 1
-        {"section_id": "s2", "quote": "quick brown fox"},  # real quote, wrong section
+        {"quote": "x" * 301},
+        {"quote": "lazy dog"},
+        {"section_id": "s2", "quote": "quick brown fox"},
     ],
 )
 def test_bad_refs_are_flagged(over: dict[str, Any]) -> None:
     assert not check_doc_ref(DOC, ref(**over))
-
-
-# --- through the loop ------------------------------------------------------------------
 
 
 def write_doc(store_dir: Path, session_id: UUID) -> None:
@@ -145,7 +139,7 @@ def ctx_for(session: Session, step: Step, provider: Any, store_dir: Path, **kw: 
         allowlist=(),
         model="mock",
         provider=provider,
-        snapshot_root=store_dir / "no-snapshot",  # a document session has none
+        snapshot_root=store_dir / "no-snapshot",
         doc_store_dir=store_dir,
         **kw,
     )
@@ -202,7 +196,7 @@ async def test_document_loop_outline_read_answer(
     assert [n.kind for n in nodes] == ["tool", "tool", "waypoint"]
     assert "s1  Intro  (3 paragraphs)" in (nodes[0].tool.output if nodes[0].tool else "")
     assert "¶2 Over the lazy dog." in (nodes[1].tool.output if nodes[1].tool else "")
-    assert final.mode == "read_only"  # whatever the owner's setting
+    assert final.mode == "read_only"
     assert client.calls == []
 
 
@@ -219,7 +213,7 @@ async def test_shell_in_a_document_session_is_a_validation_error(
     )
     assert final.kind == "waypoint"
     nodes = await repo.step_nodes(db, step.id)
-    assert [n.kind for n in nodes] == ["tool", "waypoint"]  # the shell call made no node
+    assert [n.kind for n in nodes] == ["tool", "waypoint"]
     assert nodes[0].tool is not None and nodes[0].tool.name == "outline"
     assert client.calls == []
 
@@ -299,7 +293,7 @@ async def test_list_dir_in_a_document_session_takes_the_repair_path(
         SameSession(db).maker(), ctx_for(session, step, provider, tmp_path), EventBus()
     )
     assert final.kind == "waypoint"
-    assert "outline, read_section, search" in seen[1]  # the repair note names the tools
+    assert "outline, read_section, search" in seen[1]
     nodes = await repo.step_nodes(db, step.id)
     assert [n.kind for n in nodes] == ["tool", "waypoint"]
 

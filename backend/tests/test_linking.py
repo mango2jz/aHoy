@@ -1,5 +1,3 @@
-"""T63: confirmed identity links, reconnect and token compare-and-swap races."""
-
 import asyncio
 import logging
 import secrets
@@ -577,7 +575,6 @@ async def test_link_reconnect_conflict_and_install_bounce(app: FastAPI, db: Asyn
         github_user_id = await sign_in(client, "alice", "github")
         original_cookie = client.cookies.get(sessions.SESSION_COOKIE_DEV)
 
-        # A linked account with missing tokens is sent to an explicit Connect action.
         await db.execute(
             text("DELETE FROM github_tokens WHERE user_id = :user"), {"user": github_user_id}
         )
@@ -594,14 +591,12 @@ async def test_link_reconnect_conflict_and_install_bounce(app: FastAPI, db: Asyn
         assert bounce.headers["location"] == "/settings?connect=github"
         assert client.cookies.get(sessions.SESSION_COOKIE_DEV) == original_cookie
 
-        # Reconnecting the same numeric GitHub id restores tokens without confirmation.
         link = await begin_link(client, "github")
         callback = await finish_mock_authorize(client, link, user="alice")
         assert callback.status_code == 303 and callback.headers["location"] == "/settings"
         assert not app.state.auth.pending_links
         assert await auth_store.get_tokens(db, app.state.auth.key, github_user_id) is not None
 
-        # A different GitHub id reaches confirmation and the set-once update conflicts.
         await db.execute(
             text("DELETE FROM github_tokens WHERE user_id = :user"), {"user": github_user_id}
         )
@@ -613,7 +608,6 @@ async def test_link_reconnect_conflict_and_install_bounce(app: FastAPI, db: Asyn
         assert failed.headers["location"] == "/settings?link_error=link_conflict"
         assert (await auth_store.get_user(db, github_user_id)).github_id == 1001
 
-        # A Google-only account also gets the explicit connect redirect.
         google_client = await client_for(stack, app)
         google_id = await sign_in(google_client, "carol", "google")
         google_cookie = google_client.cookies.get(sessions.SESSION_COOKIE_DEV)
@@ -646,7 +640,6 @@ async def test_prod_link_cookie_attributes_and_clear_header(app: FastAPI, db: As
         preauth = response.headers["set-cookie"]
         assert "__Host-ahoy_preauth=" in preauth
         assert "Secure" in preauth and "HttpOnly" in preauth
-        # Callback needs a production-cookie client base URL to send Secure cookies.
         authorize = response.json()["authorize_url"]
         challenge = parse_qs(urlsplit(authorize).query)["code_challenge"][0]
         code = gh_of(app).issue_code("dave", challenge)
@@ -777,7 +770,6 @@ async def test_http_link_confirm_serializes_with_github_token_loss(
     monkeypatch: pytest.MonkeyPatch,
     order: str,
 ) -> None:
-    """A real Confirm and token-loss request observe the same user-row lock."""
     engine = make_engine(test_database, poolclass=NullPool)
     maker = make_sessionmaker(engine)
     app.state.auth.sessionmaker = maker
@@ -869,7 +861,6 @@ async def test_http_link_confirm_serializes_with_github_token_loss(
                 monkeypatch.setattr(auth_store, "end_if_github_only", held_gate)
                 gate = asyncio.create_task(run_gate())
                 await asyncio.wait_for(gate_committing.wait(), timeout=5)
-                # Confirm reads the still-live session before it waits on the held user lock.
                 confirm = asyncio.create_task(client.post("/auth/link/confirm", headers=CSRF))
                 await asyncio.wait_for(row_lock_attempted.wait(), timeout=5)
                 assert not confirm.done()

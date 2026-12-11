@@ -1,9 +1,3 @@
-"""T25: `POST /webhooks/github` (SPEC -> GitHub integration, Webhooks; success criterion 9).
-
-The real app (mock provider + mock GitHub) with a configured webhook secret; bodies are
-signed with it. No request sends the CSRF headers: the webhook is exempt.
-"""
-
 import hashlib
 import hmac
 import json
@@ -39,7 +33,7 @@ pytestmark = pytest.mark.db
 
 ORIGIN = "http://127.0.0.1:5173"
 SECRET = "webhook-test-secret"
-DEMO = 7001  # private, alice + bob can read it
+DEMO = 7001
 
 
 def _settings(secret: str | None = SECRET) -> Settings:
@@ -73,8 +67,6 @@ def sign(body: bytes, secret: str = SECRET) -> str:
 
 
 class Hook:
-    """The app, a client, and helpers to send signed deliveries and sign users in."""
-
     def __init__(self, app: FastAPI, client: httpx.AsyncClient, db: AsyncSession) -> None:
         self.app = app
         self.client = client
@@ -149,9 +141,6 @@ def _removed(*repo_ids: int) -> dict[str, Any]:
     }
 
 
-# --- signature, size, headers ---------------------------------------------------------
-
-
 async def test_valid_signature_unknown_event_is_ignored(hook: Hook) -> None:
     resp = await hook.send("push", {"ref": "refs/heads/main"})
     assert resp.status_code == 200
@@ -166,13 +155,13 @@ async def test_unknown_action_is_ignored(hook: Hook) -> None:
 @pytest.mark.parametrize(
     "signature",
     [
-        None,  # missing
+        None,
         "",
-        "sha256=" + "0" * 64,  # wrong
-        sign(b"other body"),  # signed a different body
+        "sha256=" + "0" * 64,
+        sign(b"other body"),
         sign(b"{}", "wrong-secret"),
-        "sha1=" + "0" * 40,  # malformed
-        "sha256=" + "A" * 64,  # not lowercase hex
+        "sha1=" + "0" * 40,
+        "sha256=" + "A" * 64,
         "sha256=" + "0" * 63,
     ],
 )
@@ -213,7 +202,6 @@ async def test_oversized_body_413(hook: Hook) -> None:
     body = b"x" * (MAX_BODY_BYTES + 1)
     resp = await hook.send("push", None, body=body)
     assert resp.status_code == 413
-    # Without a Content-Length (chunked), the streamed read stops at the cap too.
 
     async def chunks() -> AsyncIterator[bytes]:
         for _ in range(6):
@@ -228,8 +216,6 @@ async def test_oversized_body_413(hook: Hook) -> None:
 
 
 async def test_non_ascii_digit_content_length_is_not_a_500(hook: Hook) -> None:
-    """ "\u00b2" (latin-1 byte 0xb2) passes str.isdigit() but not int(); raw ASGI, since
-    httpx would set its own Content-Length."""
     body = b"{}"
     headers = [
         (b"content-length", b"\xb2"),
@@ -330,13 +316,9 @@ async def test_csrf_headers_not_required(hook: Hook) -> None:
     assert resp.status_code == 200
 
 
-# --- events ---------------------------------------------------------------------------
-
-
 async def test_installation_repositories_removed_hides_session_immediately(
     hook: Hook, make_session: MakeSession
 ) -> None:
-    """Success criterion 9: no clock advance; the cached True answer is dropped."""
     _alice_client, alice = await hook.sign_in("alice")
     _bob_client, bob = await hook.sign_in("bob")
     session = await make_session(alice, shared=True)
@@ -344,7 +326,7 @@ async def test_installation_repositories_removed_hides_session_immediately(
     assert await hook.view(alice, session) == 200
 
     hook.gh.remove_from_installation(DEMO)
-    assert await hook.view(bob, session) == 200  # still cached: only the webhook is fast
+    assert await hook.view(bob, session) == 200
     delivery = str(uuid4())
     resp = await hook.send("installation_repositories", _removed(DEMO), delivery=delivery)
     assert resp.json() == {"status": "ok"}
@@ -370,7 +352,7 @@ async def test_replayed_delivery_has_side_effects_once(
     first = await hook.send("installation_repositories", _removed(DEMO, 7002), delivery=delivery)
     assert first.json() == {"status": "ok"}
     assert calls == [DEMO, 7002]
-    assert await hook.view(alice, session) == 200  # cached again
+    assert await hook.view(alice, session) == 200
     replay = await hook.send("installation_repositories", _removed(DEMO), delivery=delivery)
     assert replay.status_code == 200
     assert replay.json() == {"status": "duplicate"}
@@ -383,7 +365,6 @@ async def test_replayed_delivery_has_side_effects_once(
 async def test_installation_with_repositories_invalidates_them(
     hook: Hook, make_session: MakeSession, action: str
 ) -> None:
-    """The whole installation is dropped, plus each listed repo under any installation."""
     _alice_client, alice = await hook.sign_in("alice")
     other = INSTALLATION_ID + 1
     sessions = [
@@ -401,9 +382,9 @@ async def test_installation_with_repositories_invalidates_them(
     }
     assert (await hook.send("installation", payload)).json() == {"status": "ok"}
     assert hook.cache.cached((alice.id, DEMO, INSTALLATION_ID)) is None
-    assert hook.cache.cached((alice.id, 7002, INSTALLATION_ID)) is None  # unlisted, same inst
-    assert hook.cache.cached((alice.id, DEMO, other)) is None  # listed, other installation
-    assert hook.cache.cached((alice.id, 7002, other)) is False  # neither: kept
+    assert hook.cache.cached((alice.id, 7002, INSTALLATION_ID)) is None
+    assert hook.cache.cached((alice.id, DEMO, other)) is None
+    assert hook.cache.cached((alice.id, 7002, other)) is False
     assert len(hook.cache) == 1
 
 
@@ -415,7 +396,7 @@ async def test_installation_without_repositories_invalidates_installation(
     demo = await make_session(alice, repo_id=DEMO)
     other = await make_session(alice, repo_id=DEMO, installation_id=INSTALLATION_ID + 1)
     assert await hook.view(alice, demo) == 200
-    assert await hook.view(alice, other) == 404  # cached False, other installation
+    assert await hook.view(alice, other) == 404
     assert len(hook.cache) == 2
     payload = {"action": action, "installation": {"id": INSTALLATION_ID}}
     assert (await hook.send("installation", payload)).json() == {"status": "ok"}
@@ -428,7 +409,7 @@ async def test_app_authorization_revoked_signs_user_out(
 ) -> None:
     alice_client, alice = await hook.sign_in("alice")
     bob_client, bob = await hook.sign_in("bob")
-    bob_other, _ = await hook.sign_in("bob")  # a second login session (second cookie)
+    bob_other, _ = await hook.sign_in("bob")
     session = await make_session(alice, shared=True)
     assert await hook.view(bob, session) == 200
     assert await hook.view(alice, session) == 200
@@ -448,7 +429,6 @@ async def test_app_authorization_revoked_signs_user_out(
     assert hook.cache.cached((alice.id, DEMO, INSTALLATION_ID)) is True
     assert (await alice_client.get("/api/me")).status_code == 200
 
-    # A replay does nothing: bob signs in again and stays signed in.
     bob_again, _ = await hook.sign_in("bob")
     replay = await hook.send("github_app_authorization", payload, delivery=delivery)
     assert replay.json() == {"status": "duplicate"}
@@ -519,9 +499,6 @@ async def test_logs_never_hold_payload_or_signature(
     assert "PAYLOAD-MARKER" not in text
     assert sign(body).removeprefix("sha256=") not in text
     assert SECRET not in text
-
-
-# --- the repo listing cache (GET /api/repos) ------------------------------------------
 
 
 @pytest.mark.parametrize(

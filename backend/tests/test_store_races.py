@@ -1,9 +1,3 @@
-"""Store writers against purge on two real connections (committed data in ahoy_test).
-
-Writers lock the session row FOR KEY SHARE before the step row; purge_sessions() locks the
-session rows FOR UPDATE first. Whichever side gets there first, the other waits: no deadlock.
-"""
-
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
@@ -38,7 +32,6 @@ async def sm(test_database: URL) -> AsyncIterator[async_sessionmaker[AsyncSessio
 async def graph(
     sm: async_sessionmaker[AsyncSession],
 ) -> AsyncIterator[tuple[UUID, Session, GraphNode, Step]]:
-    """A committed user, session, root and running step; everything is removed afterwards."""
     async with sm() as db:
         uid = uuid4()
         await db.execute(
@@ -108,7 +101,6 @@ WRITERS = [pytest.param(w, id=w.__name__) for w in (append, close, interrupt)]
 
 
 async def settle(*tasks: Awaitable[Any]) -> list[Any]:
-    # A deadlock would surface as DBAPIError 40P01 within deadlock_timeout (1 s).
     return await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=20)
 
 
@@ -123,7 +115,7 @@ async def test_writer_first_then_purge(
     insert = repo._insert_node
 
     async def slow_insert(db: AsyncSession, node: GraphNode) -> GraphNode:
-        await asyncio.sleep(0.5)  # holding the session and step locks
+        await asyncio.sleep(0.5)
         return await insert(db, node)
 
     monkeypatch.setattr(repo, "_insert_node", slow_insert)
@@ -147,13 +139,12 @@ async def test_purge_first_then_writer(
 ) -> None:
     uid, session, root, step = graph
     async with sm() as a, sm() as b:
-        # purge_sessions()' first lock, held while the writer starts.
         await b.execute(
             text("SELECT 1 FROM sessions WHERE id = :id FOR UPDATE"), {"id": session.id}
         )
         written = asyncio.create_task(writer(a, session, step, root))
         await asyncio.sleep(0.3)
-        assert not written.done()  # waiting on the session row, not deadlocked
+        assert not written.done()
 
         async def finish_purge() -> int:
             n = (
@@ -178,13 +169,11 @@ async def test_close_at_tip_races_append_on_the_same_step(
     graph: tuple[UUID, Session, GraphNode, Step],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Whichever writer takes the step lock first wins; the other waits, no deadlock, and
-    the final node always hangs off the real tip."""
     _uid, session, root, step = graph
     insert = repo._insert_node
 
     async def slow_insert(db: AsyncSession, node: GraphNode) -> GraphNode:
-        await asyncio.sleep(0.5)  # holding the session and step locks
+        await asyncio.sleep(0.5)
         return await insert(db, node)
 
     monkeypatch.setattr(repo, "_insert_node", slow_insert)

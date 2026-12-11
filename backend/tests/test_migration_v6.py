@@ -1,10 +1,3 @@
-"""Migration 0002 (v6 sources, T40): up/down/up with a stored v5 waypoint, and the new
-constraints, indexes and purge_sessions() as ahoy_app on the run's test database.
-
-The migration tests use a scratch database of their own (`<run db>_v6`), because they move
-it between revisions; it is dropped afterwards.
-"""
-
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Iterator
@@ -74,12 +67,8 @@ EMPTY_OLD = {**OLD_WAYPOINT, "key_points": [], "code_refs": []}
 EMPTY_NEW = {**NEW_WAYPOINT, "key_points": [], "refs": []}
 
 
-# --- migration up / down / up ----------------------------------------------------------
-
-
 @pytest.fixture(scope="module")
 def scratch_db(test_database: URL) -> Iterator[URL]:
-    """An empty database of its own (ahoy_owner URL). `test_database` decides skip vs fail."""
     owner, _ = _test_urls()
     base = owner.database or ""
     owner = owner.set(database=f"{_run_db_name(base)}_v6")
@@ -161,7 +150,7 @@ def test_upgrade_downgrade_upgrade_reshapes_waypoints(scratch_db: URL) -> None:
 
     _alembic(owner, "upgrade", "head")
     assert _waypoints(owner) == {ids["wp"]: NEW_WAYPOINT, ids["empty"]: EMPTY_NEW}
-    Waypoint.model_validate(NEW_WAYPOINT)  # the reshaped row loads as a v6 waypoint
+    Waypoint.model_validate(NEW_WAYPOINT)
     kind_sql = "SELECT source_kind, goal, intake_submitted_at FROM sessions WHERE id = :id"
     assert [tuple(r) for r in _run(owner, kind_sql, id=ids["session"])] == [
         ("github_repo", None, None)
@@ -181,9 +170,6 @@ def test_upgrade_downgrade_upgrade_reshapes_waypoints(scratch_db: URL) -> None:
     _alembic(owner, "upgrade", "head")
     assert _waypoints(owner) == {ids["wp"]: NEW_WAYPOINT, ids["empty"]: EMPTY_NEW}
     _purge_is_locked_down(owner)
-
-
-# --- constraints and indexes at head, as ahoy_app --------------------------------------
 
 
 async def refused(db: AsyncSession, sql: str, match: str, **params: Any) -> None:
@@ -263,7 +249,6 @@ async def test_one_live_intake_and_overview_step(db: AsyncSession, make_user: Ma
     await new_step(db, session_id, owner, None, "overview")
     with pytest.raises(repo.StoreError, match="already has an Overview step"):
         await new_step(db, session_id, owner, None, "overview")
-    # An interrupted Intake frees the slot.
     await repo.mark_interrupted(db, intake)
     await new_step(db, session_id, owner, root, "intake")
 
@@ -301,12 +286,15 @@ async def test_claim_keys_and_indexes(db: AsyncSession, make_user: MakeUser) -> 
         db, claim, "uq_claims_origin_node_id_key_point_index", **kp, id=uuid4(), kp=0, a=2
     )
     await refused(db, claim, "key_point_index_iff_key_point", **kp, id=uuid4(), kp=None, a=2)
-    # The origin node must be in the claim's session.
     await refused(
-        db, claim, "fk_claims_session_id_origin_node_id", **kp | {"n": other_root},
-        id=uuid4(), kp=1, a=2,
-    )  # fmt: skip
-    # Same alias number in another session is fine.
+        db,
+        claim,
+        "fk_claims_session_id_origin_node_id",
+        **kp | {"n": other_root},
+        id=uuid4(),
+        kp=1,
+        a=2,
+    )
     await db.execute(
         text(claim), {**kp, "s": other_id, "n": other_root, "id": uuid4(), "kp": 0, "a": 1}
     )
@@ -374,10 +362,10 @@ async def test_v6_cross_field_checks(db: AsyncSession, make_user: MakeUser) -> N
     declared = {"st": None, "k": "declared_unsure", "m": "intake", "a": "captain"}
     checked = {"st": step, "k": "check_failed", "m": "quiz_answer", "a": "model_grader"}
     for bad in (
-        declared | {"st": step},  # an intake declaration inside a step
+        declared | {"st": step},
         declared | {"a": "model_grader"},
         declared | {"k": "check_passed"},
-        checked | {"st": None},  # a check outside any step
+        checked | {"st": None},
         checked | {"a": "captain"},
         checked | {"k": "declared_known"},
     ):

@@ -1,5 +1,3 @@
-"""T14: GET/PUT /api/me/settings (spec/sandbox.md -> API, Command modes)."""
-
 from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import UUID
@@ -47,7 +45,6 @@ async def test_round_trip_and_subset_allowlist(app: FastAPI, db: AsyncSession) -
         uid = UUID((await alice.get("/api/me")).json()["id"])
         user = await auth_store.get_user(db, uid)
         assert user is not None and user.settings.mode == "auto"
-        # re-adding a default after removing it is fine; an empty list is a subset too
         resp = await alice.put("/api/me/settings", json=body(allowlist=[]), headers=CSRF)
         assert resp.status_code == 200
         resp = await alice.put("/api/me/settings", json=body(allowlist=["ls", "cat"]), headers=CSRF)
@@ -104,14 +101,12 @@ async def test_stale_stored_values_may_be_sent_back_unchanged(
         uid = UUID((await alice.get("/api/me")).json()["id"])
         stale = UserSettings(model="retired", allowlist=["ls", "sh"])
         await auth_store.set_user_settings(db, uid, stale)
-        # a plain mode switch sends the whole object, stale values included
         resp = await alice.put(
             "/api/me/settings",
             json={"mode": "auto", "allowlist": ["ls", "sh"], "model": "retired"},
             headers=CSRF,
         )
         assert resp.status_code == 200, resp.text
-        # a different disallowed model, or a different non-subset allowlist, is still refused
         resp = await alice.put(
             "/api/me/settings",
             json={"mode": "auto", "allowlist": ["ls", "sh"], "model": "other"},

@@ -1,5 +1,3 @@
-"""T23b: GET /api/repos (60 s per-user cache, install URL) and the private-repo notice ack."""
-
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -29,7 +27,6 @@ SLUG = "ahoy-test-app"
 
 
 def make_api_app(db: AsyncSession, cache_dir: Path) -> FastAPI:
-    """The real app (mock provider + mock GitHub) bound to the test's DB session."""
     settings = Settings(
         _env_file=None,
         ahoy_env="test",
@@ -93,7 +90,6 @@ async def test_lists_installed_repos_and_install_url(app: FastAPI) -> None:
             "installation_id": INSTALLATION_ID,
         }
         assert repos[7002]["private"] is False
-        # mallory can read no repo of the installation: nothing listed
         mallory = await signed_in(stack, app, "mallory")
         assert (await mallory.get("/api/repos")).json()["repos"] == []
 
@@ -117,12 +113,12 @@ async def test_listing_cached_60s_per_user(app: FastAPI) -> None:
         await alice.get("/api/repos")
         await alice.get("/api/repos")
         assert len(calls) == 1
-        await bob.get("/api/repos")  # per user
+        await bob.get("/api/repos")
         assert len(calls) == 2
         gh.revoke_access("alice", 7002)
         clock.t += 59
         ids = {r["id"] for r in (await alice.get("/api/repos")).json()["repos"]}
-        assert ids == {7001, 7002} and len(calls) == 2  # still cached
+        assert ids == {7001, 7002} and len(calls) == 2
         clock.t += 2
         ids = {r["id"] for r in (await alice.get("/api/repos")).json()["repos"]}
         assert ids == {7001} and len(calls) == 3
@@ -135,9 +131,9 @@ async def test_sign_in_drops_the_cached_listing(app: FastAPI) -> None:
         alice = await signed_in(stack, app, "alice")
         ids = {r["id"] for r in (await alice.get("/api/repos")).json()["repos"]}
         assert ids == {7002}
-        gh.add_to_installation(7001)  # the user just added the repo to the App
+        gh.add_to_installation(7001)
         ids = {r["id"] for r in (await alice.get("/api/repos")).json()["repos"]}
-        assert ids == {7002}  # cached
+        assert ids == {7002}
         assert (await alice.get("/auth/mock/login", params={"user": "alice"})).status_code == 303
         ids = {r["id"] for r in (await alice.get("/api/repos")).json()["repos"]}
         assert ids == {7001, 7002}
@@ -172,7 +168,7 @@ async def test_github_errors_are_503_and_not_cached(app: FastAPI, error: Excepti
         alice = await signed_in(stack, app, "alice")
         assert (await alice.get("/api/repos")).status_code == 503
         gh.list_installations = real  # type: ignore[method-assign]
-        resp = await alice.get("/api/repos")  # the failure was not cached as "no repos"
+        resp = await alice.get("/api/repos")
         assert resp.status_code == 200
         assert {r["id"] for r in resp.json()["repos"]} == {7001, 7002}
 
@@ -205,11 +201,9 @@ async def test_private_repo_notice_ack(app: FastAPI, db: AsyncSession) -> None:
         user = await auth_store.get_user(db, UUID(me["id"]))
         assert user is not None and user.private_repo_notice_ack_at is not None
         first = user.private_repo_notice_ack_at
-        # idempotent: the first acknowledgement's time is kept
         assert (await alice.post("/api/me/private-repo-notice", headers=CSRF)).status_code == 204
         again = await auth_store.get_user(db, UUID(me["id"]))
         assert again is not None and again.private_repo_notice_ack_at == first
-        # only alice acknowledged
         bob = await signed_in(stack, app, "bob")
         assert (await bob.get("/api/me")).json()["private_repo_notice_ack"] is False
 
@@ -228,7 +222,7 @@ async def test_unusable_token_401_clears_cookie(app: FastAPI, db: AsyncSession) 
         alice = await signed_in(stack, app, "alice")
         user = await auth_store.get_user(db, UUID((await alice.get("/api/me")).json()["id"]))
     assert user is not None
-    await auth_store.delete_user_auth(db, user.id)  # tokens gone, e.g. refresh refused
+    await auth_store.delete_user_auth(db, user.id)
     cache: RepoListCache = app.state.repo_list
     with pytest.raises(HTTPException) as info:
         await cache.repos(app.state.auth, db, user)
