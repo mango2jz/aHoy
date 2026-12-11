@@ -190,6 +190,22 @@ async def test_check_repo_access_shares_the_session_cache_entry(
     assert not await authz.check_repo_access(env.auth, env.db, mallory, DEMO, INSTALLATION_ID)
 
 
+async def test_check_repo_access_without_github_token_is_false_without_asking(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A user with no usable GitHub token (Google-only, or GitHub needs reconnecting) has no
+    repo access: False, no GitHub call, nothing cached (Phase 9, spec/auth.md)."""
+
+    async def no_token(*_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(authz, "github_token", no_token)
+    alice = env.users["alice"]
+    assert not await authz.check_repo_access(env.auth, env.db, alice, DEMO, INSTALLATION_ID)
+    assert env.spy.calls == 0
+    assert len(env.cache) == 0
+
+
 async def test_owner_losing_access_hides_but_can_delete(
     env: Env, make_session: MakeSession
 ) -> None:
@@ -387,6 +403,21 @@ async def test_invalidate_user_drops_only_that_user(env: Env, make_session: Make
     calls = env.spy.calls
     await env.load("alice", session)
     assert env.spy.calls == calls
+
+
+async def test_invalidate_user_runs_each_registered_callback_once(
+    env: Env, make_session: MakeSession
+) -> None:
+    """Callbacks (the repo-list cache) hear about every user invalidation, once each, even if
+    registered twice, and the user's access entries are still dropped."""
+    seen: list[object] = []
+    env.cache.register_user_invalidation(seen.append)
+    env.cache.register_user_invalidation(seen.append)  # same callback again: not added twice
+    await env.load("alice", await make_session(env.users["alice"]))
+    assert len(env.cache) == 1
+    env.cache.invalidate_user(env.users["alice"].id)
+    assert seen == [env.users["alice"].id]
+    assert len(env.cache) == 0
 
 
 async def test_invalidate_installation_drops_only_that_installation(
