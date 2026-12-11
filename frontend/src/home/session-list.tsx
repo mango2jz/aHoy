@@ -22,7 +22,6 @@ const STATUS_REASONS: Record<string, string> = {
   internal_error: 'Something went wrong on our side.',
   snapshot_too_large: 'The repository is too large.',
   interrupted: 'Preparation was interrupted by a restart. Start again with New session.',
-  // Document preparation (DESIGN.md "Document preparation failures"); never the URL itself.
   bad_url: 'Enter an HTTP or HTTPS URL.',
   url_not_public: 'The link must point to a public web address.',
   fetch_failed: "The page couldn't be fetched. Check the link and try again.",
@@ -39,14 +38,12 @@ export function preparationReason(reason: string): string {
 
 type DocumentFields = Pick<SessionOut, 'source_kind' | 'doc_title' | 'doc_host' | 'doc_file_name'>
 
-/** A document session's name: the Link title and host, or the Upload file name. */
 export function documentTitle(s: DocumentFields): { title: string; host: string | null } {
   if (s.source_kind === 'upload_pdf')
     return { title: s.doc_file_name || SOURCE_LABEL.upload_pdf, host: null }
   return { title: s.doc_title || SOURCE_LABEL[s.source_kind], host: s.doc_host }
 }
 
-/** "Couldn't prepare document" with the reason in plain language (Failure Notice layout). */
 export function PreparationFailure({ reason }: { reason: string }): ReactElement {
   return (
     <div className="failure-notice" role="alert">

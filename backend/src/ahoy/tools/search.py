@@ -1,11 +1,3 @@
-"""`search`: literal text search over the snapshot, at most 50 hits.
-
-Uses ripgrep when it is on PATH, otherwise a pure-Python walk. Both engines search
-hidden files, honor `.gitignore`, skip `.git`, binary files, files over 5 MB and
-denylisted names, and never follow symlinks. Every hit is re-checked against the
-denylist and `resolve()` before it is returned.
-"""
-
 from __future__ import annotations
 
 import json
@@ -40,18 +32,16 @@ class SearchResult(BaseModel):
     query: str
     glob: str | None
     hits: list[SearchHit]
-    truncated: bool  # True if there were more than MAX_HITS hits
+    truncated: bool
     engine: Literal["rg", "python"]
-    note: str | None = None  # e.g. files skipped for non-UTF-8 names
+    note: str | None = None
 
 
 def find_rg() -> str | None:
-    """Path of the `rg` executable, or None. Tests monkeypatch this to force the fallback."""
     return shutil.which("rg")
 
 
 def search(snapshot: Snapshot, query: str, glob: str | None = None) -> SearchResult:
-    """Find lines containing `query` (literal, case-sensitive), optionally only in `glob`."""
     if not query:
         raise ToolError("query must not be empty")
     if "\x00" in query or "\n" in query:
@@ -78,11 +68,10 @@ def search(snapshot: Snapshot, query: str, glob: str | None = None) -> SearchRes
 
 
 def _accept(snapshot: Snapshot, rel: str) -> bool:
-    """A hit path is returned only if it is clean, inside the root and a regular file."""
     if is_denylisted(rel):
         return False
     try:
-        st = (snapshot.root / rel).lstat()  # lstat: a symlink is never a regular file
+        st = (snapshot.root / rel).lstat()
     except (OSError, ValueError):
         return False
     if not stat.S_ISREG(st.st_mode):
@@ -97,9 +86,6 @@ def _accept(snapshot: Snapshot, rel: str) -> bool:
 def _clip(text: str) -> str:
     text = text.rstrip("\r\n")
     return text if len(text) <= MAX_LINE_CHARS else text[:MAX_LINE_CHARS] + " […]"
-
-
-# --- ripgrep -----------------------------------------------------------------------
 
 
 def _rg_argv(rg: str, query: str, glob: str | None) -> list[str]:
@@ -121,7 +107,6 @@ def _rg_argv(rg: str, query: str, glob: str | None) -> list[str]:
     ]
     if glob is not None:
         argv += ["--glob", glob]
-    # Later globs take precedence in rg, so the excludes come after the user's glob.
     argv += ["--iglob", "!.git"]
     for pat in DENYLIST_PATTERNS:
         argv += ["--iglob", f"!{pat}"]
@@ -130,13 +115,6 @@ def _rg_argv(rg: str, query: str, glob: str | None) -> list[str]:
 
 
 def _rg_match(raw: bytes, stats: WalkStats) -> tuple[str, int, str] | None:
-    """(path, line, text) from one `rg --json` line if it is a `match` event, else None.
-
-    Only `type == "match"` events are read; rg's other events and any non-JSON
-    output (such as binary-file warnings) are ignored. A path reported as
-    `path.bytes` is not valid UTF-8 and is counted as skipped; a line reported as
-    `lines.bytes` is dropped.
-    """
     try:
         event = json.loads(raw)
     except ValueError:
@@ -155,7 +133,7 @@ def _rg_match(raw: bytes, stats: WalkStats) -> tuple[str, int, str] | None:
             stats.non_utf8_skipped += 1
         return None
     text = lines.get("text") if isinstance(lines, dict) else None
-    if not isinstance(text, str):  # `lines.bytes`: the line is not valid UTF-8; drop it
+    if not isinstance(text, str):
         return None
     return name.removeprefix("./"), lineno, text
 
@@ -163,7 +141,7 @@ def _rg_match(raw: bytes, stats: WalkStats) -> tuple[str, int, str] | None:
 def _search_rg(
     rg: str, snapshot: Snapshot, query: str, glob: str | None, stats: WalkStats
 ) -> tuple[list[SearchHit], bool]:
-    proc = subprocess.Popen(  # noqa: S603 - argv list, no shell, fixed flags
+    proc = subprocess.Popen(  # noqa: S603
         _rg_argv(rg, query, glob),
         cwd=snapshot.root,
         stdin=subprocess.DEVNULL,
@@ -172,7 +150,7 @@ def _search_rg(
         env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
     )
     stdout = proc.stdout
-    if stdout is None:  # pragma: no cover - stdout=PIPE always sets it
+    if stdout is None:  # pragma: no cover
         proc.kill()
         raise ToolError("search failed")
     timer = threading.Timer(RG_TIMEOUT_S, proc.kill)
@@ -188,8 +166,6 @@ def _search_rg(
                 continue
             rel, lineno, text = match
             if rel not in text_ok:
-                # rg reports matches that precede a file's first NUL; like the fallback,
-                # treat a NUL anywhere as binary and drop the file.
                 ok = _accept(snapshot, rel)
                 text_ok[rel] = ok and _text_bytes(snapshot.root / rel) is not None
             if not text_ok[rel]:
@@ -215,9 +191,6 @@ def _search_rg(
     return hits, more
 
 
-# --- pure-Python fallback ----------------------------------------------------------
-
-
 def _search_python(
     snapshot: Snapshot, query: str, glob: str | None, stats: WalkStats
 ) -> tuple[list[SearchHit], bool]:
@@ -238,7 +211,6 @@ def _search_python(
 
 
 def _text_bytes(path: Path) -> bytes | None:
-    """The file's bytes, or None if it is over MAX_FILE_BYTES or binary (any NUL)."""
     try:
         if path.lstat().st_size > MAX_FILE_BYTES:
             return None

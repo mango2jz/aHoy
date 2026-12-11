@@ -7,7 +7,6 @@ const fetchMock = vi.fn<typeof fetch>()
 const assign = vi.fn()
 const push = vi.spyOn(window.history, 'pushState')
 
-/** An error response exactly as FastAPI builds it: `{"detail": <x>}`. */
 function apiError(status: number, detail: unknown): Response {
   return json(status, { detail })
 }
@@ -98,7 +97,7 @@ async function openPicker(): Promise<void> {
   render(<App pathname="/" />)
   const btn = await screen.findByRole('button', { name: 'New session' })
   await waitFor(() => expect(btn).toHaveProperty('disabled', false))
-  btn.focus() // a real click focuses the button; fireEvent.click does not
+  btn.focus()
   fireEvent.click(btn)
   await screen.findByRole('dialog')
 }
@@ -360,7 +359,7 @@ describe('sign-in and sign-out', () => {
       fireEvent.keyDown(settings, { key: 'ArrowDown' })
       expect(document.activeElement).toBe(out)
       fireEvent.keyDown(out, { key: 'ArrowDown' })
-      expect(document.activeElement).toBe(settings) // wraps
+      expect(document.activeElement).toBe(settings)
       fireEvent.keyDown(settings, { key: 'ArrowUp' })
       expect(document.activeElement).toBe(out)
     })

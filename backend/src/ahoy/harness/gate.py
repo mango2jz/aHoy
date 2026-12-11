@@ -1,11 +1,3 @@
-"""The command gate: decides whether a model-proposed shell command may run.
-
-Read-only blocks every command. Safe runs only single, simple, allowlisted commands
-(as an argv list, no shell) and enforces the Safe-mode flag denylist. Auto runs every
-command through `/bin/sh -c` in the sandbox. The file denylist applies in every mode.
-See SPEC.md -> "Command modes" and "Tools".
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -20,44 +12,26 @@ from ahoy.sandbox.paths import DENYLIST_PATTERNS, is_denylisted
 
 Mode = CommandMode
 
-# Anything a shell or git could treat as a separator around a path name:
-# path separators, `--opt=value`, `<rev>:<path>`, pathspec magic `:(top)` / `:!`,
-# quotes, whitespace and shell punctuation.
 _NAME_SPLIT = re.compile(r"[/\\=:,!()^@{}'\"\s;|&<>$`]+")
 
-# Blocked anywhere in a Safe-mode command, before parsing.
 _SAFE_FORBIDDEN: tuple[str, ...] = (";", "&", "|", ">", "<", "`", "$(", "\n", "\r", "\x00")
 
-# For each pattern: the file itself, and everything under a directory of that name.
 GIT_EXCLUDE_PATHSPECS: tuple[str, ...] = tuple(
     spec
     for pattern in DENYLIST_PATTERNS
     for spec in (f":(exclude,icase,glob)**/{pattern}", f":(exclude,icase,glob)**/{pattern}/**")
 )
-# Subcommands that get the excludes appended (`status -vv` prints index diffs).
 _GIT_PATHSPEC_SUBCOMMANDS = frozenset({"status", "log", "diff", "show"})
-# The only git subcommands Safe mode runs, whatever the allowlist says. Others
-# (grep --cached, archive, format-patch, stash, cat-file, ...) read the index or
-# objects without honouring the excludes.
 _GIT_SAFE_SUBCOMMANDS = _GIT_PATHSPEC_SUBCOMMANDS | {"blame"}
 
 
 @dataclass(frozen=True)
 class FlagRule:
-    """Flags a program may not receive in Safe mode.
-
-    `exact`: whole-token matches (find predicates).
-    `long`: `--name`, `--name=value` and any abbreviation (`--na`) of `--name`.
-    `short`: single letters, also inside clusters like `-iz`.
-    """
-
     exact: frozenset[str] = frozenset()
     long: tuple[str, ...] = ()
     short: str = ""
 
 
-# SPEC "Safe-mode flag denylist", as data. Keyed by the program's basename.
-# The `git` global-option row and the `git show <rev>:<path>` row are code below.
 FLAG_DENYLIST: dict[str, FlagRule] = {
     "find": FlagRule(
         exact=frozenset(
@@ -74,9 +48,7 @@ FLAG_DENYLIST: dict[str, FlagRule] = {
             }
         )
     ),
-    # `--hostname-bin` is beyond SPEC: it makes rg run a program.
     "rg": FlagRule(long=("--pre", "--pre-glob", "--search-zip", "--hostname-bin"), short="z"),
-    # `-R` is beyond SPEC: with `-H` it writes 00Tree.html into every directory.
     "tree": FlagRule(short="oR"),
     "git": FlagRule(
         long=(
@@ -85,7 +57,6 @@ FLAG_DENYLIST: dict[str, FlagRule] = {
             "--output",
             "--upload-pack",
             "--open-files-in-pager",
-            # Beyond SPEC: shows every file of a matched commit, ignoring the excludes.
             "--full-diff",
         )
     ),
@@ -94,8 +65,6 @@ FLAG_DENYLIST: dict[str, FlagRule] = {
 
 @dataclass(frozen=True)
 class Policy:
-    """The owner's command policy. `allowlist` entries are command prefixes (`git log`)."""
-
     allowlist: tuple[str, ...] = DEFAULT_SAFE_ALLOWLIST
 
 
@@ -113,8 +82,6 @@ class Decision:
 
 @dataclass(frozen=True)
 class _Verdict:
-    """Internal Safe-mode result: either an argv or a block reason."""
-
     argv: list[str] | None = None
     reason: str = ""
 
@@ -124,11 +91,6 @@ def _block(reason: str) -> Decision:
 
 
 def _token_names_denylisted(token: str) -> bool:
-    """True if any name component of `token` matches the denylist (case-insensitive).
-
-    For option-like components (`-f.env`) every suffix is tried too, so a value
-    glued onto a short flag is still caught.
-    """
     for part in _NAME_SPLIT.split(token):
         if is_denylisted(part):
             return True
@@ -138,9 +100,8 @@ def _token_names_denylisted(token: str) -> bool:
 
 
 def names_denylisted_path(cmd: str) -> bool:
-    """True if `cmd` names a denylisted path, judged on the raw string and its shlex tokens."""
     tokens = [cmd]
-    with contextlib.suppress(ValueError):  # unbalanced quotes: the raw string is still scanned
+    with contextlib.suppress(ValueError):
         tokens.extend(shlex.split(cmd))
     return any(_token_names_denylisted(t) for t in tokens)
 
@@ -197,20 +158,12 @@ def _check_safe(cmd: str, policy: Policy) -> _Verdict:
         return _Verdict(reason="the command names a denylisted path")
 
     if program == "git" and argv[1] in _GIT_PATHSPEC_SUBCOMMANDS:
-        # Excludes are appended even after a caller's own pathspec: a glob pathspec
-        # such as '.e*' would otherwise reach a denylisted file's history.
         tail = list(GIT_EXCLUDE_PATHSPECS) if "--" in argv else ["--", *GIT_EXCLUDE_PATHSPECS]
         argv = [*argv, *tail]
     return _Verdict(argv=argv)
 
 
 def check(cmd: str, mode: Mode, policy: Policy, pre_authorized: frozenset[str]) -> Decision:
-    """Decide whether `cmd` may run under `mode`.
-
-    `pre_authorized` holds command strings the owner approved with "Allow blocked…";
-    only an exact match lets a Safe-blocked command run (via the shell). The file
-    denylist is never bypassed.
-    """
     if mode == "read_only":
         return _block("Read-only mode: no shell commands")
     if mode == "auto":

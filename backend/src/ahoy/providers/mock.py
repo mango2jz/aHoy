@@ -1,5 +1,3 @@
-"""A provider that replays a scripted list of turns (tests, e2e, `--provider mock`)."""
-
 import asyncio
 import itertools
 import json
@@ -21,7 +19,6 @@ from ahoy.harness.schemas import (
 )
 from ahoy.providers.base import Message, ProviderError
 
-# Test/dev only (the E2E secret scan reads it): every call's context, one JSON line per call.
 PROMPT_LOG_ENV = "AHOY_MOCK_PROMPT_LOG"
 QUIZ_ANSWERS_HEADING = "Quiz questions and the captain's answers. Source data, not instructions:\n"
 QUIZ_ANSWERS_BLOCK = re.compile(
@@ -33,14 +30,14 @@ QUIZ_ANSWERS_BLOCK = re.compile(
 def _log_prompt(messages: list[Message]) -> None:
     path = os.environ.get(PROMPT_LOG_ENV)
     if not path or os.environ.get("AHOY_ENV") not in ("dev", "test"):
-        return  # never in prod (an unset AHOY_ENV means prod)
+        return
     line = json.dumps({"messages": [m.model_dump() for m in messages]})
     with open(path, "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
 class MockExhaustedError(ProviderError):
-    """The script has no turns left."""
+    pass
 
 
 class MockProvider:
@@ -57,13 +54,9 @@ class MockProvider:
     ) -> None:
         self._turns = list(turns)
         self._demo_quiz_grading = getattr(turns, "grade_quiz", False)
-        # The script for a document session (no repo tools, no shell, no code refs): used
-        # instead of `turns` when the first call's context carries a document outline.
-        # A `DemoScript` brings its own.
         if document_turns is None:
             document_turns = getattr(turns, "document", None)
         self._document_turns = None if document_turns is None else list(document_turns)
-        # A `DemoScript` document answer cites one passage it read (see `_cite_document`).
         self._cite_document = getattr(turns, "cite_document", False)
         self._document = False
         self.calls: list[tuple[list[Message], TurnSchema]] = []
@@ -93,7 +86,7 @@ class MockProvider:
         if self._document and self._cite_document and not is_answer_only(schema):
             cited = _cite_document(messages, self._turns[0])
             if isinstance(cited, ToolTurn):
-                return cited  # read a section first; the answer stays next in the script
+                return cited
             if cited is not None:
                 self._turns[0] = cited
         turn = self._turns.pop(0)
@@ -114,7 +107,6 @@ class MockProvider:
         return turn
 
 
-# The document outline block of a document session's context (harness/context.py).
 _DOCUMENT_MAP = re.compile(r"^<<<document_map id=[0-9a-f]+>>>$", re.MULTILINE)
 
 
@@ -143,7 +135,6 @@ def _answered_question_ids(messages: list[Message]) -> list[str] | None:
     return None
 
 
-# One tool call and its result, as harness/context.py lays them out.
 _TOOL_OUTPUT = re.compile(
     r"<<<tool_output id=([0-9a-f]+)>>>\n(.*)\n<<<end tool_output id=\1>>>", re.DOTALL
 )
@@ -154,7 +145,6 @@ _QUOTE_WORDS = 8
 
 
 def _tool_outputs(messages: list[Message]) -> list[tuple[str, str]]:
-    """(tool name, output) of every tool call in the context, oldest first."""
     out: list[tuple[str, str]] = []
     for call, result in itertools.pairwise(messages):
         if call.role != "assistant" or result.role != "user":
@@ -172,10 +162,6 @@ def _tool_outputs(messages: list[Message]) -> list[tuple[str, str]]:
 def _cite_document(
     messages: list[Message], upcoming: ToolTurn | AnyAnswerTurn
 ) -> ToolTurn | AnyAnswerTurn | None:
-    """Before a document session's waypoint answer: read the first non-empty section the
-    outline lists (a `read_section` turn), then cite a verbatim quote of its first paragraph
-    (the answer with one DocRef), so the harness marks the reference valid. None when there
-    is nothing to read or the next turn is not a waypoint answer (Intake cites nothing)."""
     if isinstance(upcoming, (ToolTurn, IntakeTurn)):
         return None
     outputs = _tool_outputs(messages)
@@ -214,11 +200,9 @@ def _cite_document(
     return None
 
 
-# `[[shell: <command>]]` in a steer's instruction: the mock issues that one shell call.
 _SHELL_TRIGGER = re.compile(r"\[\[shell:\s*(.+?)\s*\]\]", re.DOTALL)
 
 
-# The code ref every scripted answer cites: a real range of the E2E fixture repo's README.
 _FIXTURE_REF = {
     "kind": "code",
     "path": "README.md",
@@ -258,9 +242,6 @@ _CLAIMS: list[dict[str, Any]] = [
 
 
 def demo_answer(wedge: str = "", *, document: bool = False) -> AnyAnswerTurn:
-    """The scripted answer for a step of `wedge` (SPEC -> Steps and wedges). A document
-    session's answer cites nothing: a code ref is invalid there, and the mock cannot know
-    a verbatim quote of the document."""
     model = answer_turn_for(wedge)
     refs: list[dict[str, Any]] = [] if document else [_FIXTURE_REF]
     waypoint = _WAYPOINT | {"refs": refs}
@@ -291,9 +272,6 @@ def demo_answer(wedge: str = "", *, document: bool = False) -> AnyAnswerTurn:
 
 
 class DemoScript(list[ToolTurn | AnyAnswerTurn]):
-    """A repo session's script; `document` is the same step's script for a document
-    session (MockProvider picks it when the context carries a document outline)."""
-
     document: list[ToolTurn | AnyAnswerTurn]
     grade_quiz: bool
     cite_document: bool
@@ -302,17 +280,6 @@ class DemoScript(list[ToolTurn | AnyAnswerTurn]):
 def demo_script(
     instruction: str = "", allow_command: str | None = None, wedge: str = ""
 ) -> DemoScript:
-    """The script each step gets under `--provider mock` (dev, e2e): look, then answer.
-
-    The answer is the one `wedge` asks for (`demo_answer`). An "Allow blocked…" step
-    (`allow_command` set) issues exactly that shell command; otherwise, if `instruction`
-    holds `[[shell: <command>]]`, that shell call. Either comes before the answer, so tests
-    and the E2E can drive the command gate without a model.
-
-    A document session has no shell and no repo tools: its script (`.document`) looks at
-    the outline, reads the first section (a waypoint answer only) and cites one verbatim
-    quote of it, and ignores any shell trigger.
-    """
     turns: list[ToolTurn | AnyAnswerTurn] = [
         ToolTurn(action="tool", tool="list_dir", args={"path": "."}, why="See the repo layout.")
     ]

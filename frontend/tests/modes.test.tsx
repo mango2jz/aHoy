@@ -126,7 +126,7 @@ describe('mode switch on the session page', () => {
     expect(screen.getByText('@ abcdef1')).toBeTruthy()
     expect(screen.getByText(/Remote:/).textContent).toContain('Gemini')
     fireEvent.click(auto)
-    expect(auto.getAttribute('aria-checked')).toBe('true') // before the server answers
+    expect(auto.getAttribute('aria-checked')).toBe('true')
     await vi.waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toMatchObject({ mode: 'auto' })
   })
@@ -143,11 +143,9 @@ describe('mode switch on the session page', () => {
     render(<App pathname="/s/s1" />)
     await screen.findByRole('radio', { name: 'Safe' })
     const safe = screen.getByRole('radio', { name: 'Safe' })
-    // inside a control: untouched
     fireEvent.keyDown(safe, { key: 'Tab', shiftKey: true })
     await act(async () => {})
     expect(puts).toHaveLength(0)
-    // on the body
     const ev = new KeyboardEvent('keydown', {
       key: 'Tab',
       shiftKey: true,
@@ -158,7 +156,6 @@ describe('mode switch on the session page', () => {
     expect(ev.defaultPrevented).toBe(true)
     await vi.waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toMatchObject({ mode: 'auto' })
-    // on the chart canvas
     fireEvent.keyDown(screen.getByTestId('graph'), { key: 'Tab', shiftKey: true })
     await vi.waitFor(() => expect(puts).toHaveLength(2))
     expect(puts[1]).toMatchObject({ mode: 'read_only' })

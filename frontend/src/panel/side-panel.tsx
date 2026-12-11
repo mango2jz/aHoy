@@ -34,21 +34,16 @@ export function SidePanel({
   node: GraphNode | null
   repo: string
   sha: string
-  /** All session nodes: the trail and the step's tool calls are built from them. */
   nodes?: GraphNode[]
   onSelect?: (id: string) => void
-  /** Set while the steering wheel is open on a node. */
   steering?: { step: number | null } | null
-  /** Failure notices of the selected node's anchor, shown at the top of the panel. */
   notices?: ReactNode
   sourceKind?: SessionOut['source_kind']
   intakeEditable?: boolean
   intakeSubmitted?: boolean
   onIntakeStarted?: (stepId: string) => void
   map?: ReactNode
-  /** Steers a child of the given node from the panel (quiz answers, Explain it back). */
   onSteer?: ((nodeId: string, body: SteerChoice) => void) | undefined
-  /** The waypoint whose Explain it back form is open, chosen on the wheel. */
   explainBackFor?: string | null
 }): ReactElement {
   const [documentRef, setDocumentRef] = useState<{ node: GraphNode; ref: DocRef } | null>(null)
@@ -64,7 +59,6 @@ export function SidePanel({
     : null
   return (
     <aside className="panel" aria-label="Selected node">
-      {/* Focusable so keyboard users can scroll it (and Esc can close the narrow sheet). */}
       <div className="scroll" tabIndex={0}>
         {notices}
         {path && path.rows.length > 1 ? <PathTrail rows={path.rows} onSelect={onSelect} /> : null}

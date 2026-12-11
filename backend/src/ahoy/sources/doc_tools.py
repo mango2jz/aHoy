@@ -1,9 +1,3 @@
-"""Document tools and doc-ref checks (spec/harness.md -> Tools, Agent step 4; T47).
-
-Synchronous and pure over an `ExtractedDocument`; the loop calls them via
-`asyncio.to_thread`. Refusals raise `ToolError` with a short message for the model.
-"""
-
 from __future__ import annotations
 
 import json
@@ -17,15 +11,14 @@ from ahoy.tools import ToolError
 
 READ_SECTION_MAX_CHARS = 12_000
 SEARCH_MAX_HITS = 50
-MAX_QUOTE_CHARS = 300  # spec: a quote is at most 300 characters
-SNIPPET_CHARS = 80  # context shown around a match, in total
+MAX_QUOTE_CHARS = 300
+SNIPPET_CHARS = 80
 _CACHE_SIZE = 8
 
 _cache: OrderedDict[tuple[str, int], ExtractedDocument] = OrderedDict()
 
 
 def load_extracted(doc_store_dir: Path | str, session_id: UUID) -> ExtractedDocument:
-    """`<dir>/<session_id>/extracted.json`, validated; cached by path and mtime."""
     if not isinstance(session_id, UUID):
         raise TypeError("session_id must be a UUID")
     root = Path(doc_store_dir).resolve()
@@ -53,13 +46,11 @@ def _section(doc: ExtractedDocument, section_id: str) -> Section:
 
 
 def outline(doc: ExtractedDocument) -> str:
-    """One line per section: id, title, paragraph count."""
     lines = [f"{s.id}  {s.title}  ({len(s.paragraphs)} paragraphs)" for s in doc.sections]
     return "\n".join(lines) if lines else "(the document has no sections)"
 
 
 def read_section(doc: ExtractedDocument, section_id: str, start_par: int = 1) -> str:
-    """Paragraphs from `start_par`, each prefixed `¶n `, up to 12 000 characters."""
     sec = _section(doc, section_id)
     total = len(sec.paragraphs)
     if not 1 <= start_par <= max(total, 1):
@@ -97,7 +88,6 @@ def _snippet(text: str, at: int, length: int) -> str:
 
 
 def search(doc: ExtractedDocument, query: str) -> str:
-    """Literal, case-insensitive hits as `section_id ¶n: …snippet…`, at most 50."""
     if not query.strip():
         raise ToolError("query is empty")
     needle = query.casefold()
@@ -126,7 +116,6 @@ def normalize_quote(s: str) -> str:
 
 
 def check_doc_ref(doc: ExtractedDocument, ref: object) -> bool:
-    """The section exists, the paragraph range is inside it, and the quote is in it."""
     section_id = getattr(ref, "section_id", None)
     start, end, quote = (getattr(ref, a, None) for a in ("start_par", "end_par", "quote"))
     if not (isinstance(section_id, str) and isinstance(quote, str)):

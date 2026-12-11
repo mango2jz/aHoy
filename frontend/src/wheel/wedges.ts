@@ -32,7 +32,6 @@ export type Choice =
 
 export type SteerChoice = Omit<components['schemas']['SteerRequest'], 'parent_id'>
 
-/** Slots clockwise from top; N is centred on 0 degrees, 45 degrees each. */
 export const SLOTS: readonly Slot[] = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 
 export const MAX_DIRECTIONS = 5
@@ -49,7 +48,6 @@ const FIXED_TEMPLATES = {
     'Surface the assumptions and open questions, and explain what would make this waypoint wrong.',
 } as const
 
-/** First ring: fixed verbs only. Model text never appears here. NW stays empty. */
 export function firstRing(opts: {
   hasDirections: boolean
   allowBlocked: boolean
@@ -86,7 +84,6 @@ export const EXPLAIN_BACK_PLACEHOLDER = 'Walk through how it works, step by step
 
 const TARGET_ORDER: NextMove['target'][] = ['unknown_prerequisite', 'goal', 'assumption', 'tangent']
 
-/** Rank by target before trimming. Stable sort keeps the server order within a target. */
 export function exploreRing(nextMoves: NextMove[]): Direction[] {
   return nextMoves
     .filter((m) => m.label.trim() !== '' && m.instruction.trim() !== '')
@@ -108,7 +105,6 @@ export function steerBody(choice: Choice): SteerChoice {
     case 'direction':
       return { wedge: 'explore', instruction: choice.d.instruction }
     case 'allow':
-      // The exact blocked command, unmodified; the server re-checks it against the step's blocked nodes.
       return {
         wedge: 'allow_blocked',
         instruction: ALLOW_BLOCKED_INSTRUCTION,
@@ -122,7 +118,6 @@ function clockwiseDeg(dx: number, dy: number): number {
   return (deg + 360) % 360
 }
 
-/** dx, dy are screen offsets from the hub centre (dy positive = down). */
 export function angleToSlot(dx: number, dy: number, slots: Slot[], deadZone = 48): Slot | null {
   if (Math.hypot(dx, dy) < deadZone) return null
   const i = Math.floor(((clockwiseDeg(dx, dy) + 22.5) % 360) / 45)
@@ -130,7 +125,6 @@ export function angleToSlot(dx: number, dy: number, slots: Slot[], deadZone = 48
   return slot !== undefined && slots.includes(slot) ? slot : null
 }
 
-/** n equal arcs, arc 0 starting at startDeg (clockwise from top). */
 export function angleToIndex(dx: number, dy: number, n: number, startDeg: number): number {
   const rel = (((clockwiseDeg(dx, dy) - startDeg) % 360) + 360) % 360
   return Math.min(n - 1, Math.floor(rel / (360 / n)))

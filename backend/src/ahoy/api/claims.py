@@ -1,5 +1,3 @@
-"""Read claims as they are seen from a node's root path."""
-
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response

@@ -2,9 +2,7 @@ import { Component, type ReactNode } from 'react'
 
 interface Props {
   children: ReactNode
-  /** Changing this value clears a caught error (e.g. the selected node id). */
   resetKey?: string
-  /** Called before retrying, e.g. to recreate a lazy component whose import failed. */
   onRetry?: () => void
   onClose?: () => void
 }

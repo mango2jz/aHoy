@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 
-/** Client-side navigation for the tiny path switch (no router library in the Tech Stack). */
 export function navigate(path: string): void {
   window.history.pushState(null, '', path)
   window.dispatchEvent(new PopStateEvent('popstate'))

@@ -1,5 +1,3 @@
-"""Resolve model check targets into the claim inputs used by the store."""
-
 from collections.abc import Collection, Mapping
 from typing import NamedTuple
 from uuid import UUID
@@ -16,7 +14,7 @@ from ahoy.harness.schemas import (
 
 
 class CheckTargetError(ValueError):
-    """A model check target does not identify a claim on this step's branch."""
+    pass
 
 
 class ResolvedChecks(NamedTuple):
@@ -98,7 +96,6 @@ def resolve_targets(
     answered_question_ids: Collection[str] = (),
     key_point_claim_ids: Mapping[KeyPointRef, UUID] | None = None,
 ) -> ResolvedChecks:
-    """Resolve key-point and frame aliases without admitting sibling-branch aliases."""
     if parent_node.kind != "waypoint" or parent_node.waypoint is None:
         raise CheckTargetError("check parent is not a waypoint")
     frame = set(frame_claim_ids)
@@ -106,7 +103,6 @@ def resolve_targets(
     events: list[CheckEvent] = []
 
     if wedge == "quiz" and isinstance(answer, QuizWaypoint):
-        # KeyPointRefs stay in question order so the caller can attach inserted claim ids.
         questions = []
         for question in answer.quiz:
             claim, target = _target_claim(question.target, parent_node, frame, alias_map)

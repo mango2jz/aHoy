@@ -1,9 +1,5 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
-// Criterion 6 measures the pending class on the steered Cytoscape node. Criterion 13 checks the
-// complete API tree and the knowledge-only Cytoscape projection independently.
-// T11: steering end to end. One session on fixture/public: Overview, then first (pointer hold),
-// second-a (keyboard Deeper) and second-b (keyboard Custom...). Also success criteria 6 and 13.
 import type { BrowserContext, Page } from '@playwright/test'
 import { expect, openOverview, signIn, test } from './fixtures.ts'
 
@@ -91,7 +87,6 @@ async function settled(page: Page, id: string, steps: number): Promise<Detail> {
   return detail(page, id)
 }
 
-/** Open the waypoint's wheel with Space, move to `label` with arrows, press Enter. */
 async function steerByKeyboard(
   page: Page,
   parentId: string,
@@ -160,7 +155,6 @@ async function steerAndMeasurePending(
     if (node.hasClass('queued') || node.hasClass('pulse'))
       throw new Error(`Parent ${id} is pending`)
 
-    // Canvas nodes have no DOM element. Mirror the first pending class to a test-only element.
     const marker = document.createElement('span')
     let at = 0
     const onClass = () => {
@@ -199,9 +193,7 @@ async function steerAndMeasurePending(
   }
 }
 
-/** Hold >= 350 ms on the (only) steerable node, drag to the wedge's drawn box, release. */
 async function steerByPointer(page: Page, nodeId: string, label: string): Promise<void> {
-  // Collapse the node list (it overlaps the canvas) and refit so every node is on screen.
   if (await page.getByRole('list', { name: 'Graph nodes' }).isVisible())
     await page.getByText(/^Nodes \(/).click()
   await page.getByRole('button', { name: 'Fit chart to view' }).click()
@@ -212,7 +204,6 @@ async function steerByPointer(page: Page, nodeId: string, label: string): Promis
       ).__ahoyNodePos
       return f ? f(id) : undefined
     }, nodeId)
-  // The fit animates: wait until two reads 100 ms apart agree.
   let pos = await readPos()
   await expect
     .poll(
@@ -268,7 +259,6 @@ test.describe.serial('Phase 4: branching by steering', () => {
     )
   })
 
-  /** One steer: exactly one new step, one new child of the steered waypoint, tool then waypoint. */
   async function expectOneChild(
     parentIdx: number,
     stepsBefore: number,
@@ -334,7 +324,6 @@ test.describe.serial('Phase 4: branching by steering', () => {
     expect(stepParents['second-a']).toBe(stepParents['second-b'])
     const wps = waypoints(d)
     expect(wps).toHaveLength(4)
-    // second-a and second-b are siblings under first: both steps hang off the same node
     expect(d.steps.filter((s) => s.parent_node_id === wps[1]!.id)).toHaveLength(2)
   })
 

@@ -1,5 +1,3 @@
-"""FastAPI app factory."""
-
 import asyncio
 import contextlib
 import os
@@ -44,13 +42,10 @@ from ahoy.store.db import make_engine, make_sessionmaker
 SHUTDOWN_DRAIN_S = 10.0
 
 
-# Keys of a validation error that echo the request: the offending value and its context.
 _ECHO_KEYS = frozenset({"input", "ctx"})
 
 
 async def validation_error(_request: Request, exc: Exception) -> JSONResponse:
-    """FastAPI's 422 without `input` and `ctx`: no response repeats request data (a Link
-    URL, a token) back. Same shape otherwise (`detail`: a list of {type, loc, msg})."""
     errors = exc.errors() if isinstance(exc, RequestValidationError) else []
     detail = [{k: v for k, v in e.items() if k not in _ECHO_KEYS} for e in errors]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(detail)})
@@ -66,11 +61,9 @@ def create_app(
     model = "mock" if provider_name == "mock" else settings.gemini_model
 
     if settings.token_encryption_key is not None:
-        crypto.load_key(settings.token_encryption_key)  # malformed -> ConfigError now
+        crypto.load_key(settings.token_encryption_key)
         token_key = settings.token_encryption_key
     else:
-        # Only reachable with --github mock (validate_for requires it otherwise): an
-        # ephemeral key, so mock sign-ins do not survive a restart.
         token_key = crypto.generate_key()
 
     http: GitHubHTTP | None = None
@@ -80,10 +73,10 @@ def create_app(
         github_user = github_app = MockGitHub(ahoy_env=settings.ahoy_env)
     else:
         secret = settings.github_client_secret
-        if secret is None:  # validate_for already refuses this
+        if secret is None:
             raise ConfigError("Missing required setting GITHUB_CLIENT_SECRET")
         app_key = settings.github_app_private_key_value()
-        if app_key is None:  # validate_for already refuses this
+        if app_key is None:
             raise ConfigError("Missing required setting GITHUB_APP_PRIVATE_KEY")
         http = GitHubHTTP()
         github_user = HttpGitHubUser(
@@ -95,23 +88,21 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(running: FastAPI) -> AsyncIterator[None]:
-        install_logging(settings)  # again: uvicorn has replaced its handlers by now
+        install_logging(settings)
         preparer: api_sessions.Preparer = running.state.preparer
         await preparer.cache.start()
-        await preparer.recover()  # preparations of a previous process never finish
+        await preparer.recover()
         configure_concurrency(settings.extract_concurrency)
-        # The daily document store sweep (orphan directories, `.incoming` leftovers).
         sweeper = asyncio.create_task(preparer.sweep_forever())
         runner: StepRunner = running.state.runner
-        await runner.recover()  # so are its steps: each gets an interrupted error node
+        await runner.recover()
         yield
         sweeper.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await sweeper
-        await preparer.shutdown(SHUTDOWN_DRAIN_S)  # first: no new Intake after this
-        await runner.shutdown()  # each running step closes with an error node
+        await preparer.shutdown(SHUTDOWN_DRAIN_S)
+        await runner.shutdown()
         await preparer.cache.drain()
-        # Let shielded token refreshes save their rotated pair before the engine goes.
         pending = set(running.state.auth.tasks)
         if pending:
             await asyncio.wait(pending, timeout=SHUTDOWN_DRAIN_S)
@@ -123,7 +114,7 @@ def create_app(
     install_logging(settings)
     app = AhoyApp(title="aHoy", lifespan=lifespan)
     app.add_exception_handler(RequestValidationError, validation_error)
-    app.ahoy_settings = settings  # CSRF, security headers, trusted proxies (security.py)
+    app.ahoy_settings = settings
     app.state.github_user = github_user
     app.state.github_app = github_app
     google_enabled = bool(
@@ -147,7 +138,6 @@ def create_app(
         default_model=model,
         sessionmaker=make_sessionmaker(engine) if engine is not None else None,
     )
-    # auth.now reads auth.clock on every call, so a test clock installed later applies.
     auth.access = AccessCache(github_user, github_app, clock=auth.now)
     app.state.auth = auth
     app.state.repo_list = repos.RepoListCache(github_user)
@@ -158,9 +148,7 @@ def create_app(
         auth, github_app, app.state.repo_cache, settings.git_history_depth
     )
     app.state.preparer = preparer
-    # One runner client for shell steps and document extraction (None: no runner).
     runner_client = RunnerClient(settings.runner_socket) if settings.runner_socket else None
-    # The Link fetcher: the fixture-serving mock with --github mock (dev/test only).
     preparer.fetcher = make_fetcher(settings, mock=github_name == "mock")
     preparer.extractor = runner_client
     app.state.bus = EventBus()
@@ -202,14 +190,12 @@ def create_app(
         "test",
     ):
         app.include_router(mock_login.router)
-    # The built UI, from the same origin; a missing directory means API only.
     if settings.frontend_dist_dir:
         mount_frontend(app, Path(settings.frontend_dist_dir))
     return app
 
 
 def _provider_for(name: ProviderName, settings: Settings, auth: AuthState) -> ProviderFor:
-    """Each step's provider: a fresh scripted mock, or one shared Gemini client."""
     if name == "mock":
 
         def mock(step: Step) -> MockProvider:
@@ -236,7 +222,7 @@ def _provider_for(name: ProviderName, settings: Settings, auth: AuthState) -> Pr
     shared: list[Provider] = []
 
     def gemini(_step: Step) -> Provider:
-        if not shared:  # built on first use: no client for an app that never steers
+        if not shared:
             shared.append(GeminiProvider(settings))
         return shared[0]
 
@@ -244,7 +230,6 @@ def _provider_for(name: ProviderName, settings: Settings, auth: AuthState) -> Pr
 
 
 def create_app_from_env() -> FastAPI:
-    """Factory for `uvicorn --reload`; the CLI passes choices via env."""
     provider: ProviderName = "mock" if os.environ.get("AHOY_PROVIDER") == "mock" else "gemini"
     github: GithubName = "mock" if os.environ.get("AHOY_GITHUB") == "mock" else "real"
     google: GoogleName = "mock" if os.environ.get("AHOY_GOOGLE") == "mock" else "real"

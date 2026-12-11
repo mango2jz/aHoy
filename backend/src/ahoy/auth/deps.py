@@ -1,17 +1,3 @@
-"""Request dependencies: the signed-in user and their (fresh) GitHub user token.
-
-GitHub user tokens live 8 h and refresh tokens are single-use and rotate, so a refresh must
-happen at most once per expiry even when several requests notice it at the same moment.
-`github_token` refreshes under a per-user asyncio.Lock (one backend instance): take the lock,
-re-read the row, refresh only if still near expiry, and save both new tokens in one
-transaction. If GitHub refuses the refresh, every login session of that user ends (their
-tokens are useless now) and the request gets 401.
-
-The locked part runs as a shielded task with its own DB session: once GitHub has rotated the
-refresh token, the new pair must be saved even if the client disconnects, or the user would
-be left with a consumed refresh token.
-"""
-
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -55,13 +41,12 @@ async def _read_tokens(
         tokens = await auth_store.get_tokens(db, auth.key, user.id)
         return tokens, tokens.refresh_token_nonce if tokens is not None else None
     except TokenCryptoError as exc:
-        # Undecryptable (e.g. the key changed): same as no tokens.
         return None, exc.refresh_token_nonce
 
 
 def _invalidate_user(auth: AuthState, user_id: UUID) -> None:
     if auth.access is not None:
-        auth.access.invalidate_user(user_id)  # also invalidates registered repo listings
+        auth.access.invalidate_user(user_id)
 
 
 async def _discard_tokens(
@@ -83,7 +68,6 @@ def github_status(
 
 
 async def get_github_status(auth: AuthState, db: AsyncSession, user: User) -> str:
-    """Derive status without refreshing, discarding unusable token rows and caches."""
     if user.github_id is None:
         return "none"
     tokens, nonce = await _read_tokens(auth, db, user)
@@ -96,7 +80,6 @@ async def get_github_status(auth: AuthState, db: AsyncSession, user: User) -> st
 
 @asynccontextmanager
 async def _own_session(auth: AuthState) -> AsyncIterator[AsyncSession]:
-    """A DB session that outlives the request (never the request's own)."""
     if auth.sessionmaker is None:
         raise HTTPException(503, "database not configured")
     async with auth.sessionmaker() as db:
@@ -106,7 +89,6 @@ async def _own_session(auth: AuthState) -> AsyncIterator[AsyncSession]:
 async def _save(
     db: AsyncSession, auth: AuthState, user: User, old_nonce: bytes, fresh: UserTokens
 ) -> bool:
-    """Save the rotated pair only while the row still matches the read version."""
     try:
         return await auth_store.save_tokens(db, auth.key, user.id, fresh, old_nonce=old_nonce)
     except ValueError:
@@ -117,7 +99,6 @@ async def _save(
 
 async def _refresh_locked(auth: AuthState, user: User) -> SecretStr | None:
     async with auth.refresh_lock(user.id), _own_session(auth) as db:
-        # Someone holding the lock before us may have refreshed already.
         tokens, nonce = await _read_tokens(auth, db, user)
         if tokens is None:
             await _discard_tokens(auth, db, user, nonce)
@@ -148,7 +129,6 @@ async def _refresh_locked(auth: AuthState, user: User) -> SecretStr | None:
                     return current.access_token
                 return None
         except ValueError:
-            # GitHub answered without a refresh token or expiry: cannot keep this session.
             await _discard_tokens(auth, db, user, tokens.refresh_token_nonce)
             return None
         except Exception:
@@ -159,7 +139,6 @@ async def _refresh_locked(auth: AuthState, user: User) -> SecretStr | None:
 def _finished(auth: AuthState) -> Callable[[asyncio.Task[SecretStr | None]], None]:
     def done(task: asyncio.Task[SecretStr | None]) -> None:
         auth.tasks.discard(task)
-        # Mark the outcome as seen: if the request was cancelled nobody awaits it.
         if not task.cancelled():
             task.exception()
 
@@ -167,11 +146,6 @@ def _finished(auth: AuthState) -> Callable[[asyncio.Task[SecretStr | None]], Non
 
 
 async def github_token(auth: AuthState, db: AsyncSession, user: User) -> SecretStr | None:
-    """The user's GitHub access token, refreshed first if it expires within 5 minutes.
-
-    Returns None for Google-capable users with no usable GitHub token. GitHub-only users
-    receive 401 after a fresh identity check. GitHub outages remain 503.
-    """
     tokens, nonce = await _read_tokens(auth, db, user)
     if tokens is None:
         await _discard_tokens(auth, db, user, nonce)
@@ -198,8 +172,6 @@ async def github_token(auth: AuthState, db: AsyncSession, user: User) -> SecretS
 
 
 async def current_user(request: Request, auth: Auth, db: DB) -> User:
-    """The signed-in user (401 otherwise, clearing a cookie the request carried). Also keeps
-    their GitHub token fresh. A steady-state request only reads."""
     value = request.cookies.get(session_cookie_name(auth.settings))
     if not value:
         raise _unauthorized()
@@ -212,7 +184,7 @@ async def current_user(request: Request, auth: Auth, db: DB) -> User:
                 "set-cookie": clear_session_cookie_header(auth.settings),
             }
         raise
-    request.state.user_id = user.id  # for the request log line (security.RequestLogMiddleware)
+    request.state.user_id = user.id
     return user
 
 

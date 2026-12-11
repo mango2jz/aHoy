@@ -1,15 +1,3 @@
-"""`ahoy-eval --model mock|gemini/<id> [--out report.json]` (T57).
-
-Runs Intake and a fixed five-waypoint repo script plus document Intake, Overview and three
-fixed document steers through the production step loop. Persistence is in memory. The repo
-uses MockGitHub for repository metadata and the checked-in fixture snapshot. The document
-uses the extracted paper fixture through production document tools. Both retain the model
-turns, tools, answer validation, one-retry and reference checks.
-
-`--model mock` replays canned answers (it proves the plumbing, not the model). Real Gemini
-reads GEMINI_API_KEY from settings like the app does; the key is never printed.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -63,7 +51,7 @@ from ahoy.providers.base import Message, Provider, ProviderError
 from ahoy.providers.mock import MockProvider
 from ahoy.sources.models import ExtractedDocument
 
-try:  # `python evals/run.py` and `ahoy-eval` (via ahoy.eval_cli)
+try:
     from evals.score import (
         Fact,
         TurnScore,
@@ -95,7 +83,6 @@ DOC_FIXTURE = EVALS_DIR / "doc_fixture"
 DOC_FACTS = EVALS_DIR / "doc_facts.yaml"
 DOC_EXTRACTED = DOC_FIXTURE / "extracted.json"
 
-# Fixed script: the Overview, then four steers that between them probe all 10 facts.
 STEERS: list[tuple[str, str]] = [
     (OVERVIEW_WEDGE, OVERVIEW_INSTRUCTION),
     (
@@ -125,12 +112,12 @@ STEERS: list[tuple[str, str]] = [
 @dataclass(frozen=True)
 class StepResult:
     wedge: str
-    ok: bool  # the step produced a waypoint (after the loop's one retry)
+    ok: bool
     score: TurnScore
-    first_try_valid: bool = False  # the first answer-shaped reply was already valid JSON
+    first_try_valid: bool = False
     waypoint: Waypoint | None = None
     intake: Intake | None = None
-    error: str | None = None  # exception kind when the step failed
+    error: str | None = None
 
 
 RATE_LIMIT_TRIES = 8
@@ -139,8 +126,6 @@ _RETRY_IN = re.compile(r"retry in ([\d.]+)s", re.IGNORECASE)
 
 
 class _Recording:
-    """Wraps a provider and keeps the raw text of the latest answer-shaped reply."""
-
     def __init__(self, inner: Provider) -> None:
         self._inner = inner
         self.name = inner.name
@@ -148,13 +133,11 @@ class _Recording:
         self.last_answer_raw: str | None = None
         self.first_answer_raw: str | None = None
         self.first_answer_valid = False
-        self.events: list[dict[str, Any]] = []  # for --dump-raw: one entry per provider call
+        self.events: list[dict[str, Any]] = []
 
     async def _call(
         self, messages: list[Message], schema: TurnSchema, wanted: str
     ) -> ToolTurn | AnyAnswerTurn:
-        """One provider call; waits out a 429 (free-tier rpm limit) a few times. The eval
-        paces itself here so the harness under test is not blamed for quota errors."""
         for attempt in range(RATE_LIMIT_TRIES):
             try:
                 return await self._inner.next_turn(messages, schema)
@@ -164,7 +147,7 @@ class _Recording:
                 m = _RETRY_IN.search(str(exc))
                 delay = float(m.group(1)) + 2 if m else 20.0
                 if "per day" in str(exc) or delay > RATE_LIMIT_MAX_WAIT_S:
-                    raise  # a daily quota will not clear within a run
+                    raise
                 self.events.append({"schema": wanted, "rate_limited_wait_s": delay})
                 print(f"rate limited; waiting {delay:.0f}s", file=sys.stderr)
                 await asyncio.sleep(delay)
@@ -206,7 +189,6 @@ class _Recording:
         return turn
 
 
-# The eval captain's intake: the first candidate known, the second unsure, one claim added.
 EVAL_ADDED_CLAIM = "The captain suspects the source has a caveat the claims leave out."
 _EVAL_DECLARATIONS: list[ClaimEventKind] = [
     DECLARATION_OF_MARK["known"],
@@ -215,9 +197,6 @@ _EVAL_DECLARATIONS: list[ClaimEventKind] = [
 
 
 def captain_marks(intake_node: GraphNode) -> list[ClaimOnPath]:
-    """Claims as repo.submit_intake leaves them on the intake node's path: each candidate
-    plus the captain's added claim, with the declaration events the marks write (ids are
-    deterministic, so every step sees the same claims)."""
     if intake_node.intake is None:
         return []
     rows: list[tuple[ClaimOrigin, ClaimKind, bool, str, ClaimEventKind | None]] = []
@@ -263,8 +242,6 @@ def captain_marks(intake_node: GraphNode) -> list[ClaimOnPath]:
 
 
 class _MemoryRun(_Run):
-    """`_Run` with the DB calls replaced by memory: the narrowest seam in the loop."""
-
     def __init__(self, ctx: StepContext, path: list[GraphNode]) -> None:
         super().__init__(sessionmaker=None, ctx=ctx, bus=EventBus())  # type: ignore[arg-type]
         self._base_path = path
@@ -281,7 +258,6 @@ class _MemoryRun(_Run):
 
 
 def _mock_provider(index: int) -> MockProvider:
-    """Canned answer per step: one look at the repo root, then an answer with valid refs."""
     answers = [
         ("Speak-lab overview", "src/hooks/liveSession/constants.ts", "It lives in speak-lab."),
         ("Session limits", "src/utils/sessionLifecycle.ts", "MAX_ACTIVE_SESSIONS = 3 caps it."),
@@ -334,14 +310,13 @@ def _mock_provider(index: int) -> MockProvider:
 
 
 def make_provider(model: str) -> tuple[Provider, str]:
-    """(provider, model id) for `mock` or `gemini/<id>`. Raises ValueError otherwise."""
     if model == "mock":
         return MockProvider([]), "mock"
     if model.startswith("gemini/") and len(model) > len("gemini/"):
         from ahoy.config import Settings
         from ahoy.providers.gemini import GeminiProvider
 
-        provider = GeminiProvider(Settings())  # GEMINI_API_KEY from settings; never logged
+        provider = GeminiProvider(Settings())
         provider.model = model.removeprefix("gemini/")
         return provider, provider.model
     raise ValueError("--model must be 'mock' or 'gemini/<model id>'")
@@ -354,8 +329,6 @@ def _now() -> datetime:
 async def _run_intake(
     run: _MemoryRun, recording: _Recording, dump_dir: Path | None
 ) -> Intake | StepResult:
-    """Run the Intake step; a failure comes back as a failed row (ok=False) instead of
-    aborting the whole eval."""
     try:
         intake = await run.loop()
         if not isinstance(intake, Intake):
@@ -371,7 +344,6 @@ async def _run_intake(
 async def run_script(
     model: str, snapshot_root: Path, dump_dir: Path | None = None
 ) -> tuple[list[StepResult], list[str]]:
-    """Run Intake, then the five repo waypoints; return the latter and their text."""
     provider, model_id = make_provider(model)
     owner = uuid4()
     github = MockGitHub(ahoy_env="test")
@@ -479,7 +451,7 @@ async def run_script(
         path,
     )
     intake = await _run_intake(intake_run, intake_recording, dump_dir)
-    if isinstance(intake, StepResult):  # the Intake failed: one failed row, no script
+    if isinstance(intake, StepResult):
         return [intake], []
     _dump(dump_dir, 0, intake_recording, None)
     results.append(
@@ -533,7 +505,6 @@ async def run_waypoint_script(
     provider_for_step: Callable[[int, str, Any], Provider],
     scorer: Callable[[str], TurnScore],
 ) -> tuple[list[StepResult], list[str]]:
-    """Run fixed waypoint steps for either source kind against the same harness loop."""
     results: list[StepResult] = []
     texts: list[str] = []
     for index, (wedge, instruction, details) in enumerate(script):
@@ -696,7 +667,6 @@ def _doc_mock_turn(
 async def run_document_script(
     model: str, doc_store_dir: Path, dump_dir: Path | None = None
 ) -> tuple[list[StepResult], list[str], Intake | None]:
-    """Run document Intake, submit it, then Overview and three fixed steers."""
     doc = ExtractedDocument.model_validate_json(DOC_EXTRACTED.read_text(encoding="utf-8"))
     facts = load_facts(DOC_FACTS)
     provider, model_id = make_provider(model)
@@ -790,7 +760,7 @@ async def run_document_script(
         path,
     )
     intake = await _run_intake(intake_run, intake_recording, dump_dir)
-    if isinstance(intake, StepResult):  # the Intake failed: one failed row, no script
+    if isinstance(intake, StepResult):
         return [intake], [], None
     intake_raw = (
         intake_recording.last_answer_raw
@@ -833,7 +803,6 @@ async def run_document_script(
 
 
 def _dump(dump_dir: Path | None, index: int, rec: _Recording, failure: str | None) -> None:
-    """Raw provider replies of one step (never the key or request headers)."""
     if dump_dir is None:
         return
     dump_dir.mkdir(parents=True, exist_ok=True)
@@ -841,7 +810,6 @@ def _dump(dump_dir: Path | None, index: int, rec: _Recording, failure: str | Non
     (dump_dir / f"step{index + 1}.json").write_text(json.dumps(body, indent=2) + "\n")
 
 
-# A step that never produced an accepted answer scores nothing: no refs, no text.
 _INVALID = TurnScore(False, 0, 0, 0, None)
 
 
@@ -854,7 +822,7 @@ def summarize(
     ref_pct_key: str = "valid_code_ref_pct",
 ) -> dict[str, Any]:
     n = len(results)
-    ok = [r for r in results if r.ok]  # failed steps count toward neither refs nor text means
+    ok = [r for r in results if r.ok]
     refs_total = sum(r.score.refs_total for r in ok)
     refs_valid = sum(r.score.refs_valid for r in ok)
     flesch = [r.score.flesch for r in ok if r.score.flesch is not None]
@@ -948,7 +916,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="ahoy-eval-") as tmp:
         tmp_path = Path(tmp)
         snapshot = tmp_path / "snapshot"
-        shutil.copytree(FIXTURE, snapshot)  # the denylisted bait is never in fixture/
+        shutil.copytree(FIXTURE, snapshot)
         repo_results, repo_texts = asyncio.run(
             run_script(args.model, snapshot, args.dump_raw / "repo" if args.dump_raw else None)
         )

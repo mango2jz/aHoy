@@ -1,16 +1,3 @@
-"""T39: probe the v6 wire schemas (SPEC -> spec/harness.md -> Agent step) on real Gemini.
-
-The models are the real ones from `harness/schemas.py` (T41); the wire functions are the
-Gemini provider's. Two wire modes, as for the T2 `Turn`:
-- "union": the JSON Schema of the union models via `response_json_schema`, with a one-value
-  `enum` next to every `const` and each ref's `kind` required.
-- "flat": `SourceRef` becomes `FlatSourceRef` (`kind` + every optional field of both refs),
-  sent via `response_schema`; a validated flat reply is converted back.
-
-Run `uv run python -m ahoy.providers.probe_v6 --probe [--wire flat] [--model ID]
-[--record DIR]`. It needs `GEMINI_API_KEY` (.env or environment) and never prints it.
-"""
-
 import argparse
 import asyncio
 import sys
@@ -52,11 +39,6 @@ UNION_OF: dict[type[BaseModel], type[BaseModel]] = {v: k for k, v in FLAT_OF.ite
 
 
 def to_union(flat_obj: BaseModel) -> BaseModel:
-    """Convert a validated flat reply to its union model.
-
-    A ref missing a required field for its kind (e.g. a doc ref without `quote`) raises
-    `ValidationError`.
-    """
     if isinstance(flat_obj, FlatSourceRef):
         target: type[BaseModel] = CodeRef if flat_obj.kind == "code" else DocRef
         return from_flat(flat_obj, target)
@@ -65,11 +47,7 @@ def to_union(flat_obj: BaseModel) -> BaseModel:
 
 
 def parse_reply(text: str, model: type[BaseModel], wire: WireMode) -> BaseModel:
-    """Validate the model's JSON text as `model` (via its flat twin in flat mode)."""
     return parse_wire(text, model, wire)
-
-
-# --- probes ---------------------------------------------------------------------------
 
 
 def _check_waypoint(obj: BaseModel) -> str | None:
@@ -183,7 +161,7 @@ async def _run_one(
     except errors.APIError as exc:
         print(f"probe {probe.name}: FAIL gemini API error {exc.code} {exc.status}: {exc.message}")
         return False
-    except ValueError as exc:  # SDK-side schema rejection
+    except ValueError as exc:
         print(f"probe {probe.name}: FAIL request rejected: {exc}")
         return False
     except httpx.HTTPError as exc:

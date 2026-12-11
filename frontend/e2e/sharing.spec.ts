@@ -1,5 +1,4 @@
 /// <reference lib="dom" />
-// Phase 6 sharing: the owner's switch, the viewer bar, server-side 403/404, live revocation.
 import type { BrowserContext, Page } from '@playwright/test'
 import { APP_ORIGIN } from './env.ts'
 import { expect, openOverview, signIn, test } from './fixtures.ts'
@@ -65,7 +64,7 @@ test.describe.serial('Phase 6: sharing', () => {
     for (const key of ['shared', 'unshared'] as const) {
       const created = await bob.page.request.post('/api/sessions', {
         headers: H,
-        data: { repo_id: 7001 }, // fixture/demo (private; bob and alice are members)
+        data: { repo_id: 7001 },
       })
       expect(created.ok(), await created.text()).toBe(true)
       const id = ((await created.json()) as { id: string }).id
@@ -113,7 +112,6 @@ test.describe.serial('Phase 6: sharing', () => {
       await expect(page.getByRole('menu')).toHaveCount(0)
       await page.screenshot({ path: 'e2e-evidence/s2-viewer.png' })
 
-      // S3
       const d = await detail(page, sessionId)
       const wp = d.nodes.find((n) => n.kind === 'waypoint')!
       const res = await page.request.post(`/api/sessions/${sessionId}/steer`, {
@@ -160,7 +158,6 @@ test.describe.serial('Phase 6: sharing', () => {
           }
         }
       })
-      // The owner steers a slow step (Auto mode, `sleep 6`); the viewer opens the page while it runs.
       await setMode(bob.page, 'auto')
       const d = await detail(bob.page, sessionId)
       const wp = d.nodes.find((n) => n.kind === 'waypoint')!
@@ -186,9 +183,7 @@ test.describe.serial('Phase 6: sharing', () => {
       await sw.click()
       await expect(sw).toHaveAttribute('aria-checked', 'false')
 
-      // The server stops answering alice at once.
       expect((await alice.page.request.get(`/api/sessions/${sessionId}`)).status()).toBe(404)
-      // Within one poll (3 s + slack) alice's page says so and closes its streams.
       await alice.page.waitForTimeout(4500)
       const states = await alice.page.evaluate(() =>
         (window as unknown as { __es: EventSource[] }).__es.map((e) => e.readyState),
@@ -201,7 +196,6 @@ test.describe.serial('Phase 6: sharing', () => {
         .toBe(true)
       await expect.soft(alice.page.getByText('Session not found.')).toBeVisible({ timeout: 1000 })
 
-      // Alice's slow step and her next steer complete.
       await settled(bob.page, sessionId, 3)
       await setMode(bob.page, 'safe')
       const again = await bob.page.request.post(`/api/sessions/${sessionId}/steer`, {

@@ -65,7 +65,7 @@ describe('Wheel', () => {
     expect(document.activeElement?.getAttribute('data-slot')).toBe('N')
     key('ArrowLeft')
     expect(document.activeElement?.getAttribute('data-slot')).toBe('SW')
-    key('ArrowRight') // SW -> N: W and NW are skipped
+    key('ArrowRight')
     expect(document.activeElement?.getAttribute('data-slot')).toBe('N')
     key('ArrowRight')
     expect(document.activeElement?.getAttribute('data-slot')).toBe('NE')
@@ -116,14 +116,14 @@ describe('Wheel', () => {
     expect(a.onCancel).toHaveBeenCalledTimes(1)
     cleanup()
     const b = setup({ openedBy: 'pointer' })
-    ptr('pointermove', 0, 110) // south
+    ptr('pointermove', 0, 110)
     ptr('pointerup', 0, 110)
     expect(b.onChoose).toHaveBeenCalledWith(expect.objectContaining({ wedge: 'zoom_out' }))
   })
 
   it('pointer: release on an empty slot cancels', () => {
     const { onCancel } = setup({ openedBy: 'pointer' })
-    ptr('pointerup', -80, -80) // NW
+    ptr('pointerup', -80, -80)
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
 
@@ -131,14 +131,13 @@ describe('Wheel', () => {
     vi.useFakeTimers()
     try {
       const { onChoose } = setup({ openedBy: 'pointer' })
-      ptr('pointermove', 80, -80) // NE slot
+      ptr('pointermove', 80, -80)
       act(() => {
         vi.advanceTimersByTime(260)
       })
       expect(screen.getAllByRole('menuitem').some((e) => e.hasAttribute('data-direction'))).toBe(
         true,
       )
-      // direction 2 of 5 is centred at 45 deg clockwise from the top; r 220 is inside the ring
       const r = 220
       const deg = (45 * Math.PI) / 180
       ptr('pointermove', r * Math.sin(deg), -r * Math.cos(deg))
@@ -230,7 +229,6 @@ describe('Wheel', () => {
       expect(document.activeElement).toBe(items[0])
       key('ArrowDown')
       expect(document.activeElement).toBe(items[1])
-      // a held key never picks
       fireEvent.keyDown(window, { key: 'Enter', repeat: true })
       expect(onChoose).not.toHaveBeenCalled()
       key('Enter')
@@ -282,7 +280,7 @@ describe('Wheel', () => {
 
     it('Enter that opens the chooser (keyboard) picks nothing', () => {
       const { onChoose } = setup({ blockedCommands: ['rm a', 'curl b'] })
-      key('ArrowUp') // wraps from Deeper to the last wedge, Allow blocked…
+      key('ArrowUp')
       expect(document.activeElement?.getAttribute('aria-label')).toBe('Allow blocked…')
       key('Enter')
       expect(screen.getByText('rm a')).toBeTruthy()

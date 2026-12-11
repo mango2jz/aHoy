@@ -1,4 +1,3 @@
-// Fine-grained shiki: core + JS regex engine + one theme, grammars loaded on demand.
 import {
   createCssVariablesTheme,
   createHighlighterCore,
@@ -40,7 +39,6 @@ let highlighter: Promise<HighlighterCore> | null = null
 
 function getHighlighter(): Promise<HighlighterCore> {
   highlighter ??= (async () => {
-    // Token colors are CSS variables (--shiki-*), set from the DESIGN.md syntax tokens in app.css.
     return createHighlighterCore({
       themes: [THEME],
       langs: [],
@@ -55,7 +53,6 @@ export function languageFor(path: string): string | null {
   return LANGS[ext]?.id ?? null
 }
 
-/** Tokens per line, or null for unknown languages (render plain). Never throws. */
 export async function tokenize(code: string, path: string): Promise<ThemedToken[][] | null> {
   const ext = path.split('/').pop()?.split('.').pop()?.toLowerCase() ?? ''
   const entry = LANGS[ext]

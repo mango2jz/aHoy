@@ -1,5 +1,3 @@
-"""GitHub clients: the App side, the user side, the shared HTTP client, and the mock."""
-
 from ahoy.github.app_client import (
     GitHubApp,
     HttpGitHubApp,

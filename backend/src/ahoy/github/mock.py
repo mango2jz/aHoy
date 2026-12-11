@@ -1,17 +1,3 @@
-"""An in-process fake GitHub for dev and tests (`--github mock`). Implements both Protocols.
-
-Users alice, bob and mallory. One installation (`fixture`) holds `fixture/demo` (private;
-alice and bob have access) and `fixture/public` (public). Both repos are built once per
-process from the vendored fixture via `evals/make_fixture_git.py` into a temp dir, as
-bare repos. `fetch_snapshot` runs the real snapshot code path against them, so the
-denylist stripping is exercised. Tokens look like GitHub's (`ghu_…`, `ghr_…`, `ghs_…`)
-so the secret scans are meaningful. Refuses to construct unless AHOY_ENV is dev or test.
-
-User tokens are stateless: `ghu_`/`ghr_` + issue time + a MAC (fixed mock key) + login, so a
-token stored by one backend process still resolves to its user after a restart (E2E restarts
-the backend). Only revocations and spent refresh tokens are in memory, per process.
-"""
-
 from __future__ import annotations
 
 import atexit
@@ -53,7 +39,6 @@ INSTALLATION_ACCOUNT = ("fixture", 9001)
 
 USERS: dict[str, int] = {"alice": 1001, "bob": 1002, "mallory": 1003, "dave": 1004}
 
-# Fixed on purpose: user tokens must verify across processes. Mock only (see the env guard).
 _USER_TOKEN_KEY = b"ahoy-mock-github-user-tokens"
 _ISSUED_DIGITS = 20
 _MAC_CHARS = 16
@@ -62,7 +47,7 @@ _MAC_CHARS = 16
 @dataclass(frozen=True)
 class MockRepo:
     id: int
-    full_name: str  # the original name; `MockGitHub.name_of` gives the current one
+    full_name: str
     private: bool
     members: frozenset[str]
 
@@ -78,7 +63,6 @@ _built: dict[str, Path] = {}
 
 
 def fixture_bare_repos() -> dict[str, Path]:
-    """Build (once per process) and return `{full_name: bare repo path}`."""
     with _build_lock:
         if _built:
             return dict(_built)
@@ -120,7 +104,6 @@ def _signed_token(prefix: str, user: str, issued: int) -> str:
 
 
 def _parse_token(prefix: str, token: str) -> tuple[str, int] | None:
-    """(user, issue time) of a token `_signed_token` made, or None for anything else."""
     if not token.startswith(prefix):
         return None
     rest = token[len(prefix) :]
@@ -151,19 +134,17 @@ class _Grant:
 @dataclass
 class _State:
     codes: dict[str, _Grant] = field(default_factory=dict)
-    last_issued: int = 0  # strictly increasing issue times (ns) in this process
-    signed_out: dict[str, int] = field(default_factory=dict)  # user -> tokens issued <= die
-    spent: set[str] = field(default_factory=set)  # refresh tokens already used
+    last_issued: int = 0
+    signed_out: dict[str, int] = field(default_factory=dict)
+    spent: set[str] = field(default_factory=set)
     revoked: set[tuple[str, int]] = field(default_factory=set)
     removed: set[int] = field(default_factory=set)
     truncated: set[int] = field(default_factory=set)
-    names: dict[int, str] = field(default_factory=dict)  # repo id -> current name
-    private: dict[int, bool] = field(default_factory=dict)  # repo id -> visibility override
+    names: dict[int, str] = field(default_factory=dict)
+    private: dict[int, bool] = field(default_factory=dict)
 
 
 class MockGitHub:
-    """Fake GitHub implementing `GitHubApp` and `GitHubUser`, with test hooks."""
-
     def __init__(self, *, ahoy_env: str, token_lifetime_s: int = 8 * 3600) -> None:
         env_var = os.environ.get("AHOY_ENV")
         if ahoy_env not in MOCK_ENVS or (env_var is not None and env_var not in MOCK_ENVS):
@@ -176,21 +157,16 @@ class MockGitHub:
     def __repr__(self) -> str:
         return "MockGitHub()"
 
-    # --- test hooks -------------------------------------------------------------------
-
     def revoke_access(self, user: str, repo: str | int) -> None:
-        """`user` can no longer read `repo` (even if public) until `restore_access`."""
         self._state.revoked.add((user, self._repo(repo).id))
 
     def restore_access(self, user: str, repo: str | int) -> None:
         self._state.revoked.discard((user, self._repo(repo).id))
 
     def remove_from_installation(self, repo: str | int) -> None:
-        """The App can no longer mint for `repo`; private repos also vanish for users."""
         self._state.removed.add(self._repo(repo).id)
 
     def rename_repo(self, repo: str | int, new_full_name: str) -> None:
-        """Rename (or transfer) `repo`. Its id, and so its sessions, stay the same."""
         mock = self._repo(repo)
         for other in REPOS:
             if other.id != mock.id and self.name_of(other) == new_full_name:
@@ -198,18 +174,15 @@ class MockGitHub:
         self._state.names[mock.id] = new_full_name
 
     def name_of(self, repo: MockRepo) -> str:
-        """The repo's current name (`MockRepo.full_name` is the original one)."""
         return self._state.names.get(repo.id, repo.full_name)
 
     def set_private(self, repo: str | int, private: bool) -> None:
-        """Change the repo's visibility (as its owner would on GitHub)."""
         self._state.private[self._repo(repo).id] = private
 
     def is_private(self, repo: MockRepo) -> bool:
         return self._state.private.get(repo.id, repo.private)
 
     def set_tree_truncated(self, repo: str | int, truncated: bool) -> None:
-        """Make `tree()` report GitHub's `truncated: true` for `repo` (too large to list)."""
         rid = self._repo(repo).id
         if truncated:
             self._state.truncated.add(rid)
@@ -220,7 +193,6 @@ class MockGitHub:
         self._state.removed.discard(self._repo(repo).id)
 
     def issue_code(self, user: str, code_challenge: str | None = None) -> str:
-        """What GitHub's authorize page would do: a one-time code bound to the challenge."""
         if user not in self.users:
             raise KeyError(user)
         code = secrets.token_hex(10)
@@ -230,8 +202,6 @@ class MockGitHub:
     def bare_repo(self, repo: str | int) -> Path:
         return fixture_bare_repos()[self._repo(repo).full_name]
 
-    # --- helpers ----------------------------------------------------------------------
-
     def _repo(self, repo: str | int) -> MockRepo:
         for r in REPOS:
             if repo in (r.id, self.name_of(r)):
@@ -239,7 +209,6 @@ class MockGitHub:
         raise KeyError(repo)
 
     def _owner(self, prefix: str, token: SecretStr) -> str | None:
-        """The user a live `prefix` token belongs to (revoked ones are dead)."""
         parsed = _parse_token(prefix, token.get_secret_value())
         if parsed is None:
             return None
@@ -258,7 +227,6 @@ class MockGitHub:
         if (user, repo.id) in self._state.revoked:
             return False
         if self.is_private(repo):
-            # A GitHub App user token sees private repos only where the App is installed.
             return user in repo.members and repo.id not in self._state.removed
         return True
 
@@ -293,8 +261,6 @@ class MockGitHub:
             raise _not_found("ref")
         return proc.stdout
 
-    # --- GitHubUser -------------------------------------------------------------------
-
     async def exchange_code(self, code: str, code_verifier: str, redirect_uri: str) -> UserTokens:
         grant = self._state.codes.pop(code, None)
         if grant is None:
@@ -306,7 +272,7 @@ class MockGitHub:
     async def refresh(self, refresh_token: SecretStr) -> UserTokens:
         user = self._owner("ghr_", refresh_token)
         value = refresh_token.get_secret_value()
-        if user is None or value in self._state.spent:  # single use
+        if user is None or value in self._state.spent:
             raise GitHubAuthError("GitHub refused the token request: bad_refresh_token")
         self._state.spent.add(value)
         return self._issue_tokens(user)
@@ -352,12 +318,8 @@ class MockGitHub:
         user = self._owner("ghu_", token)
         if user is None:
             return
-        # Every token issued so far dies, also by an earlier process (issue times are
-        # wall-clock ns); later sign-ins get newer issue times.
         now = self._state.last_issued = max(time.time_ns(), self._state.last_issued)
         self._state.signed_out[user] = now
-
-    # --- GitHubApp --------------------------------------------------------------------
 
     async def can_mint_for(self, installation_id: int, repo_id: int) -> bool:
         return (
@@ -426,6 +388,4 @@ class MockGitHub:
     async def fetch_snapshot(self, repo: RepoTarget, sha: str, dest: Path, depth: int) -> None:
         mock = self._target(repo)
         bare = fixture_bare_repos()[mock.full_name]
-        # A fake installation token rides along exactly like the real one, so a token
-        # leak in the snapshot code path would show up in the mock's tests too.
         await fetch_snapshot_from(bare.as_uri(), sha, dest, depth, SecretStr(_token("ghs_")))

@@ -1,22 +1,3 @@
-"""The `ahoy-extract` entry point: turn the one file at `/in` into ExtractedDocument JSON.
-
-Runs only inside the `ahoy-extract` container (runner/extract.Dockerfile): no network,
-read-only root, only `/in` mounted. Standalone on purpose: the standard library plus
-`trafilatura` and `pypdf`, no pydantic and no `ahoy` imports. The backend validates the
-output (`ahoy.sources.extract`).
-
-Prints exactly one JSON object on stdout, either the document
-
-    {"extractor", "title", "sections": [{"id", "title", "paragraphs": [{"n", "text"}]}],
-     "char_count"}
-
-or `{"error": "encrypted_pdf" | "unsupported_type" | "too_large"}`. Any crash is a
-non-zero exit with nothing useful on stdout; the backend maps that to `extract_failed`.
-
-The splitting rules are pure functions over strings, and the parsers are imported
-lazily, so host unit tests import this module without trafilatura or pypdf.
-"""
-
 from __future__ import annotations
 
 import json
@@ -33,12 +14,10 @@ _WS = re.compile(r"\s+")
 _BLANK_LINE = re.compile(r"\n[ \t\r\f\v]*\n")
 _SECTION_HEADS = {"h1", "h2", "h3"}
 
-Block = tuple[str, str]  # ("head", text) starts a section; ("p", text) is a paragraph
+Block = tuple[str, str]
 
 
 def sniff(data: bytes) -> str | None:
-    """`pdf` for `%PDF-`; `html` for anything else that is strict UTF-8 without NUL;
-    None (unsupported) otherwise."""
     if data.startswith(b"%PDF-"):
         return "pdf"
     if b"\x00" in data:
@@ -51,12 +30,10 @@ def sniff(data: bytes) -> str | None:
 
 
 def clean(text: str) -> str:
-    """Collapse every run of whitespace (and NUL) to one space and trim."""
     return _WS.sub(" ", text.replace("\x00", " ")).strip()
 
 
 def split_pdf_page(text: str) -> list[str]:
-    """Paragraphs of one page: blocks split on blank lines, wrapped lines joined."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     paragraphs = []
     for block in _BLANK_LINE.split(text):
@@ -71,13 +48,7 @@ def _element_text(el: ET.Element) -> str:
 
 
 def blocks_from_xml(xml: str) -> tuple[str, list[Block]]:
-    """(title, blocks) from trafilatura's XML output.
-
-    `head` elements with `rend` h1-h3 start a section; lower headings, paragraphs,
-    quotes and code are paragraphs; a list gives one paragraph per item and a table one
-    per row (cells joined by " | ").
-    """
-    root = ET.fromstring(xml)  # noqa: S314 - trafilatura's output, inside the sandbox
+    root = ET.fromstring(xml)  # noqa: S314
     title = clean(root.get("title") or "")
     main = root.find("main")
     body = main if main is not None else root
@@ -111,8 +82,6 @@ def blocks_from_xml(xml: str) -> tuple[str, list[Block]]:
 
 
 def sections_from_blocks(blocks: Iterable[Block]) -> list[dict[str, Any]]:
-    """Sections split at headings: `s0` holds text before the first heading (omitted if
-    empty), then `s1`, `s2`, ... titled by their heading."""
     sections: list[dict[str, Any]] = [{"id": "s0", "title": "", "paragraphs": []}]
     for kind, text in blocks:
         if kind == "head":
@@ -128,7 +97,6 @@ def sections_from_blocks(blocks: Iterable[Block]) -> list[dict[str, Any]]:
 
 
 def pdf_sections(pages: Sequence[str]) -> list[dict[str, Any]]:
-    """One section per page (`p1`, `p2`, ... titled "Page N"); empty pages kept."""
     out = []
     for i, text in enumerate(pages, start=1):
         paras = [{"n": n, "text": t} for n, t in enumerate(split_pdf_page(text), start=1)]
@@ -139,9 +107,6 @@ def pdf_sections(pages: Sequence[str]) -> list[dict[str, Any]]:
 def document(extractor: str, title: str, sections: list[dict[str, Any]]) -> dict[str, Any]:
     chars = sum(len(p["text"]) for s in sections for p in s["paragraphs"])
     return {"extractor": extractor, "title": title, "sections": sections, "char_count": chars}
-
-
-# --- parsers (imported lazily: only present in the image) ---------------------------------
 
 
 def extract_html(data: str) -> dict[str, Any]:
@@ -196,7 +161,6 @@ def run(path: str) -> dict[str, Any]:
 def main() -> int:
     out = run(IN_PATH)
     text = json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n"
-    # A lone surrogate from a parser becomes "?" rather than a crash.
     sys.stdout.buffer.write(text.encode("utf-8", errors="replace"))
     sys.stdout.buffer.flush()
     return 0

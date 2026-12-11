@@ -1,15 +1,3 @@
-"""`/api/me`: the signed-in user's profile and quota (T28), the private-repo notice and
-settings (T14), the document notice (T45), the sessions they can no longer open and
-account deletion (T29).
-
-Account deletion (`DELETE /api/me {confirm_login}`, compared case-insensitively, P5):
-every owned session is deleted as `DELETE /api/sessions/{id}` does (no new steps, running
-ones cancelled, streams ended, purged), then the GitHub grant is revoked best-effort (the
-token is refreshed first if it expired; a failure is logged by type only, never with the
-token), then the user's tokens, login sessions and users row (settings included) are
-deleted, their cached repo access and repo listing dropped, and the cookie cleared.
-"""
-
 import logging
 from datetime import datetime
 from typing import Literal
@@ -32,7 +20,6 @@ from ahoy.store import repo
 
 log = logging.getLogger("ahoy.me")
 
-# Sessions created while the account is being deleted are purged in another pass.
 PURGE_PASSES = 3
 
 router = APIRouter(prefix="/api")
@@ -82,7 +69,6 @@ async def ack_document_notice(user: CurrentUser, db: DB) -> Response:
 class SettingsView(UserSettings):
     """The caller's settings plus the choices the settings page offers (never a key)."""
 
-    # Always present in a response (UserSettings defaults them on input).
     mode: CommandMode
     allowlist: list[str]
     allowed_models: list[str]
@@ -90,7 +76,6 @@ class SettingsView(UserSettings):
 
 
 def allowed_models(auth: AuthState) -> list[str]:
-    """Operator-allowed model ids; only the configured default when ALLOWED_MODELS is unset."""
     listed = [m.strip() for m in (auth.settings.allowed_models or "").split(",") if m.strip()]
     return listed if auth.default_model in listed else [auth.default_model, *listed]
 
@@ -114,11 +99,8 @@ async def put_settings(
 ) -> SettingsView:
     """Only the caller's future steps change (steps copy the settings at admission)."""
     auth: AuthState = request.app.state.auth
-    # A stored value that is no longer allowed may be sent back unchanged (the client sends
-    # the whole object); any new value is validated.
     if body.model != user.settings.model and body.model not in allowed_models(auth):
         raise HTTPException(status_code=422, detail={"reason": "bad_model"})
-    # D1: any subset of the default Safe allowlist; anything else (e.g. `sh`) is refused.
     if body.allowlist != user.settings.allowlist and (
         len(set(body.allowlist)) != len(body.allowlist)
         or not set(body.allowlist) <= set(DEFAULT_SAFE_ALLOWLIST)
@@ -126,9 +108,6 @@ async def put_settings(
         raise HTTPException(status_code=422, detail={"reason": "bad_allowlist"})
     await auth_store.set_user_settings(db, user.id, body)
     return _view(auth, body)
-
-
-# --- deletion (T29) ---------------------------------------------------------------------
 
 
 class InaccessibleSession(BaseModel):
@@ -148,8 +127,6 @@ async def inaccessible_sessions(user: CurrentUser, auth: Auth, db: DB) -> list[I
         for s in await repo.list_owned_sessions(db, user.id)
         if not await has_repo_access(auth, db, user, s)
     ]
-    # Access checks can discover expired or revoked tokens. Avoid exposing those repo sessions
-    # as deletion candidates once the account has moved to reconnect.
     if inaccessible and await get_github_status(auth, db, user) == "reconnect":
         return []
     return inaccessible
@@ -162,9 +139,8 @@ class DeleteAccount(BaseModel):
 
 
 async def _revoke_grant(auth: AuthState, db: AsyncSession, user: User) -> None:
-    """Best effort: revoke the user's authorization of the App. Logs failures by type."""
     try:
-        token = await github_token(auth, db, user)  # refreshed first if it expired
+        token = await github_token(auth, db, user)
         if token is None:
             return
         await auth.github.revoke_grant(token)
@@ -180,7 +156,7 @@ async def delete_account(
     if not handle or body.confirm_login.casefold() != handle.casefold():
         raise HTTPException(400, {"reason": "confirm_login_mismatch"})
     runner: StepRunner = request.app.state.runner
-    runner.begin_user_delete(user.id)  # POST /api/sessions answers 409 account_deleting
+    runner.begin_user_delete(user.id)
     try:
         for _ in range(PURGE_PASSES):
             owned = [s.id for s in await repo.list_owned_sessions(db, user.id)]

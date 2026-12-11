@@ -1,11 +1,3 @@
-"""`GET /api/repos`: the repos the user may open (SPEC -> GitHub integration -> Listing repos).
-
-`GET /user/installations`, then each installation's repositories, with the user's own
-token: exactly the repos the user may open. Cached per user for 60 s (in-process, bounded).
-Suspended installations are skipped (they cannot mint tokens). GitHub errors (rate limits,
-5xx, network) are 503 and never cached.
-"""
-
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -48,10 +40,6 @@ class _Listed:
 
 
 class RepoListCache:
-    """Per-user repo listings, valid for `ttl` seconds; at most `max_users` (oldest dropped).
-
-    `clock` is read on every call, so tests can replace it after construction."""
-
     def __init__(
         self,
         github: GitHubUser,
@@ -64,7 +52,7 @@ class RepoListCache:
         self.clock = clock
         self._ttl = ttl
         self._max = max_users
-        self._entries: dict[object, _Listed] = {}  # insertion order = expiry order
+        self._entries: dict[object, _Listed] = {}
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -73,11 +61,9 @@ class RepoListCache:
         self._entries.pop(user_id, None)
 
     def clear(self) -> None:
-        """Forget every listing (installation webhooks: who sees what may have changed)."""
         self._entries.clear()
 
     async def repos(self, auth: AuthState, db: AsyncSession, user: User) -> list[RepoOut] | None:
-        """The user's repos. Raises 503 when GitHub cannot answer, 401 for GitHub-only users."""
         if auth.access is not None:
             auth.access.register_user_invalidation(self.invalidate_user)
         token = await github_token(auth, db, user)

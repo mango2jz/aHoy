@@ -1,6 +1,3 @@
-// Dumps the OpenAPI document from the backend app (no server needed) and
-// generates src/api/schema.d.ts. `--check` regenerates into a temp dir and
-// fails if the committed files differ.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,7 +24,7 @@ function generate(specOut, schemaOut) {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   })
-  JSON.parse(json) // fail early on non-JSON output
+  JSON.parse(json)
   writeFileSync(specOut, json.trimEnd() + '\n')
   execFileSync(join(root, 'node_modules/.bin/openapi-typescript'), [specOut, '-o', schemaOut], {
     cwd: root,

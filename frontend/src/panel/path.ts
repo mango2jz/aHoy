@@ -9,7 +9,6 @@ import { routeTo } from '../graph/path-highlight'
 
 export interface TrailRow {
   id: string
-  /** Waypoints only (One Number Rule: from stepNumbers). */
   step: number | null
   title: string
   kind: GraphNode['kind']
@@ -19,7 +18,6 @@ export interface TrailRow {
 
 export interface PanelPath {
   rows: TrailRow[]
-  /** Tool calls of the selected node's own step, in order. */
   calls: GraphNode[]
   step: number | null
 }
@@ -68,7 +66,6 @@ export function buildPath(nodes: GraphNode[], node: GraphNode): PanelPath {
   return { rows, calls, step: numbers.get(node.id) ?? null }
 }
 
-/** The one-line gist of a tool call: its path, pattern or command. */
 export function callTarget(n: GraphNode): string {
   if (n.blocked) return n.blocked.command
   const args = n.tool?.args ?? {}

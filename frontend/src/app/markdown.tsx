@@ -1,9 +1,6 @@
 import type { ReactElement } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 
-// Model output and repo content are untrusted: no raw HTML (no rehype-raw, skipHtml),
-// react-markdown's default urlTransform drops javascript:/data:/vbscript: URLs, links
-// never hand over the opener, and images are never fetched (the CSP blocks them anyway).
 const components: Components = {
   a({ href, children }) {
     return (

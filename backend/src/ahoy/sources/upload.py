@@ -1,13 +1,3 @@
-"""PDF uploads (spec/sources.md -> Uploads): one multipart `file` field, streamed to disk.
-
-The route checks the notice and the limits first, then calls `receive_pdf`, which reads
-the request body chunk by chunk (python-multipart's streaming parser), writes the file
-part into the upload's `.incoming/<random>/original.pdf`, and stops at the 20 MB cap: the
-app enforces it while streaming (dev has no proxy). The first bytes must be `%PDF-`; the
-declared content type is not trusted. The client's file name is sanitised for display
-and never used as a path.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -21,7 +11,6 @@ from python_multipart import MultipartParser
 from python_multipart.multipart import parse_options_header
 
 MAX_PDF_BYTES = 20 * 1024 * 1024
-# The whole body: the file plus the multipart framing (headers, boundaries).
 MAX_BODY_BYTES = MAX_PDF_BYTES + 64 * 1024
 MAX_FILE_NAME = 200
 PDF_MAGIC = b"%PDF-"
@@ -32,8 +21,6 @@ UploadReason = Literal["bad_upload", "unsupported_type", "too_large"]
 
 
 class UploadError(Exception):
-    """The upload is refused; `reason` is the 422 reason."""
-
     def __init__(self, reason: UploadReason) -> None:
         super().__init__(reason)
         self.reason: UploadReason = reason
@@ -41,15 +28,13 @@ class UploadError(Exception):
 
 @dataclass(frozen=True)
 class Received:
-    path: Path  # <incoming>/original.pdf
-    file_name: str  # sanitised, display only
+    path: Path
+    file_name: str
     size: int
     sha256: str
 
 
 def sanitize_file_name(name: str | None) -> str:
-    """Display name: no path parts, no control or format characters, at most 200
-    characters; FALLBACK_NAME when nothing is left."""
     base = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
     cleaned = "".join(ch for ch in base if unicodedata.category(ch) not in ("Cc", "Cf", "Cs"))
     cleaned = cleaned.strip().lstrip(".").strip()
@@ -59,7 +44,6 @@ def sanitize_file_name(name: str | None) -> str:
 
 
 def _disposition(value: bytes) -> tuple[str | None, str | None]:
-    """(name, filename) of a `Content-Disposition: form-data` header."""
     kind, params = parse_options_header(value)
     if kind.lower() != b"form-data":
         return None, None
@@ -72,8 +56,6 @@ def _disposition(value: bytes) -> tuple[str | None, str | None]:
 
 
 class _Receiver:
-    """python-multipart callbacks: exactly one `file` part, written to `target`."""
-
     def __init__(self, target: Path) -> None:
         self.target = target
         self.out: IO[bytes] | None = None
@@ -88,11 +70,10 @@ class _Receiver:
         self._headers: dict[bytes, bytes] = {}
         self.in_file = False
 
-    # headers of a part
     def on_part_begin(self) -> None:
         self.parts += 1
         if self.parts > 1:
-            raise UploadError("bad_upload")  # exactly one field
+            raise UploadError("bad_upload")
         self._headers = {}
 
     def on_header_field(self, data: bytes, start: int, end: int) -> None:
@@ -111,9 +92,8 @@ class _Receiver:
             raise UploadError("bad_upload")
         self.file_name = filename
         self.seen_file = self.in_file = True
-        self.out = open(self.target, "xb")  # noqa: SIM115 - closed in close()
+        self.out = open(self.target, "xb")  # noqa: SIM115
 
-    # data of the part
     def on_part_data(self, data: bytes, start: int, end: int) -> None:
         if not self.in_file or self.out is None:
             raise UploadError("bad_upload")
@@ -147,11 +127,6 @@ def _boundary(content_type: str | None) -> bytes:
 async def receive_pdf(
     body: AsyncIterator[bytes], content_type: str | None, incoming: Path
 ) -> Received:
-    """Stream a multipart body with one PDF `file` part into `incoming/original.pdf`.
-
-    Raises UploadError; the caller deletes `incoming` on any failure. Stops reading the
-    body as soon as a limit is crossed, so an oversized upload is cut off, not buffered.
-    """
     receiver = _Receiver(incoming / "original.pdf")
     parser = MultipartParser(
         _boundary(content_type),
@@ -175,7 +150,7 @@ async def receive_pdf(
         parser.finalize()
     except UploadError:
         raise
-    except Exception:  # a malformed body: python-multipart's own errors
+    except Exception:
         raise UploadError("bad_upload") from None
     finally:
         receiver.close()

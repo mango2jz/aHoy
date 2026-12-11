@@ -1,28 +1,3 @@
-"""`/api/sessions`: create, list, read and delete sessions (SPEC -> GitHub integration ->
-Creating a session, steps 1, 2 and 4-7; the session limit, step 3, is T28; starting the
-Overview is T7; deletion is T29).
-
-Deleting (owner only, no repo check, US15): the runner first refuses new steps for the
-session (`begin_delete`), then cancels and awaits its running steps and ends its SSE
-streams, then `purge_sessions()` removes it. A steer racing the delete gets 404 and leaves
-nothing behind.
-
-Creation answers quickly: access check, private-repo notice, ref -> SHA, tree size check,
-then the `preparing` row (201). A background task (`Preparer`) leases the snapshot through
-the repo cache, checks its on-disk size and sets `ready` or `failed` with a short, fixed
-reason (never exception text, which could carry a URL or token).
-
-Refs: GitHub resolves commits that exist only in a fork of the repo (pasted SHAs, and refs
-like `refs/pull/N/head`). So a ref is accepted as is only when it is the default branch or
-exactly the name of a branch or tag of the repo; any other ref GitHub resolves must be
-reachable from the default branch (`compare default...sha` is "identical" or "behind"),
-else 422 `ref_not_on_default_branch`.
-
-Visibility and the default branch come from GitHub by repo id at creation time (the 60 s
-listing only supplies the installation), so a repo made private a moment ago needs the
-notice.
-"""
-
 import asyncio
 import hashlib
 import logging
@@ -73,27 +48,61 @@ MAX_TREE_BYTES = 200 * 1024 * 1024
 MAX_SNAPSHOT_BYTES = 200 * 1024 * 1024
 INTERRUPTED = "interrupted"
 
-# A path under any of these directories (at any depth) is vendored, not source.
 VENDORED_DIRS = frozenset({"node_modules", "vendor", "third_party", "dist", "build", ".git"})
-# Binary or minified by extension: images, fonts, archives, media, compiled objects.
 BINARY_EXTENSIONS = frozenset(
     {
-        # images
-        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tif", ".tiff",
-        ".psd", ".svg", ".avif", ".heic",
-        # fonts
-        ".ttf", ".otf", ".woff", ".woff2", ".eot",
-        # archives
-        ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".jar", ".war",
-        ".whl", ".zst",
-        # media and documents
-        ".mp3", ".mp4", ".wav", ".ogg", ".mov", ".avi", ".webm", ".pdf",
-        # compiled
-        ".exe", ".dll", ".so", ".dylib", ".a", ".o", ".class", ".pyc", ".wasm", ".bin",
-        # minified / generated
-        ".map", ".lock",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".bmp",
+        ".ico",
+        ".webp",
+        ".tif",
+        ".tiff",
+        ".psd",
+        ".svg",
+        ".avif",
+        ".heic",
+        ".ttf",
+        ".otf",
+        ".woff",
+        ".woff2",
+        ".eot",
+        ".zip",
+        ".tar",
+        ".gz",
+        ".tgz",
+        ".bz2",
+        ".xz",
+        ".7z",
+        ".rar",
+        ".jar",
+        ".war",
+        ".whl",
+        ".zst",
+        ".mp3",
+        ".mp4",
+        ".wav",
+        ".ogg",
+        ".mov",
+        ".avi",
+        ".webm",
+        ".pdf",
+        ".exe",
+        ".dll",
+        ".so",
+        ".dylib",
+        ".a",
+        ".o",
+        ".class",
+        ".pyc",
+        ".wasm",
+        ".bin",
+        ".map",
+        ".lock",
     }
-)  # fmt: skip
+)
 MINIFIED_SUFFIXES = (".min.js", ".min.css")
 
 router = APIRouter(prefix="/api")
@@ -144,7 +153,6 @@ class CreateSession(BaseModel):
 class SessionOut(BaseModel):
     id: UUID
     source_kind: SourceKind
-    # Repo fields: set for github_repo sessions, null for documents.
     repo_id: int | None
     repo_full_name: str | None
     ref: str | None
@@ -154,10 +162,8 @@ class SessionOut(BaseModel):
     status_reason: str | None
     shared: bool
     created_at: datetime
-    owner: str  # the owner's GitHub login, or "You" for a document session
+    owner: str
     is_owner: bool
-    # Document fields: set once a document session is ready, null for repos. The host is
-    # the final URL's hostname only; neither URL is ever sent.
     doc_title: str | None
     doc_host: str | None
     doc_file_name: str | None
@@ -166,17 +172,17 @@ class SessionOut(BaseModel):
 class StepOut(BaseModel):
     id: UUID
     status: StepStatus
-    parent_node_id: UUID | None  # None for the Intake step
+    parent_node_id: UUID | None
     wedge: str
-    error: str | None  # the text of the step's error node ("interrupted" included), else None
-    dismissed: bool  # a failed step whose failure notice was dismissed (or retried)
+    error: str | None
+    dismissed: bool
 
 
 class SessionDetail(SessionOut):
     """GET /api/sessions/{id}: the session plus its whole graph."""
 
-    nodes: list[GraphNode]  # ordered by created_at, id
-    steps: list[StepOut]  # ordered by created_at, id
+    nodes: list[GraphNode]
+    steps: list[StepOut]
 
 
 def document_label(document: Document | None) -> repo.DocumentLabel | None:
@@ -212,11 +218,7 @@ def session_out(
     )
 
 
-# --- tree size check (step 5) ---------------------------------------------------------
-
-
 def is_source_file(path: str) -> bool:
-    """SPEC's source-file rule: not under a vendored directory, not binary or minified."""
     parts = PurePosixPath(path).parts
     if any(part in VENDORED_DIRS for part in parts[:-1]):
         return False
@@ -227,7 +229,6 @@ def is_source_file(path: str) -> bool:
 
 
 def tree_refusal(tree: Tree) -> dict[str, Any] | None:
-    """The 422 detail when the tree is over a limit, else None."""
     if tree.truncated:
         return {"reason": "tree_truncated"}
     blobs = [e for e in tree.entries if e.type == "blob"]
@@ -240,11 +241,7 @@ def tree_refusal(tree: Tree) -> dict[str, Any] | None:
     return None
 
 
-# --- background preparation (step 7) --------------------------------------------------
-
-
 def safe_reason(exc: BaseException) -> str:
-    """A fixed failure reason for the session row: never the exception's text."""
     if isinstance(exc, SnapshotError):
         return "snapshot_fetch_failed"
     if isinstance(exc, GitHubRateLimitedError):
@@ -255,23 +252,17 @@ def safe_reason(exc: BaseException) -> str:
 
 
 class DocumentTooLarge(Exception):
-    """The source is over the 20 MB cap (spec/sources.md -> Session creation, step 4)."""
+    pass
 
 
 class Preparer:
-    """Runs session preparation in the background and keeps strong refs to its tasks."""
-
     def __init__(self, auth: AuthState, github: GitHubApp, cache: RepoCache, depth: int) -> None:
         self.auth = auth
         self.github = github
         self.cache = cache
         self.depth = depth
         self.tasks: set[asyncio.Task[None]] = set()
-        self.runner: StepRunner | None = None  # set by the app; starts the Intake step
-        # Document sessions (T45). The store root comes from DOC_STORE_DIR; the fetcher
-        # (real, or the dev/test mock) and the extractor (the runner client) are set by
-        # the app. Without them a Link or Upload preparation fails (fetch_failed /
-        # extract_failed), never hangs.
+        self.runner: StepRunner | None = None
         self.doc_store = DocStore(auth.settings.doc_store_dir)
         self.fetcher: Fetcher | None = None
         self.extractor: Extractor | None = None
@@ -285,14 +276,10 @@ class Preparer:
         task.add_done_callback(self.tasks.discard)
         return task
 
-    # --- document sessions ----------------------------------------------------------------
-
     def start_link(self, session: Session, url: str) -> asyncio.Task[None]:
-        """Prepare a Link session; `url` lives only in this task until the document row."""
         return self._track(self.prepare_document(session, url=url))
 
     def start_upload(self, session: Session, upload: upload_mod.Received) -> asyncio.Task[None]:
-        """Prepare an Upload session whose file is already in its store directory."""
         return self._track(self.prepare_document(session, upload=upload))
 
     async def prepare_document(
@@ -302,9 +289,6 @@ class Preparer:
         url: str | None = None,
         upload: upload_mod.Received | None = None,
     ) -> None:
-        """Fetch (Link), size check, extract, extraction limits, then one transaction:
-        the complete `documents` row and `ready`. Then the Intake step. Any failure sets
-        `failed` with a fixed reason and removes the session's store directory."""
         kind: DocumentKind = "web_url" if url is not None else "upload_pdf"
         reason: str | None = None
         try:
@@ -352,7 +336,7 @@ class Preparer:
             }
             is_pdf = fetched.kind == "pdf"
         else:
-            assert upload is not None  # noqa: S101 - one of the two is always given
+            assert upload is not None  # noqa: S101
             if upload.size > upload_mod.MAX_PDF_BYTES:
                 raise DocumentTooLarge
             original = store.original_path(session.id, "pdf")
@@ -390,7 +374,6 @@ class Preparer:
                     db, session_id=session.id, owner_id=session.owner_id, **fields
                 )
         except Exception as exc:
-            # Type only: a database error's text carries the bound parameters (the URLs).
             log.warning(
                 "session %s: could not record its document (%s)", session.id, type(exc).__name__
             )
@@ -411,8 +394,6 @@ class Preparer:
             )
 
     async def sweep_store(self) -> int:
-        """The daily store sweep: directories with no `documents` row (and not preparing)
-        and `.incoming` leftovers, each older than an hour."""
         maker = self.auth.sessionmaker
         if maker is None:
             return 0
@@ -421,7 +402,6 @@ class Preparer:
         return await asyncio.to_thread(self.doc_store.sweep, keep)
 
     async def sweep_forever(self, interval_s: float = SWEEP_INTERVAL_S) -> None:
-        """Run `sweep_store` now and then every `interval_s`; errors are logged by type."""
         while True:
             try:
                 await self.sweep_store()
@@ -430,22 +410,16 @@ class Preparer:
             await asyncio.sleep(interval_s)
 
     def snapshot_fetch(self, session: Session) -> Fetch:
-        """The `fetch` for `RepoCache.lease` of this session's snapshot."""
         pin = session.repo_pin()
         target = RepoTarget(id=pin.repo_id, installation_id=pin.installation_id)
         sha = pin.commit_sha
 
         async def fetch(dest: Path) -> None:
-            # Mints a fresh installation token on every call, so a re-fetch after eviction
-            # works long after the session was created.
             await self.github.fetch_snapshot(target, sha, dest, self.depth)
 
         return fetch
 
     async def prepare(self, session: Session) -> None:
-        """Lease the snapshot (fetching it if needed), check its size, set ready/failed,
-        and on ready start the Intake step. The lease is held only while preparing;
-        steps take their own."""
         _, repo_id, sha = session.repo_pin()
         fetch = self.snapshot_fetch(session)
 
@@ -461,8 +435,6 @@ class Preparer:
         except Exception as exc:
             status, reason = "failed", safe_reason(exc)
             log.warning("session %s preparation failed (%s)", session.id, type(exc).__name__)
-        # Only the preparation that moved the session out of `preparing` starts the
-        # Intake step, so it starts at most once per session (the Overview follows `/intake`).
         if await self._set(session.id, status, reason) and status == "ready":
             await self.start_intake(session.model_copy(update={"status": "ready"}))
 
@@ -478,7 +450,6 @@ class Preparer:
                 log.info("session %s no longer preparing; %s not recorded", session_id, status)
             return applied
         except Exception as exc:
-            # The session may have been purged meanwhile. Type only, never the error text.
             log.warning(
                 "session %s: could not record status %s (%s)",
                 session_id,
@@ -488,7 +459,6 @@ class Preparer:
             return False
 
     async def start_intake(self, session: Session) -> None:
-        """Admit the session's Intake step (no parent node: it hangs off the root)."""
         maker = self.auth.sessionmaker
         if maker is None or self.runner is None:
             return
@@ -502,7 +472,6 @@ class Preparer:
             log.warning("session %s: Intake not started (%s)", session.id, type(exc).__name__)
 
     async def recover(self) -> int:
-        """Startup: sessions left `preparing` by a previous process become failed."""
         maker = self.auth.sessionmaker
         if maker is None:
             return 0
@@ -513,7 +482,6 @@ class Preparer:
         return count
 
     async def shutdown(self, timeout: float) -> None:
-        """Cancel running preparations and wait for them, bounded by `timeout` seconds."""
         pending = set(self.tasks)
         for task in pending:
             task.cancel()
@@ -524,9 +492,6 @@ class Preparer:
 def preparer(request: Request) -> Preparer:
     prep: Preparer = request.app.state.preparer
     return prep
-
-
-# --- routes ---------------------------------------------------------------------------
 
 
 def _refuse(reason: str, **extra: Any) -> HTTPException:
@@ -546,8 +511,6 @@ def _not_found_status(exc: GitHubError) -> bool:
 
 
 async def _resolve(github: GitHubApp, target: RepoTarget, default_branch: str, ref: str) -> str:
-    """Step 4: `ref` -> full SHA. Anything but a branch or tag name of the repo must be
-    reachable from the default branch."""
     try:
         sha = await github.resolve_ref(target, ref)
         if ref == default_branch or await github.ref_exists(target, ref):
@@ -559,7 +522,7 @@ async def _resolve(github: GitHubApp, target: RepoTarget, default_branch: str, r
     try:
         status = await github.compare_status(target, default_branch, sha)
     except GitHubError as exc:
-        if _not_found_status(exc):  # e.g. a commit GitHub cannot compare with the branch
+        if _not_found_status(exc):
             raise _refuse("ref_not_on_default_branch") from None
         raise _unavailable() from None
     if status not in ("identical", "behind"):
@@ -576,9 +539,7 @@ async def create_session(
     source = body.source
     if isinstance(source, LinkSource):
         return await _create_link(request, runner, user, db, source.url)
-    assert isinstance(source, RepoSource)  # noqa: S101 - the validator fills it
-    # 1. The repo must be in the user's listing (it gives the installation), then both
-    #    parts of repo access.
+    assert isinstance(source, RepoSource)  # noqa: S101
     listed = await repo_list(request).repos(auth, db, user)
     if listed is None:
         raise HTTPException(409, {"reason": "github_not_linked"})
@@ -590,28 +551,23 @@ async def create_session(
     github: GitHubApp = request.app.state.github_app
     target = RepoTarget(id=found.id, installation_id=found.installation_id)
     try:
-        info = await github.lookup(target)  # current visibility, name, default branch
+        info = await github.lookup(target)
     except GitHubError as exc:
         if _not_found_status(exc):
             raise HTTPException(404, "repo_not_found") from None
         raise _unavailable() from None
-    # 2. Private repo: the notice must have been acknowledged. Nothing is created.
     if info.private and user.private_repo_notice_ack_at is None:
         raise HTTPException(409, "private_repo_notice_required")
-    # 3. Session limit and daily quota (T28): an early answer here, and again under the
-    #    user's lock with the insert (step 6), so concurrent creates cannot both pass.
     try:
         await limits.check_create_session(db, user.id, runner.limits)
     except limits.QuotaError as exc:
         raise HTTPException(429, exc.detail()) from None
-    # 4. Ref -> SHA.
     ref = (source.ref or "").strip() or info.default_branch
     try:
         check_ref(ref)
     except GitHubError:
         raise _refuse("bad_ref") from None
     sha = await _resolve(github, target, info.default_branch, ref)
-    # 5. Tree size check.
     try:
         tree = await github.tree(target, sha)
     except GitHubError:
@@ -619,7 +575,6 @@ async def create_session(
     refusal = tree_refusal(tree)
     if refusal is not None:
         raise HTTPException(422, refusal)
-    # 6. The row, `preparing`; 7. preparation in the background.
     _refuse_if_deleting(runner, user)
     try:
         session, _root = await repo.create_session(
@@ -637,8 +592,6 @@ async def create_session(
     except limits.QuotaError as exc:
         raise HTTPException(429, exc.detail()) from None
     if runner.user_deleting(user.id):
-        # The account delete began during the insert: take the row back ourselves, since
-        # its purge passes may already have listed the user's sessions.
         await repo.purge(db, user.id, [session.id])
         raise HTTPException(409, {"reason": "account_deleting"})
     preparer(request).start(session)
@@ -650,12 +603,7 @@ def _refuse_if_deleting(runner: StepRunner, user: User) -> None:
         raise HTTPException(409, {"reason": "account_deleting"})
 
 
-# --- Link and Upload sessions (T45) ---------------------------------------------------------
-
-
 async def _document_checks(runner: StepRunner, user: User, db: DB) -> None:
-    """Steps 1 and 2 for Link and Upload, before anything is read or created: the document
-    notice (409), then the session limit and "at least 2 steps left today" (429)."""
     _refuse_if_deleting(runner, user)
     if user.document_notice_ack_at is None:
         raise HTTPException(409, "document_notice_required")
@@ -668,7 +616,6 @@ async def _document_checks(runner: StepRunner, user: User, db: DB) -> None:
 async def _insert_document_session(
     runner: StepRunner, user: User, db: DB, kind: DocumentKind
 ) -> Session:
-    """Step 3: the `preparing` row (quota re-checked under the user's lock)."""
     _refuse_if_deleting(runner, user)
     try:
         session, _root = await repo.create_document_session(
@@ -687,8 +634,6 @@ async def _insert_document_session(
 
 
 def _link_refusal(url: str) -> HTTPException | None:
-    """Only an obviously unusable URL is refused here (422 `bad_url`); the fetcher checks
-    everything else in the background. Never echoes the URL."""
     try:
         scheme = urlsplit(url.strip()).scheme.lower()
     except ValueError:
@@ -770,27 +715,17 @@ async def _owner_login(db: DB, user: User, session: Session) -> str | None:
     return owner.github_login if owner is not None else ""
 
 
-# The session page polls this every 3 s; a matching If-None-Match gets a bodiless 304.
-# `no-cache` makes any cache revalidate every time; `Vary: Cookie` keeps one user's copy
-# from being served to another.
 SESSION_CACHE_HEADERS = {"Cache-Control": "private, no-cache", "Vary": "Cookie"}
 
 
 def body_etag(body: bytes) -> str:
-    """A strong ETag over the exact response bytes."""
     return '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
 
 
-# One entity-tag (`"..."` or `W/"..."`, RFC 9110 §8.8.3) and the comma after it.
 _ENTITY_TAG = re.compile(r'[ \t]*(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")[ \t]*(?:,|$)')
 
 
 def if_none_match_hits(header: str | None, etag: str) -> bool:
-    """True if `If-None-Match` matches `etag` (RFC 9110 §13.1.2: weak comparison).
-
-    The header is `*` or a comma-separated list of entity-tags, each `"..."` or `W/"..."`.
-    A malformed header is ignored (no match), never an error.
-    """
     if header is None:
         return False
     if header.strip() == "*":
@@ -800,7 +735,7 @@ def if_none_match_hits(header: str | None, etag: str) -> bool:
     while pos < len(header):
         m = _ENTITY_TAG.match(header, pos)
         if m is None or m.end() == pos:
-            return False  # malformed: ignore the whole header
+            return False
         opaque.append(m.group(1))
         pos = m.end()
     return etag in opaque
@@ -843,18 +778,13 @@ async def get_session(id: UUID, request: Request, user: CurrentUser, db: DB) -> 
         for s in await repo.session_steps(db, session.id)
     ]
     detail = SessionDetail(**out.model_dump(), nodes=nodes, steps=steps)
-    # Serialize once; the ETag is the hash of exactly the bytes sent.
     response = JSONResponse(detail.model_dump(mode="json"))
     etag = body_etag(bytes(response.body))
-    # Several If-None-Match lines are one list (RFC 9110 §5.3).
     if_none_match = ", ".join(request.headers.getlist("if-none-match")) or None
     if if_none_match_hits(if_none_match, etag):
         return Response(status_code=304, headers={"ETag": etag, **SESSION_CACHE_HEADERS})
     response.headers.update({"ETag": etag, **SESSION_CACHE_HEADERS})
     return response
-
-
-# --- delete (T29) -----------------------------------------------------------------------
 
 
 async def purge_owned(
@@ -864,9 +794,6 @@ async def purge_owned(
     ids: Sequence[UUID],
     store: DocStore | None = None,
 ) -> int:
-    """Delete the owner's sessions `ids`: refuse new steps, cancel and await the running
-    ones, end every stream (owner's and viewers'), purge, then remove the document store
-    directories of the purged sessions (`store`). Returns how many were purged."""
     if not ids:
         return 0
     for sid in ids:
@@ -876,7 +803,7 @@ async def purge_owned(
             await runner.cancel_session(sid)
         purged = await repo.purge(db, owner_id, ids)
         for sid in ids:
-            runner.bus.close_session_streams(sid)  # anyone who subscribed meanwhile
+            runner.bus.close_session_streams(sid)
         if store is not None:
             await _remove_purged_dirs(db, store, ids)
         return purged
@@ -886,8 +813,6 @@ async def purge_owned(
 
 
 async def _remove_purged_dirs(db: AsyncSession, store: DocStore, ids: Sequence[UUID]) -> None:
-    """Remove the store directories of `ids` that are gone from the database (a session of
-    another owner is never purged, so its directory stays). Failures are left to the sweep."""
     for sid in ids:
         if await repo.get_session(db, sid) is not None:
             continue

@@ -1,10 +1,3 @@
-"""Add append-only step dismissals for canvas failure notices.
-
-Revision ID: 0003_step_dismissals
-Revises: 0002_v6_sources
-Create Date: 2026-12-08
-"""
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -19,7 +12,6 @@ depends_on: str | Sequence[str] | None = None
 _UUID = postgresql.UUID(as_uuid=True)
 _TZ = sa.DateTime(timezone=True)
 
-# Keep this function in step with 0002. CREATE OR REPLACE preserves its owner and grants.
 _PURGE_HEAD = r"""
 CREATE OR REPLACE FUNCTION purge_sessions(owner_id uuid, session_ids uuid[])
 RETURNS integer

@@ -147,7 +147,6 @@ export function LinkPage(): ReactElement {
         navigate('/settings')
         return
       }
-      // Confirm follows a 303 to the settings HTML. Preserve its query instead of parsing JSON.
       const response = await fetch('/auth/link/confirm', {
         method: 'POST',
         credentials: 'same-origin',

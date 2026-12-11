@@ -1,13 +1,3 @@
-"""`ahoy-runner`: the per-step sandbox runner (spec/sandbox.md -> Sandbox, D16).
-
-A separate process and the only component with access to the container runtime. It
-listens on a Unix socket (directory 0700, socket 0600) and drives the `docker` CLI with
-argv lists only. One request per connection, one JSON object per line each way.
-
-This module holds the wire protocol, shared by the server (`ahoy.runner.server`) and the
-backend's client (`ahoy.sandbox.runner_client`).
-"""
-
 from __future__ import annotations
 
 from typing import Annotated, Literal
@@ -15,36 +5,29 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-# Largest request line the server reads (an argv or shell string, never output).
 MAX_REQUEST_BYTES = 256 * 1024
-# Output kept per command; the rest is drained and dropped (`truncated`).
 OUTPUT_CAP_BYTES = 1024 * 1024
-# Largest response line the client reads: 1 MB of output may grow ~6x as JSON escapes.
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 MAX_TIMEOUT_S = 120
-# Extraction (T44): stdout of the extract container kept at most; more is an error.
 EXTRACT_OUTPUT_CAP_BYTES = 30 * 1024 * 1024
-MAX_EXTRACT_TIMEOUT_S = 300  # upper bound of EXTRACT_TIMEOUT_S
-# Extract containers one runner runs at once; more requests get `busy` at once.
+MAX_EXTRACT_TIMEOUT_S = 300
 MAX_RUNNER_EXTRACTS = 4
-# The extract response carries stdout base64-encoded (4/3), plus the JSON envelope.
 MAX_EXTRACT_RESPONSE_BYTES = (EXTRACT_OUTPUT_CAP_BYTES * 4) // 3 + 64 * 1024
 
 SandboxMode = Literal["read_only", "safe", "auto"]
 
-# Stable error codes in `{"ok": false, "error": {"code": ...}}`.
 ErrorCode = Literal[
-    "bad_request",  # malformed or invalid request
-    "bad_snapshot",  # snapshot_id refused or not a snapshot directory
-    "mode_forbids_shell",  # read_only: no container, no commands
-    "unknown_step",  # run on a step that was never started (or already ended)
-    "step_exists",  # start_step twice with different arguments
-    "step_sandbox_ended",  # the step's container was killed (limits, timeout, 10 min)
-    "denylisted",  # an argument names a denylisted path
-    "sandbox_failed",  # docker or the container failed
-    "bad_document",  # extract: original_path refused (not a file in the session's store dir)
-    "extract_output_too_large",  # extract: the parser wrote more than the stdout cap
-    "busy",  # extract: the runner already runs MAX_RUNNER_EXTRACTS extractions
+    "bad_request",
+    "bad_snapshot",
+    "mode_forbids_shell",
+    "unknown_step",
+    "step_exists",
+    "step_sandbox_ended",
+    "denylisted",
+    "sandbox_failed",
+    "bad_document",
+    "extract_output_too_large",
+    "busy",
 ]
 
 
@@ -108,8 +91,8 @@ class ExtractResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     exit_code: int
-    stdout_b64: str  # the container's stdout (stderr is dropped), base64
-    timed_out: bool  # killed at the extraction wall-clock limit
+    stdout_b64: str
+    timed_out: bool
     duration_ms: int
 
 

@@ -52,7 +52,6 @@ export function SourceTabs({
   const [file, setFile] = useState<File | null>(null)
   const [notice, setNotice] = useState<DocumentInput | null>(null)
   const [status, setStatus] = useState('')
-  // A document refusal carries its reason and shows the "Couldn't prepare document" notice.
   const [error, setErrorState] = useState<{ text: string; reason: string | null }>({
     text: '',
     reason: null,
@@ -62,7 +61,6 @@ export function SourceTabs({
   const busy = status !== ''
 
   useEffect(() => {
-    // The dialog's first button is disabled when the active tab starts on Link.
     if (!repoEnabled) tabList.current?.querySelector<HTMLElement>('#source-tab-Link')?.focus()
   }, [repoEnabled])
 

@@ -1,11 +1,3 @@
-"""The one HTTP client every GitHub call goes through.
-
-It sets a timeout, backs off on GitHub's rate-limit signals (`Retry-After`, and
-`X-RateLimit-Remaining: 0` with `X-RateLimit-Reset`) within a bound, and makes sure no
-credential ever appears in an exception or a log line: errors are rebuilt from the
-method, the URL path and GitHub's `message` field, then passed through `redact()`.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,11 +26,6 @@ _REDACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 
 def redact(text: str, *secrets: SecretStr | str | None) -> str:
-    """Remove credentials from `text`: the given secrets verbatim, then known token shapes.
-
-    Values shorter than 8 characters are not replaced verbatim (they would shred ordinary
-    words); real tokens, codes and secrets are far longer.
-    """
     for secret in secrets:
         value = secret.get_secret_value() if isinstance(secret, SecretStr) else secret
         if value and len(value) >= 8:
@@ -49,27 +36,23 @@ def redact(text: str, *secrets: SecretStr | str | None) -> str:
 
 
 class GitHubError(Exception):
-    """Base for every GitHub failure. The message is always redacted."""
+    pass
 
 
 class GitHubHTTPError(GitHubError):
-    """GitHub answered with an unexpected status, or the request did not complete."""
-
     def __init__(self, message: str, *, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
 
 
 class GitHubRateLimitedError(GitHubHTTPError):
-    """Still rate limited after the bounded wait. `retry_after` is in seconds."""
-
     def __init__(self, message: str, *, status: int, retry_after: float) -> None:
         super().__init__(message, status=status)
         self.retry_after = retry_after
 
 
 class GitHubAuthError(GitHubError):
-    """The OAuth code exchange or token refresh was refused."""
+    pass
 
 
 Sleep = Callable[[float], Awaitable[None]]
@@ -85,9 +68,6 @@ def basic(user: str, password: SecretStr) -> str:
 
 
 class GitHubHTTP:
-    """A thin wrapper over one `httpx.AsyncClient`. Credentials are per request, never on
-    the client, so one instance serves the App, every user and the OAuth endpoints."""
-
     def __init__(
         self,
         client: httpx.AsyncClient | None = None,
@@ -121,12 +101,6 @@ class GitHubHTTP:
         json: Any = None,
         data: Mapping[str, str] | None = None,
     ) -> httpx.Response:
-        """Send one request, retrying only on rate limits.
-
-        `auth` is the full `Authorization` header value, wrapped so it never reaches a
-        repr. `secrets` lists extra values (client secret, tokens in the body) to scrub
-        from any error text.
-        """
         headers = {
             "Accept": accept,
             "X-GitHub-Api-Version": API_VERSION,
@@ -142,7 +116,6 @@ class GitHubHTTP:
                     method, url, headers=headers, params=params, json=json, data=data
                 )
             except httpx.HTTPError as exc:
-                # `from None`: the original exception holds the request and its headers.
                 msg = redact(f"GitHub {method} {path} failed: {type(exc).__name__}: {exc}", *scrub)
                 raise GitHubHTTPError(msg) from None
             wait = self._rate_limit_wait(resp)
@@ -159,7 +132,6 @@ class GitHubHTTP:
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _rate_limit_wait(self, resp: httpx.Response) -> float | None:
-        """Seconds to wait before retrying, or None if this is not a rate-limit response."""
         if resp.status_code not in (403, 429):
             return None
         retry_after = resp.headers.get("Retry-After")
@@ -182,12 +154,10 @@ class GitHubHTTP:
 def error_for(
     resp: httpx.Response, *secrets: SecretStr | str | None, what: str = ""
 ) -> GitHubHTTPError:
-    """A redacted error for an unexpected response: method, path, status, GitHub's message."""
     message = ""
     try:
         body = resp.json()
         if isinstance(body, dict):
-            # Redact before truncating: a cut through a secret would defeat verbatim matching.
             message = redact(
                 str(body.get("message") or body.get("error_description") or ""), *secrets
             )[:200]

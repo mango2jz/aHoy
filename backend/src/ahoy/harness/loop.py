@@ -1,25 +1,3 @@
-"""The step loop (SPEC -> Agent step, steps 1-4): read tools and the gated shell, no pauses.
-
-`run_step` drives one admitted step from `running` to exactly one final node (a waypoint,
-an intake node for an Intake step, or an error node), written with `store.close_step` so
-the node and the step's closed status land in one transaction. Every node is committed
-before its event is published.
-
-Seq scheme and events: see `harness/events.py`. The loop counts its own persisted nodes;
-the final node's seq is re-counted from the DB, because a cancellation can interrupt an
-insert whose commit already happened.
-
-Errors. Tool refusals (`PathError`, `ToolError`, bad arguments) are tool output for the
-model, not step errors. Anything else (provider, store, GitHub, a bug) ends the step in an
-error node with a short fixed text; exception text never reaches the node, since it can
-carry secrets. Cancellation ends the step in an error node and is then re-raised.
-
-Shell. Each `shell` call goes through the gate with the mode and allowlist captured at
-admission. A block is a `blocked` node and the step goes on; a run goes to the step's
-sandbox (`tools/shell.py`), started at the first run decision and ended in `run_step`'s
-`finally` whatever way the step ends. Runner failures are tool output (D3).
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -103,7 +81,6 @@ log = logging.getLogger("ahoy.loop")
 
 MAX_TOOL_TURNS = 15
 
-# User-safe error texts (never exception text).
 ERR_INVALID_TWICE: Final = "The model gave an invalid answer twice."
 ERR_CANCELLED: Final = "The step was cancelled."
 ERR_PROVIDER: Final = "The model provider failed. Try steering again."
@@ -118,20 +95,19 @@ RETRY_NOTE: Final = (
     "Your answer was not accepted:\n{problems}\n"
     "Answer again with a corrected, complete answer. Tools are no longer available."
 )
-RAW_ECHO_CHARS = 4000  # how much of a malformed reply is echoed back on retry
+RAW_ECHO_CHARS = 4000
 REPAIR_NOTE: Final = (
     "Your last reply was not a valid turn:\n{error}\n"
     'Every reply must set "action" to exactly "tool" (one tool call with "tool", "args" '
     'and "why") or "answer" (with "{answer_key}"); no other value is allowed. '
     "Tools are still available. Reply again with one corrected turn."
 )
-REPAIR_ERROR_CHARS = 1000  # how much of the parse error the repair note carries
+REPAIR_ERROR_CHARS = 1000
 
-# Waypoint limits (SPEC -> Agent step, Waypoint comments).
 TITLE_MAX_WORDS = 8
 SUMMARY_MAX_WORDS = 150
 KEY_POINTS_MAX = 5
-NEXT_MOVES_MAX = 5  # SPEC v6.1: up to 5 Explore... directions
+NEXT_MOVES_MAX = 5
 
 REPO_MAP_FORMAT_VERSION = 1
 REPO_MAP_CACHE_SIZE = 32
@@ -139,26 +115,18 @@ REPO_MAP_CACHE_SIZE = 32
 
 @dataclass(frozen=True)
 class StepContext:
-    """Everything a step needs, captured at admission (T7). Never re-read mid-step."""
-
     step: Step
     session: Session
-    mode: CommandMode  # owner's command mode at admission
-    allowlist: tuple[str, ...]  # owner's Safe-mode allowlist at admission
+    mode: CommandMode
+    allowlist: tuple[str, ...]
     model: str
     provider: Provider
-    snapshot_root: Path  # leased by the caller for the whole step
+    snapshot_root: Path
     limits: ContextLimits = field(default_factory=ContextLimits)
     max_tool_turns: int = MAX_TOOL_TURNS
-    # The sandbox runner; None (no AHOY_RUNNER_SOCKET) fails every shell call closed.
     shell: ShellClient | None = None
-    # The command the owner approved with "Allow blocked…"; the loop runs it at most once.
     pre_authorized: frozenset[str] = frozenset()
-    # `${DOC_STORE_DIR}`: where a document session's `extracted.json` lives (document sessions).
     doc_store_dir: Path | None = None
-
-
-# --- answer validation and code-ref checks ----------------------------------------------
 
 
 def _words(text: str) -> int:
@@ -179,8 +147,6 @@ def _ref_problems(refs: list[SourceRef], where: str) -> list[str]:
 def validate_waypoint(
     wp: Waypoint, *, answered_question_ids: Collection[str] | None = None
 ) -> list[str]:
-    """Reasons to reject an answer that passed Pydantic: empty fields (SPEC: "check that it
-    is not empty"). Limits are not rejections: see `normalize_waypoint`."""
     problems: list[str] = []
     if not wp.title.strip():
         problems.append("title is empty")
@@ -202,7 +168,6 @@ def validate_waypoint(
         if len({question.id for question in wp.quiz}) != len(wp.quiz):
             problems.append("quiz question ids must be unique")
     if isinstance(wp, GradingWaypoint):
-        # quiz_answer: verdicts for unanswered or blank question ids are dropped first.
         verdicts = (
             wp.verdicts
             if answered_question_ids is None
@@ -225,7 +190,6 @@ def validate_waypoint(
 
 
 def validate_intake(intake: Intake) -> list[str]:
-    """`validate_waypoint` for an Intake step's answer."""
     problems: list[str] = []
     if not intake.title.strip():
         problems.append("title is empty")
@@ -240,7 +204,7 @@ def validate_intake(intake: Intake) -> list[str]:
     return problems
 
 
-Answer = AnyWaypoint | Intake  # the payload of a step's final node
+Answer = AnyWaypoint | Intake
 
 
 def answer_payload(turn: AnyAnswerTurn) -> Answer:
@@ -258,8 +222,6 @@ def validate_answer(
 
 
 def normalize_waypoint[W: Waypoint](wp: W) -> W:
-    """Clamp list limits (key points to 5, next moves to 5); over-long title or summary are
-    kept and only logged (counts only, never the text)."""
     if _words(wp.title) > TITLE_MAX_WORDS or _words(wp.summary) > SUMMARY_MAX_WORDS:
         log.warning(
             "waypoint over the word limits: title %d words, summary %d words",
@@ -275,12 +237,9 @@ def normalize_waypoint[W: Waypoint](wp: W) -> W:
 
 
 def _ref_valid(snapshot: Snapshot, ref: CodeRef) -> bool:
-    """The path is a readable text file in the snapshot and the lines are inside it."""
     if not 1 <= ref.start_line <= ref.end_line:
         return False
     try:
-        # read_file resolves through the denylist / escape checks and refuses non-files
-        # and binary files; total_lines counts the whole file.
         total = read_file(snapshot, ref.path, 1).total_lines
     except (PathError, ToolError, OSError):
         return False
@@ -293,8 +252,6 @@ def _checked(
     refs: list[SourceRef],
     source_kind: SourceKind,
 ) -> list[SourceRef]:
-    """Each ref with `valid` set. A ref of the wrong kind for the source is invalid: a doc
-    ref in a repo session, a code ref in a document session."""
     out: list[SourceRef] = []
     for ref in refs:
         if isinstance(ref, CodeRef):
@@ -306,7 +263,6 @@ def _checked(
 
 
 def _with_basis(points: list[KeyPoint], refs: list[SourceRef]) -> list[KeyPoint]:
-    """Each key point's basis from its `ref_ids` (an out-of-range index is not valid)."""
     out: list[KeyPoint] = []
     for point in points:
         if not point.ref_ids:
@@ -325,7 +281,6 @@ def verify_refs(
     source_kind: SourceKind = "github_repo",
     doc: ExtractedDocument | None = None,
 ) -> Answer:
-    """A copy of `answer` with every ref's `valid` and every key point's `basis` set."""
     snapshot = Snapshot(snapshot_root) if source_kind == "github_repo" else None
     if isinstance(answer, Intake):
         claims = [
@@ -337,9 +292,6 @@ def verify_refs(
     return answer.model_copy(
         update={"refs": refs, "key_points": _with_basis(answer.key_points, refs)}
     )
-
-
-# --- tools -----------------------------------------------------------------------------
 
 
 class _ListDirArgs(BaseModel):
@@ -388,10 +340,6 @@ class _ShellArgs(BaseModel):
 
 
 def run_tool(snapshot_root: Path, tool: str, args: dict[str, Any]) -> str:
-    """Run a read-only tool synchronously; refusals come back as `error: ...` text.
-
-    Raises only for unexpected failures (which end the step).
-    """
     snapshot = Snapshot(snapshot_root)
     try:
         if tool == "list_dir":
@@ -431,14 +379,12 @@ DOC_TOOLS: Final = ("outline", "read_section", "search")
 
 
 def tools_for(source_kind: SourceKind, wedge: str = "") -> tuple[str, ...]:
-    """The tools of a step: an Intake step has read tools only, in every source kind."""
     if source_kind != "github_repo":
         return DOC_TOOLS
     return REPO_READ_TOOLS if wedge == INTAKE_WEDGE else REPO_TOOLS
 
 
 def run_doc_tool(doc: ExtractedDocument, tool: str, args: dict[str, Any]) -> str:
-    """Run a document tool synchronously; refusals come back as `error: ...` text."""
     try:
         if tool == "outline":
             _OutlineArgs.model_validate(args)
@@ -456,14 +402,11 @@ def run_doc_tool(doc: ExtractedDocument, tool: str, args: dict[str, Any]) -> str
     raise ValueError(f"not a document tool: {tool}")
 
 
-# --- repo map cache ----------------------------------------------------------------------
-
 _MapKey = tuple[int, str, ContextLimits, int]
 _repo_maps: OrderedDict[_MapKey, str] = OrderedDict()
 
 
 async def cached_repo_map(session: Session, snapshot_root: Path, limits: ContextLimits) -> str:
-    """The repo map, cached in-process by (repo id, commit SHA, limits, format version)."""
     pin = session.repo_pin()
     key: _MapKey = (pin.repo_id, pin.commit_sha, limits, REPO_MAP_FORMAT_VERSION)
     cached = _repo_maps.get(key)
@@ -482,9 +425,6 @@ def clear_repo_map_cache() -> None:
     _repo_maps.clear()
 
 
-# --- the loop ----------------------------------------------------------------------------
-
-
 MALFORMED_REPLY: Final = "the reply did not match the required JSON schema"
 TOOL_NOT_ALLOWED: Final = "a tool call was returned where an answer was required"
 WRONG_ANSWER_KIND: Final = "the answer does not have the shape this step asks for"
@@ -492,8 +432,6 @@ WRONG_ANSWER_KIND: Final = "the answer does not have the shape this step asks fo
 
 @dataclass(frozen=True)
 class _Malformed:
-    """A reply that is not a usable answer: what was wrong, and the reply to echo back."""
-
     problem: str
     reply: str
 
@@ -502,14 +440,9 @@ _Attempt = AnyAnswerTurn | _Malformed
 
 
 def wants_tools(raw: str) -> bool:
-    """Is a malformed reply evidently a tool-turn attempt (or unclassifiable JSON)?
-
-    Not JSON at all, or answer-shaped (`action` "answer", or an `answer` / `intake` /
-    waypoint body under any tag but "tool"), keeps the answer-retry path.
-    """
     try:
         obj = json.loads(raw)
-    except (ValueError, RecursionError):  # not JSON, or nested too deep to parse
+    except (ValueError, RecursionError):
         return False
     if not isinstance(obj, dict):
         return True
@@ -521,13 +454,12 @@ def wants_tools(raw: str) -> bool:
 
 
 def repair_note(error: str, wedge: str) -> str:
-    """The repair note for a step of `wedge`: Intake answers carry `intake`."""
     key = "intake" if answer_turn_for(wedge) is IntakeTurn else "answer"
     return REPAIR_NOTE.format(error=error, answer_key=key)
 
 
 class _InvalidTwiceError(Exception):
-    """The model's answer failed validation on the first try and on the retry."""
+    pass
 
 
 def _user_message(exc: BaseException) -> str:
@@ -546,14 +478,13 @@ class _Run:
     ctx: StepContext
     bus: EventBus
     path: list[GraphNode] = field(default_factory=list)
-    nodes: list[GraphNode] = field(default_factory=list)  # this step's tool/blocked nodes
+    nodes: list[GraphNode] = field(default_factory=list)
     finish: asyncio.Task[GraphNode] | None = None
-    refused: bool = False  # start_step refused: the step is not this run's to close
-    sandbox: StepSandbox | None = None  # created at the step's first run decision
-    # "Allow blocked…": the approved command, until its first run uses it up (once-only).
+    refused: bool = False
+    sandbox: StepSandbox | None = None
     pre_authorized: frozenset[str] = frozenset()
-    doc: ExtractedDocument | None = None  # loaded at first use (document sessions)
-    frame: CaptainFrame | None = None  # computed before start_step; None for the Intake step
+    doc: ExtractedDocument | None = None
+    frame: CaptainFrame | None = None
     key_point_claims: list[KeyPointClaim] = field(default_factory=list)
     check_events: list[CheckEvent] = field(default_factory=list)
 
@@ -566,7 +497,6 @@ class _Run:
 
     @property
     def mode(self) -> CommandMode:
-        """Document steps are always read-only, whatever the owner's setting."""
         return "read_only" if self.is_document else self.ctx.mode
 
     async def document(self) -> ExtractedDocument:
@@ -605,7 +535,7 @@ class _Run:
             step_id=self.step.id,
             parent_id=self._parent_id(),
             model=self.ctx.model,
-            created_at=datetime.now(UTC),  # replaced by the DB clock on insert
+            created_at=datetime.now(UTC),
             **payload,
         )
 
@@ -616,18 +546,15 @@ class _Run:
             return self._node(kind="waypoint", waypoint=answer, steer=self.steer, mode=self.mode)
         return self._node(kind="error", error=error, steer=self.steer, mode=self.mode)
 
-    # --- DB --------------------------------------------------------------------------
-
     async def start(self) -> None:
         async with self.sessionmaker() as db:
             anchor = self.step.parent_node_id
-            if anchor is None:  # the Intake step hangs off the root
+            if anchor is None:
                 anchor = next(
                     n.id
                     for n in await store.load_nodes(db, self.step.session_id)
                     if n.kind == "root"
                 )
-            # The frame comes before the start: its claim ids are saved by start_step.
             path = await store.root_path(db, anchor)
             claims = (
                 await store.claims_on_path(db, self.step.session_id, anchor)
@@ -639,7 +566,6 @@ class _Run:
             try:
                 started = await store.start_step(db, self.step.id, frame_claim_ids=frame_ids)
             except (StepStateError, NotFoundError):
-                # Not queued (started or closed elsewhere) or gone: not this run's step.
                 self.refused = True
                 raise
             self.path = path
@@ -655,12 +581,6 @@ class _Run:
         return stored
 
     async def close(self, node: GraphNode, status: StepStatus) -> GraphNode:
-        """Write the final node and close the step in one transaction, then publish it.
-
-        The node's parent and seq come from the DB inside that transaction (the step's
-        latest node), so they are right even if an earlier insert committed unseen. An
-        intake node is written with its candidate claim rows (the step closes `done`).
-        """
         async with self.sessionmaker() as db:
             if node.kind == "intake":
                 stored, _claims, k = await store.insert_intake_node_with_claims(
@@ -718,8 +638,6 @@ class _Run:
         self.bus.publish(self.step.id, node_event(stored, node_seq(k)))
         return stored
 
-    # --- model turns -------------------------------------------------------------------
-
     async def messages(self) -> list[Message]:
         if self.is_document:
             smap = document_map(await self.document(), self.ctx.limits)
@@ -767,7 +685,6 @@ class _Run:
         self.bus.publish(self.step.id, node_event(stored, node_seq(k)))
 
     async def shell_turn(self, turn: ToolTurn) -> GraphNode:
-        """Gate the command; a block is a `blocked` node, a run goes to the sandbox."""
         try:
             command = _ShellArgs.model_validate(turn.args).command
         except ValidationError as exc:
@@ -789,9 +706,8 @@ class _Run:
             )
         approved_by: UUID | None = None
         if command in self.pre_authorized:
-            # Used up before the run starts: a second identical call is gated afresh.
             self.pre_authorized = frozenset()
-            approved_by = self.step.steered_by  # the owner (only the owner steers)
+            approved_by = self.step.steered_by
         if self.sandbox is None:
             pin = self.ctx.session.repo_pin()
             self.sandbox = StepSandbox(
@@ -813,13 +729,10 @@ class _Run:
         )
 
     async def answer(self, first: _Attempt, base: list[Message]) -> Answer:
-        """Validate an answer, retrying once with its problems; returns it with its refs
-        checked (and, for waypoints, list limits clamped)."""
         expected = answer_turn_for(self.step.wedge)
         attempt = first
         for retry in (False, True):
             if not isinstance(attempt, _Malformed) and type(attempt) is not expected:
-                # Providers validate against the step's schema; this guards the rest.
                 attempt = _Malformed(WRONG_ANSWER_KIND, attempt.model_dump_json())
             if isinstance(attempt, _Malformed):
                 problems, echo = [attempt.problem], attempt.reply
@@ -911,8 +824,8 @@ class _Run:
     async def loop(self) -> Answer:
         await self.start()
         tool_turns = 0
-        repaired = False  # at most one repair turn per step
-        repair: list[Message] = []  # the malformed exchange, shown only to the next turn
+        repaired = False
+        repair: list[Message] = []
         while True:
             forced = tool_turns >= self.ctx.max_tool_turns
             wedge = self.step.wedge
@@ -924,10 +837,8 @@ class _Run:
             try:
                 turn = await self.ctx.provider.next_turn(messages, schema)
             except ProviderError as exc:
-                if exc.raw is None:  # not a malformed reply: the provider itself failed
+                if exc.raw is None:
                     raise
-                # A malformed tool-turn attempt gets one re-ask with tools still on. It
-                # counts as a tool turn, so it never runs past the budget.
                 if (
                     not repaired
                     and tool_turns + 1 < self.ctx.max_tool_turns
@@ -950,7 +861,6 @@ class _Run:
                 )
             allowed = tools_for(self.ctx.session.source_kind, self.step.wedge)
             if turn.tool not in allowed:
-                # Same path as a malformed tool turn: one repair re-ask, else the answer retry.
                 problem = (
                     f"tool {turn.tool!r} is not available; the tools are: {', '.join(allowed)}"
                 )
@@ -968,7 +878,6 @@ class _Run:
 
 
 def _model_view(node: GraphNode) -> GraphNode:
-    """A shell node as the model sees it: output capped (the node keeps all of it)."""
     if node.kind != "tool" or node.tool is None or node.tool.name != "shell":
         return node
     capped = model_output(node.tool.output)
@@ -984,18 +893,10 @@ def _failed(task: asyncio.Task[GraphNode]) -> bool:
 async def run_step(
     sessionmaker: async_sessionmaker[AsyncSession], ctx: StepContext, bus: EventBus
 ) -> GraphNode:
-    """Run an admitted step to its one final node and return that node.
-
-    The step must be `queued` (it is started here). Uses its own DB sessions from
-    `sessionmaker`. The caller holds the snapshot lease for the whole call and releases it
-    afterwards. On cancellation the step is closed with an error node first (shielded),
-    then CancelledError propagates.
-    """
     run = _Run(sessionmaker=sessionmaker, ctx=ctx, bus=bus)
     try:
         return await _run_and_close(run)
     finally:
-        # Success, error node, cancellation and shutdown alike; never raises.
         if run.sandbox is not None:
             await run.sandbox.end()
 
@@ -1032,13 +933,12 @@ async def _run_and_close(run: _Run) -> GraphNode:
         try:
             await asyncio.shield(run.finish)
         except StepClosedError:
-            pass  # already closed by the finish that was in flight
+            pass
         except Exception as exc:
             log.error("closing cancelled step %s failed", ctx.step.id, exc_info=exc)
         raise
 
 
 async def _finish(run: _Run, draft: GraphNode, status: StepStatus) -> GraphNode:
-    """Close the step in a task that a cancellation cannot interrupt halfway."""
     run.finish = asyncio.ensure_future(run.close(draft, status))
     return await asyncio.shield(run.finish)

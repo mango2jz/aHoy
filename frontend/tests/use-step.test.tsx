@@ -50,7 +50,7 @@ describe('useStep', () => {
     act(() => es.emit('tool_started', { seq: 1, name: 'read_file', args: {}, why: '' }))
     expect(result.current.toolStarted).toBe('read_file')
     act(() => es.emit('tool_done', { seq: 2, node: gnode('n1') }))
-    act(() => es.emit('tool_done', { seq: 2, node: gnode('n1') })) // replay
+    act(() => es.emit('tool_done', { seq: 2, node: gnode('n1') }))
     expect(result.current.nodes.map((n) => n.id)).toEqual(['n1'])
     expect(result.current.toolStarted).toBeNull()
     expect(result.current.done).toBe(false)

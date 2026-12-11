@@ -2,8 +2,6 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionPage, READY_POLL_MS } from '../src/session/session-page'
 
-// Every GraphView render's props: the element update in graph-view runs when `nodes` or
-// `activeSteps` change identity, so stable references mean Cytoscape is not touched.
 const graphProps = vi.hoisted(() => [] as { nodes: unknown; activeSteps: { nodeId: string }[] }[])
 vi.mock('../src/graph/graph-view', () => ({
   GraphView: (p: { nodes: unknown; activeSteps: { nodeId: string }[] }) => {
@@ -113,7 +111,6 @@ async function overviewButton(): Promise<HTMLElement> {
   render(<SessionPage id="s1" />)
   await screen.findByTestId('graph')
   const list = screen.getByRole('list', { name: 'Graph nodes' })
-  // wait for /api/me as well: the wheel needs the owner check
   await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/me')).toBe(true))
   await act(async () => {})
   return within(list).getByRole('button', { name: 'Overview' })
@@ -125,7 +122,6 @@ function openWheel(button: HTMLElement): void {
 }
 
 function chooseActive(): void {
-  // keyboard-opened wheel starts on Deeper (N); Enter chooses it
   fireEvent.keyDown(document.activeElement ?? window, { key: 'Enter' })
 }
 
@@ -143,7 +139,6 @@ describe('steering from the session page', () => {
   it('Enter on a waypoint selects it and opens no wheel', async () => {
     const btn = await overviewButton()
     btn.focus()
-    // Enter is not intercepted (not default-prevented), so the browser turns it into a click
     expect(fireEvent.keyDown(btn, { key: 'Enter' })).toBe(true)
     expect(screen.queryByRole('menu')).toBeNull()
     fireEvent.click(btn)
@@ -164,7 +159,6 @@ describe('steering from the session page', () => {
       instruction: "Go one level more detailed on this node's topic.",
     })
     expect(document.activeElement).toBe(btn)
-    // the new step is followed, and the steered node is announced as queued until it runs
     await vi.waitFor(() => expect(FakeES.all.map((e) => e.url)).toEqual(['/api/steps/new1/events']))
   })
 
@@ -243,7 +237,6 @@ describe('steering from the session page', () => {
       '/api/steps/x/events',
       '/api/steps/y/events',
     ])
-    // the poll lists a new step z before the steer response for it arrives
     let release: (r: Response) => void = () => {}
     steer = () => new Promise((resolve) => (release = resolve))
     openWheel(btn)
@@ -261,7 +254,6 @@ describe('steering from the session page', () => {
     expect(FakeES.all.map((e) => e.url).filter((u) => u.includes('/z/'))).toHaveLength(1)
     expect(FakeES.all).toHaveLength(3)
 
-    // x finishes: its stream closes and, though a stale poll still lists it running, it is never reopened
     const x = FakeES.all.find((e) => e.url.includes('/x/'))!
     act(() =>
       x.emit('waypoint', {
@@ -278,7 +270,6 @@ describe('steering from the session page', () => {
   })
 
   it('the poll picks up a step created elsewhere, pauses when hidden and stops on unmount', async () => {
-    // Deterministic: every timer is fake, and pending fetches are flushed explicitly.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     const flush = () =>
       act(async () => {
@@ -307,7 +298,6 @@ describe('steering from the session page', () => {
     await tick(READY_POLL_MS * 3)
     expect(gets()).toHaveLength(2)
 
-    // back to visible: one fetch at once, then the interval resumes
     visibility = 'visible'
     act(() => void document.dispatchEvent(new Event('visibilitychange')))
     expect(gets()).toHaveLength(3)
@@ -350,7 +340,6 @@ describe('steering from the session page', () => {
     await overviewButton()
     await vi.waitFor(() => expect(FakeES.all).toHaveLength(1))
     const x = FakeES.all[0]!
-    // the live stream said running, then went quiet for good (no final event)
     act(() => x.emit('status', { seq: 0, status: 'running' }))
     act(() => x.emit('tool_started', { seq: 1, name: 'read_file' }))
     await act(async () => {})
@@ -364,7 +353,6 @@ describe('steering from the session page', () => {
     await act(async () => {})
     expect(graphProps[graphProps.length - 1]!.activeSteps).toEqual([])
     expect(x.closed).toBe(true)
-    // the announcement follows the server's finished status, not the stale live one
     expect(screen.getByTestId('step-status').textContent).toBe('Step done')
     expect(screen.queryByText('Running read_file')).toBeNull()
     expect(FakeES.all).toHaveLength(1)
@@ -480,7 +468,6 @@ describe('Allow blocked… on the session page', () => {
   })
 })
 
-// A full waypoint with a quiz, so the reading panel renders the real WaypointPanel.
 const wq = {
   id: 'wq',
   kind: 'waypoint',
@@ -567,12 +554,10 @@ describe('steering from the reading panel', () => {
       wedge: 'explain_back',
       instruction: 'It starts at main, then reads.',
     })
-    // The form closes once sent.
     expect(within(panel).queryByRole('textbox', { name: 'Explain it back' })).toBeNull()
   })
 })
 
-// The page only reads what the API sends; the document fields differ in type from a repo's.
 const docDetail = (over: Record<string, unknown>) =>
   ({
     ...detail(),
@@ -605,7 +590,7 @@ describe('document session top bar', () => {
     expect(
       within(bar).getByRole<HTMLButtonElement>('button', { name: /^Read-only/ }).disabled,
     ).toBe(true)
-    expect(within(bar).queryByRole('switch')).toBeNull() // no sharing for documents
+    expect(within(bar).queryByRole('switch')).toBeNull()
     const toggles = within(bar).getAllByRole('button', { name: 'Knowledge map' })
     expect(toggles).toHaveLength(1)
     expect(toggles[0]!.getAttribute('aria-expanded')).toBe('false')

@@ -1,4 +1,3 @@
-// Pure mapping from API graph nodes to Cytoscape element definitions.
 import type { ElementDefinition } from 'cytoscape'
 import type { components } from '../api/schema'
 import { routeTo } from './path-highlight'
@@ -20,12 +19,10 @@ function anchorOf(byId: ReadonlyMap<string, GraphNode>, id: string): string | un
   }
 }
 
-/** The closest canvas node at or above id, or id itself if no anchor is available. */
 export function drawnAnchor(nodes: GraphNode[], id: string): string {
   return anchorOf(new Map(nodes.map((n) => [n.id, n])), id) ?? id
 }
 
-/** The canvas node that stays current when opening a call from its step. */
 export function selectionAnchor(nodes: GraphNode[], id: string): string {
   const node = nodes.find((n) => n.id === id)
   if (node && isDrawnKind(node.kind)) return id
@@ -37,7 +34,6 @@ export function selectionAnchor(nodes: GraphNode[], id: string): string {
 }
 
 export interface ActiveStep {
-  /** The node being steered (the root for the Overview). */
   nodeId: string
   status: 'queued' | 'running'
 }
@@ -45,13 +41,10 @@ export interface ActiveStep {
 export interface ToElementsOptions {
   selectedId?: string | null | undefined
   activeStep?: ActiveStep | null | undefined
-  /** Every open step; several may target one node, and running wins over queued. */
   activeSteps?: readonly ActiveStep[] | undefined
-  /** The session detail's steps, oldest first. */
   steps?: readonly GraphStep[] | undefined
 }
 
-/** Node id → the status shown on it (running wins when several steps target one node). */
 export function activeByNode(steps: readonly ActiveStep[]): Map<string, ActiveStep['status']> {
   const out = new Map<string, ActiveStep['status']>()
   for (const s of steps) {
@@ -60,7 +53,6 @@ export function activeByNode(steps: readonly ActiveStep[]): Map<string, ActiveSt
   return out
 }
 
-/** Text shown for a node: waypoint title, tool name, or an error/blocked marker. */
 export function nodeTitle(n: GraphNode): string {
   switch (n.kind) {
     case 'waypoint':
@@ -78,7 +70,6 @@ export function nodeTitle(n: GraphNode): string {
   }
 }
 
-/** Id of the most recent waypoint (the default route target); the root when there is none. */
 export function latestWaypointId(nodes: GraphNode[]): string | null {
   let best: GraphNode | null = null
   for (const n of nodes) {
@@ -93,7 +84,6 @@ export function latestWaypointId(nodes: GraphNode[]): string | null {
   )
 }
 
-/** Number of waypoints that descend from each node: the weight that sizes a waypoint disc. */
 function waypointDescendants(nodes: GraphNode[]): Map<string, number> {
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const count = new Map<string, number>()
@@ -110,20 +100,14 @@ function waypointDescendants(nodes: GraphNode[]): Map<string, number> {
   return count
 }
 
-/** Waypoint disc radius: 6px for a leaf, growing with descendants, capped at 14. */
 export function waypointRadius(descendants: number): number {
   return Math.min(14, 6 + Math.round(2.2 * Math.sqrt(descendants)))
 }
 
-/** Counts shown in the figure key. */
 export function figureCounts(nodes: GraphNode[]): { waypoints: number } {
   return { waypoints: nodes.filter((n) => n.kind === 'waypoint').length }
 }
 
-/**
- * The One Number Rule (DESIGN.md): a waypoint's number is its 1-based order by created_at.
- * The chart, the path trail and the panel must all use this function.
- */
 export function stepNumbers(nodes: GraphNode[]): Map<string, number> {
   const waypoints = nodes
     .filter((n) => n.kind === 'waypoint')
@@ -135,16 +119,9 @@ export function stepNumbers(nodes: GraphNode[]): Map<string, number> {
 
 export interface VisibleFailure {
   step: GraphStep
-  /** The stored parent when drawn, else its nearest drawn ancestor (root for Intake). */
   anchorId: string
 }
 
-/**
- * The failure notices, oldest first: steps with status error or interrupted that are not
- * dismissed and not superseded (an Intake or Overview step followed by a later step with the
- * same wedge, any status). A failure with no drawn anchor is not shown. The panel's notices
- * and the canvas "N failed" line both come from this list.
- */
 export function visibleFailures(
   steps: readonly GraphStep[],
   nodes: GraphNode[],
@@ -201,7 +178,6 @@ export function toElements(nodes: GraphNode[], opts: ToElementsOptions = {}): El
     !opts.steps?.some((step) => step.wedge === 'overview') &&
     !drawn.some((node) => node.kind === 'waypoint')
   const failures = failuresByAnchor(opts.steps ?? [], nodes, byId)
-  // Policy-blocked commands per step, shown on the step's final waypoint ("N blocked").
   const blockedByStep = new Map<string, number>()
   for (const n of nodes) {
     if (n.kind === 'blocked' && n.step_id) {
@@ -228,7 +204,6 @@ export function toElements(nodes: GraphNode[], opts: ToElementsOptions = {}): El
     const captions = []
     if (blockedCount) captions.push(`${blockedCount} blocked`)
     if (failedCount) captions.push(`${failedCount} failed`)
-    // Invisible separators keep Cytoscape from trimming the space reserved for the SVG text.
     const numberSpace = num === null ? '' : `\u2063${'\u2007'.repeat(String(num).length)}\u2002`
     const canvasLabel = [
       ...lines,

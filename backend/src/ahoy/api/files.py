@@ -1,14 +1,3 @@
-"""`GET /api/sessions/{id}/files`: a line range of one file of the session's snapshot, for
-the code viewer (SPEC -> API; T9).
-
-Order: authz (`READ_FILES`), the session must be `ready`, the range is checked, then the
-snapshot is leased (re-fetched transparently if it was evicted) only for the read. The path
-goes through the same resolution as the tools (`sandbox.paths.resolve`): a path outside the
-snapshot, under `.git`, or missing all answer the same 404, so probing reveals nothing;
-denylisted names answer 403 with no content, in every command mode. The read itself is
-`tools.fs.read_file` (64 KiB cap, long lines clipped, NUL means binary).
-"""
-
 import asyncio
 import logging
 import stat
@@ -42,13 +31,13 @@ router = APIRouter(prefix="/api")
 
 
 class FileOut(BaseModel):
-    path: str  # resolved, relative to the snapshot root
+    path: str
     start_line: int
-    end_line: int  # last line returned (start_line - 1 if none)
+    end_line: int
     total_lines: int | None
-    lines: list[str]  # without line endings
-    clipped_lines: int  # returned lines cut to MAX_LINE_CHARS
-    truncated: bool  # the byte cap cut the requested range
+    lines: list[str]
+    clipped_lines: int
+    truncated: bool
     github_url: str
 
 
@@ -61,7 +50,6 @@ def _not_found() -> HTTPException:
 
 
 def _split(content: str) -> list[str]:
-    """`read_file` content -> lines without endings (only `\\n` ends a line, as there)."""
     if not content:
         return []
     lines = content.split("\n")
@@ -71,23 +59,22 @@ def _split(content: str) -> list[str]:
 
 
 def _read(root: Path, path: str, start: int) -> tuple[ReadFileResult, list[str]]:
-    """Resolve and read `path` in the snapshot at `root` (blocking; run in a thread)."""
     snapshot = Snapshot(root=root)
     try:
         target = resolve(snapshot, path)
     except PathError as exc:
         if exc.reason == "denylisted":
             raise _fail(403, "denylisted") from None
-        raise _not_found() from None  # outside, `.git`, invalid: same as missing
+        raise _not_found() from None
     try:
         st = target.lstat()
-    except OSError:  # missing, or ENOTDIR for "file.txt/x"
+    except OSError:
         raise _not_found() from None
     if not stat.S_ISREG(st.st_mode):
         raise _fail(422, "not_a_file")
     try:
         result = read_file(snapshot, path, start)
-    except PathError:  # changed under us: treat like the checks above
+    except PathError:
         raise _not_found() from None
     except BinaryFileError:
         raise _fail(422, "binary_file") from None
@@ -99,8 +86,6 @@ def _read(root: Path, path: str, start: int) -> tuple[ReadFileResult, list[str]]
 
 
 async def _read_to_end(root: Path, path: str, start: int) -> tuple[ReadFileResult, list[str]]:
-    """`_read` in a thread. A thread cannot be stopped, so if the request is cancelled
-    this waits for the thread before re-raising: the caller's lease outlives the read."""
     task = asyncio.ensure_future(asyncio.to_thread(_read, root, path, start))
     try:
         return await asyncio.shield(task)
@@ -111,7 +96,7 @@ async def _read_to_end(root: Path, path: str, start: int) -> tuple[ReadFileResul
             except asyncio.CancelledError:
                 continue
         if not task.cancelled():
-            task.exception()  # retrieved: the request is gone, its answer does not matter
+            task.exception()
         raise
 
 
@@ -128,7 +113,7 @@ async def get_file(
 ) -> FileOut:
     session = await load_session(request, db, user, id, Action.READ_FILES)
     if session.source_kind != "github_repo":
-        raise _fail(422, "not_supported_for_documents")  # no repo snapshot to read from
+        raise _fail(422, "not_supported_for_documents")
     if session.status != "ready":
         raise HTTPException(409, {"reason": "session_not_ready"})
     if end is None:
@@ -143,7 +128,7 @@ async def get_file(
         try:
             lease = cache.lease(pin.repo_id, pin.commit_sha, fetch)
             root = await stack.enter_async_context(lease)
-        except Exception as exc:  # fetch or publish failed; never echo its text
+        except Exception as exc:
             log.warning("session %s snapshot unavailable (%s)", session.id, type(exc).__name__)
             raise HTTPException(503, {"reason": "snapshot_unavailable"}) from None
         result, lines = await _read_to_end(root, path, start)

@@ -19,8 +19,6 @@ import {
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const BACKEND_DIR = resolve(REPO_ROOT, 'backend')
 
-// Superuser SQL. Local: through the compose container. CI (AHOY_E2E_EXTERNAL_DB=1): psql with
-// PGUSER/PGPASSWORD from the environment.
 function psql(db: string, sql: string): void {
   const args = ['-X', '-v', 'ON_ERROR_STOP=1', '--dbname', db, '-c', sql]
   if (EXTERNAL_DB) {
@@ -61,14 +59,9 @@ function resetDatabase(): void {
 }
 
 export default async function globalSetup(): Promise<void> {
-  // Canary secrets (T30). Workers inherit them, so a restarted backend keeps decrypting the
-  // stored tokens with the same TOKEN_ENCRYPTION_KEY.
   process.env.AHOY_E2E_SECRETS = JSON.stringify(makeSecrets())
-  // A fresh scan directory and fresh logs: the scan covers this run only.
   rmSync(SCAN_DIR, { recursive: true, force: true })
   mkdirSync(SCAN_DIR, { recursive: true })
-  // The Link-URL canary (T58): a token in the query string of the URL documents.spec opens. It
-  // may live only in the `documents` table; the scan checks everything else.
   process.env.AHOY_E2E_LINK_CANARY = `canary-link-${randomBytes(12).toString('hex')}`
   writeFileSync(
     join(SCAN_DIR, 'manifest.json'),
@@ -86,18 +79,16 @@ export default async function globalSetup(): Promise<void> {
     execFileSync('docker', ['compose', 'up', '-d', 'postgres'], { cwd: REPO_ROOT, stdio: 'pipe' })
   }
   await waitForPostgres()
-  await stopBackend() // a leftover child of an aborted run on this port's pid file
+  await stopBackend()
   resetDatabase()
 
-  // Alembic as ahoy_owner, like backend/tests/conftest.py (explicit env, not the repo-root .env).
   execFileSync('uv', ['run', 'alembic', 'upgrade', 'head'], {
     cwd: BACKEND_DIR,
     env: backendEnv(),
     stdio: 'pipe',
   })
 
-  // The sandbox runner (T24): image first (built from runner/Dockerfile if missing).
-  await stopRunner() // a leftover child of an aborted run
+  await stopRunner()
   ensureSandboxImage()
   try {
     await startRunner()

@@ -1,7 +1,4 @@
-// Managed `ahoy-runner` child (the sandbox runner, T24). It has no HTTP port: it is ready
-// when its Unix socket accepts a connection. Like the backend, the pid lives in a file and
-// only a verified `ahoy-runner --socket <our socket>` process is ever signalled.
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { dirname, resolve } from 'node:path'
@@ -20,11 +17,6 @@ import {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const BACKEND_DIR = resolve(REPO_ROOT, 'backend')
 
-/**
- * Explicit environment: what the docker CLI needs, nothing from the caller's secrets, plus the
- * run's canary secrets (as if it shared the backend's env file), so the T30 scan proves the
- * runner never passes them to the docker CLI or a sandbox command.
- */
 function runnerEnv(): Record<string, string> {
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '',
@@ -42,14 +34,9 @@ function runnerEnv(): Record<string, string> {
   return env
 }
 
-/** Build the sandbox image from runner/Dockerfile if it is not there yet. */
 export function ensureSandboxImage(): void {
-  try {
-    execFileSync('docker', ['image', 'inspect', SANDBOX_IMAGE], { stdio: 'pipe' })
-    return
-  } catch {
-    // missing: build it below
-  }
+  const inspect = spawnSync('docker', ['image', 'inspect', SANDBOX_IMAGE], { stdio: 'pipe' })
+  if (inspect.status === 0) return
   execFileSync('docker', ['build', '-t', SANDBOX_IMAGE, resolve(REPO_ROOT, 'runner')], {
     stdio: 'pipe',
     timeout: 15 * 60_000,
@@ -65,7 +52,6 @@ function readPid(): number | null {
   }
 }
 
-/** True only if the pid is a live `ahoy-runner --socket <E2E socket>` process. */
 function isOurRunner(pid: number): boolean {
   try {
     const cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
@@ -103,7 +89,7 @@ export async function startRunner(timeoutMs = 60_000): Promise<void> {
   const child = spawn('uv', ['run', 'ahoy-runner', '--socket', RUNNER_SOCKET], {
     cwd: BACKEND_DIR,
     env: runnerEnv(),
-    detached: true, // own process group, so stop kills uv and python together
+    detached: true,
     stdio: ['ignore', log, log],
   })
   closeSync(log)
@@ -119,12 +105,11 @@ export async function startRunner(timeoutMs = 60_000): Promise<void> {
   throw new Error(`ahoy-runner did not accept connections on ${RUNNER_SOCKET}`)
 }
 
-/** Stop only the runner recorded in the pid file (its whole process group). */
 export async function stopRunner(): Promise<void> {
   const pid = readPid()
   if (pid === null) return
   if (!isOurRunner(pid)) {
-    rmSync(RUNNER_PID_FILE, { force: true }) // stale or reused pid: never signal it
+    rmSync(RUNNER_PID_FILE, { force: true })
     return
   }
   for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
@@ -133,7 +118,7 @@ export async function stopRunner(): Promise<void> {
     } catch {
       break
     }
-    const deadline = Date.now() + 10_000 // SIGTERM removes the step containers first
+    const deadline = Date.now() + 10_000
     while (Date.now() < deadline) {
       try {
         process.kill(-pid, 0)

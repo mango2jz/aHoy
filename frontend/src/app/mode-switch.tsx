@@ -10,7 +10,6 @@ const HINT: Record<CommandMode, string> = {
 
 export const NO_COMMANDS_TIP = 'No commands in document sessions'
 
-/** The triangle that always accompanies Auto (DESIGN.md: Auto is never red alone). */
 export function AutoGlyph(): ReactElement {
   return (
     <svg className="ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -19,15 +18,10 @@ export function AutoGlyph(): ReactElement {
   )
 }
 
-/** The next mode in Read-only -> Safe -> Auto -> Read-only order. */
 export function nextMode(m: CommandMode): CommandMode {
   return MODE_ORDER[(MODE_ORDER.indexOf(m) + 1) % MODE_ORDER.length]!
 }
 
-/**
- * The command-mode switch: a segmented radio group (arrow keys move and select, Tab leaves).
- * `disabledReason` is set for document sessions, which have no shell.
- */
 export function ModeSwitch({
   mode,
   onChange,

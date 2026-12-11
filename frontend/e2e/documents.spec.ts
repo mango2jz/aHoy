@@ -1,8 +1,3 @@
-// T58: document sessions end to end (success criterion 15). A user with no App installation
-// opens a Link (mock fetcher) and uploads a PDF (real extraction in the ahoy-extract
-// container through the runner); both reach an Intake node with no further input; marking and
-// submitting shows the Overview; a second user gets "not found". The Link URL carries a canary
-// token in its query string for the T30 secret scan.
 import { resolve } from 'node:path'
 import type { Page } from '@playwright/test'
 import { linkCanary } from './env.ts'
@@ -21,7 +16,6 @@ async function openDialog(page: Page, tab: 'Repo' | 'Link' | 'Upload') {
   return dialog
 }
 
-/** Wait for the document's Intake node: no input is needed between create and Intake. */
 async function expectIntake(page: Page): Promise<string> {
   await expect(page).toHaveURL(/\/s\/[^/]+$/)
   const intake = page.getByRole('region', { name: 'Intake' })
@@ -31,7 +25,6 @@ async function expectIntake(page: Page): Promise<string> {
   return page.url().split('/s/')[1]!
 }
 
-/** Mark the first claim known, the second unsure, then Start: the Overview appears. */
 async function markAndStart(page: Page): Promise<void> {
   const intake = page.getByRole('region', { name: 'Intake' })
   const groups = intake.locator('.intake-marks')
@@ -49,7 +42,6 @@ async function markAndStart(page: Page): Promise<void> {
   await expect(page.getByRole('complementary', { name: 'Selected node' })).toBeVisible()
 }
 
-/** Open the Overview's first cited passage: the text viewer shows it highlighted as plain text. */
 async function openCitedPassage(page: Page, link: boolean): Promise<void> {
   const panel = page.getByRole('complementary', { name: 'Selected node' })
   const refs = panel.getByRole('list', { name: 'Document references' })
@@ -75,7 +67,7 @@ test.describe.serial('v6 documents', () => {
   test('Link: notice, intake with no further input, mark and submit shows the Overview', async ({
     page,
   }) => {
-    await signIn(page, 'mallory') // mallory has no repo access: no App installation needed
+    await signIn(page, 'mallory')
     const dialog = await openDialog(page, 'Link')
     await expect(dialog.getByRole('tab', { name: 'Repo' })).toBeVisible()
     await expect(dialog.getByRole('tab', { name: 'Link' })).toHaveAttribute('aria-selected', 'true')
@@ -84,7 +76,6 @@ test.describe.serial('v6 documents', () => {
       .fill(`https://docs.example.test/paper?token=${linkCanary()}`)
     await page.screenshot({ path: `${EVIDENCE}/v6-home-tabs.png` })
     await dialog.getByRole('button', { name: 'Open link' }).click()
-    // First document of this user: the notice asks once, then the session is made.
     await dialog.getByRole('button', { name: 'I understand' }).click()
     linkId = await expectIntake(page)
     await page.screenshot({ path: `${EVIDENCE}/v6-intake.png` })
@@ -100,7 +91,7 @@ test.describe.serial('v6 documents', () => {
     const dialog = await openDialog(page, 'Upload')
     await dialog.getByLabel('Drop a PDF or choose a file').setInputFiles(PDF)
     await expect(dialog.getByText('Selected: paper.pdf')).toBeVisible()
-    await dialog.getByRole('button', { name: 'Upload PDF' }).click() // notice already accepted
+    await dialog.getByRole('button', { name: 'Upload PDF' }).click()
     uploadId = await expectIntake(page)
     await markAndStart(page)
     await openCitedPassage(page, false)

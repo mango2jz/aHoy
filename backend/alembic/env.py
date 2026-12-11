@@ -1,10 +1,3 @@
-"""Alembic environment (async, asyncpg). Migrations run as ahoy_owner.
-
-The URL comes from, in order: a caller-set `sqlalchemy.url` (e.g. the test suite pointing at
-ahoy_test via `Config.set_main_option`), else MIGRATION_DATABASE_URL from the environment or
-.env. A caller can also pass an open connection in `config.attributes["connection"]`.
-"""
-
 import asyncio
 from logging.config import fileConfig
 
@@ -27,9 +20,6 @@ target_metadata = Base.metadata
 
 
 class _MigrationSettings(BaseSettings):
-    """Only the migration URL, from the same env files as Settings, without the app's
-    other validation (migrations do not need APP_ORIGIN or provider secrets)."""
-
     model_config = SettingsConfigDict(extra="ignore")
 
     migration_database_url: SecretStr | None = None

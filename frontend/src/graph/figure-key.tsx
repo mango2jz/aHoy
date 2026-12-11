@@ -4,7 +4,6 @@ export interface FigureCounts {
   waypoints: number
 }
 
-/** The chart's key (DESIGN.md "Figure Key and Insets"): letter, then each mark's glyph with its count. */
 export function FigureKey({ counts }: { counts: FigureCounts }): ReactElement {
   return (
     <div className="figure-key" role="group" aria-label="Chart key and counts">

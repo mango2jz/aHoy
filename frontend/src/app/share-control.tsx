@@ -1,9 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
 
-/**
- * The owner's "Shared" switch (main.html top bar). When on, the session URL and a Copy button
- * follow it. `onToggle` resolves once the server has answered; a rejection shows an inline error.
- */
 export function ShareControl({
   sessionId,
   shared,

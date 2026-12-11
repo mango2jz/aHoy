@@ -89,7 +89,7 @@ export function SettingsPage(): ReactElement {
     api
       .get('/api/me')
       .then(setMe)
-      .catch(() => undefined) // 401 redirects inside the client
+      .catch(() => undefined)
   }, [])
 
   const removed = settings
@@ -272,7 +272,6 @@ export function SettingsPage(): ReactElement {
                     className="btn quiet"
                     disabled={removed.length === 0}
                     onClick={() => {
-                      // Keep the default order so the list reads the same after a re-add.
                       const next = settings.default_allowlist.filter(
                         (c) => settings.allowlist.includes(c) || c === pick,
                       )

@@ -1,31 +1,3 @@
-"""v6: document sources, intake and claims (T40).
-
-- sessions: `source_kind`; the repo fields become nullable, required iff `github_repo`
-  (ck_sessions_source_fields, which also keeps document sessions private and unshared);
-  `goal` and `intake_submitted_at` (set once by POST /intake).
-- steps: `answers` (quiz_answer steps) and `frame_claim_ids` (set when the step starts).
-  `uq_steps_one_overview` (one parentless step per session) is replaced by two partial unique
-  indexes, `uq_steps_one_live_intake` and `uq_steps_one_live_overview`: at most one live
-  (queued, running or done) Intake and one live Overview step per session.
-- graph_nodes: the `intake` kind and its `intake` payload (CHECKs as for the other kinds).
-- users: `document_notice_ack_at`.
-- documents, claims, claim_events: append-only (SELECT, INSERT for ahoy_app), removed only
-  by purge_sessions(), which now deletes them in the same statement as the graph rows.
-  Composite keys keep a claim's origin node, and an event's claim, node and step, inside
-  the event's session. No ON DELETE actions (see 0001).
-- Stored waypoints change shape in place (no production data): `code_refs` -> `refs` with
-  `kind: "code"`, `key_points` strings -> `{text, ref_ids: [], basis: "inference"}`, and
-  each next move gains `target: "tangent"` (the v6.1 `NextMove.target`).
-  Downgrade reverses it (doc refs are dropped; there are none before v6 sources).
-
-Downgrade fails while any document session or intake node exists (the 0001 NOT NULL and
-CHECK constraints refuse them); purge those sessions first.
-
-Revision ID: 0002_v6_sources
-Revises: 0001_initial
-Create Date: 2026-12-05
-"""
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -53,7 +25,6 @@ _SOURCE_FIELDS = (
 )
 _LIVE = "status IN ('queued', 'running', 'done')"
 
-# Cross-field CHECKs (copied from store/models.py: a migration must not change later).
 DOCUMENT_KIND_FIELDS_CHECK = (
     "(kind = 'web_url' AND source_url IS NOT NULL AND final_url IS NOT NULL"
     " AND file_name IS NULL)"
@@ -71,10 +42,9 @@ CLAIM_EVENT_INTAKE_CHECK = (
     " AND (method = 'intake') = (step_id IS NULL)"
 )
 
-# Column-level UPDATE added for ahoy_app (SPEC -> Data model -> Database roles).
 APP_UPDATE_COLUMNS: dict[str, tuple[str, ...]] = {
-    "sessions": ("goal", "intake_submitted_at"),  # set once by POST /intake
-    "steps": ("frame_claim_ids",),  # set with status = 'running'
+    "sessions": ("goal", "intake_submitted_at"),
+    "steps": ("frame_claim_ids",),
     "users": ("document_notice_ack_at",),
 }
 _NEW_TABLES = "documents, claims, claim_events"
@@ -92,9 +62,6 @@ REVOKES = tuple(
     for table, cols in APP_UPDATE_COLUMNS.items()
 )
 
-# Same function as 0001 (owner, SECURITY DEFINER, search_path and grants are kept by
-# CREATE OR REPLACE), plus the v6 tables. One statement, so every foreign key between the
-# purged rows is checked only once all of them are gone.
 _PURGE_HEAD = r"""
 CREATE OR REPLACE FUNCTION purge_sessions(owner_id uuid, session_ids uuid[])
 RETURNS integer
@@ -161,7 +128,6 @@ $$
 PURGE_SESSIONS_V6 = _PURGE_HEAD + _PURGE_V6 + _PURGE_TAIL
 PURGE_SESSIONS_V1 = _PURGE_HEAD + _PURGE_TAIL
 
-# Stored waypoints: v5 -> v6 shape. Element order is kept (WITH ORDINALITY).
 RESHAPE_UP = r"""
 UPDATE graph_nodes
 SET waypoint = (waypoint - 'code_refs' - 'key_points') || jsonb_build_object(
@@ -210,11 +176,8 @@ WHERE waypoint IS NOT NULL AND waypoint ? 'refs'
 
 
 def upgrade() -> None:
-    # --- users ---------------------------------------------------------------------
     op.add_column("users", sa.Column("document_notice_ack_at", _TZ, nullable=True))
 
-    # --- sessions ------------------------------------------------------------------
-    # Every existing session is a repo session; the default only backfills them.
     op.add_column(
         "sessions",
         sa.Column(
@@ -233,7 +196,6 @@ def upgrade() -> None:
     )
     op.create_check_constraint(op.f("ck_sessions_source_fields"), "sessions", _SOURCE_FIELDS)
 
-    # --- steps ---------------------------------------------------------------------
     op.add_column("steps", sa.Column("answers", _JSONB, nullable=True))
     op.add_column(
         "steps",
@@ -265,7 +227,6 @@ def upgrade() -> None:
         postgresql_where=sa.text(f"wedge = 'overview' AND {_LIVE}"),
     )
 
-    # --- graph_nodes ---------------------------------------------------------------
     op.add_column("graph_nodes", sa.Column("intake", _JSONB, nullable=True))
     op.drop_constraint(op.f("ck_graph_nodes_kind"), "graph_nodes", type_="check")
     op.create_check_constraint(
@@ -284,7 +245,6 @@ def upgrade() -> None:
         "intake IS NULL OR jsonb_typeof(intake) = 'object'",
     )
 
-    # --- documents, claims, claim_events -------------------------------------------
     op.create_table(
         "documents",
         sa.Column("id", _UUID, nullable=False, server_default=_GEN_UUID),
@@ -414,7 +374,6 @@ def upgrade() -> None:
         "ix_claim_events_session_id_created_at", "claim_events", ["session_id", "created_at"]
     )
 
-    # --- grants, purge_sessions(), stored waypoints ---------------------------------
     for statement in GRANTS:
         op.execute(statement)
     op.execute(PURGE_SESSIONS_V6)

@@ -1,10 +1,3 @@
-"""The GitHub user side: OAuth web flow (PKCE), refresh, identity, installs, repo access.
-
-User tokens are passed in as `SecretStr` and only unwrapped into the `Authorization`
-header of a single request. `can_read_repo` checks by numeric id (`GET /repositories/{id}`)
-so renames and transfers cannot confuse it; 401/403/404 all mean "no access".
-"""
-
 from __future__ import annotations
 
 import time
@@ -60,25 +53,25 @@ class Repo(BaseModel):
 
 class GitHubUser(Protocol):
     async def exchange_code(self, code: str, code_verifier: str, redirect_uri: str) -> UserTokens:
-        """Exchange an OAuth `code` plus the PKCE verifier for user tokens."""
+        pass
 
     async def refresh(self, refresh_token: SecretStr) -> UserTokens:
-        """Trade a (single-use) refresh token for new access and refresh tokens."""
+        pass
 
     async def get_user(self, token: SecretStr) -> GitHubUserInfo:
-        """The signed-in user's numeric id and login."""
+        pass
 
     async def list_installations(self, token: SecretStr) -> list[Installation]:
-        """App installations this user can access."""
+        pass
 
     async def list_installation_repos(self, token: SecretStr, installation_id: int) -> list[Repo]:
-        """Repos of one installation that this user can access."""
+        pass
 
     async def can_read_repo(self, token: SecretStr, repo_id: int) -> bool:
-        """True iff `GET /repositories/{repo_id}` with this user's token returns 200."""
+        pass
 
     async def revoke_grant(self, token: SecretStr) -> None:
-        """Revoke the user's authorization of the App (all their tokens)."""
+        pass
 
 
 def _expiry(seconds: Any, now: float) -> datetime | None:
@@ -88,8 +81,6 @@ def _expiry(seconds: Any, now: float) -> datetime | None:
 
 
 class HttpGitHubUser:
-    """The real user-token client."""
-
     def __init__(
         self,
         http: GitHubHTTP,
@@ -131,12 +122,10 @@ class HttpGitHubUser:
         if not isinstance(payload, dict):
             raise GitHubError("GitHub token response was not a JSON object")
         if "error" in payload or not payload.get("access_token"):
-            # GitHub reports OAuth errors as 200 + {"error": ...}.
             code = redact(str(payload.get("error", "no access_token")), *secrets)
             raise GitHubAuthError(f"GitHub refused the token request: {code[:80]}")
         refresh = payload.get("refresh_token")
         try:
-            # SecretStr validates the type only when built through a model, hence UserTokens.
             return UserTokens.model_validate(
                 {
                     "access_token": payload["access_token"],
@@ -148,7 +137,6 @@ class HttpGitHubUser:
                 }
             )
         except (ValueError, TypeError, OverflowError):
-            # Never chain: the cause may quote the token values.
             raise GitHubError("GitHub token response was malformed") from None
 
     async def exchange_code(self, code: str, code_verifier: str, redirect_uri: str) -> UserTokens:
@@ -223,6 +211,5 @@ class HttpGitHubUser:
             json={"access_token": token.get_secret_value()},
             secrets=(token, self._client_secret),
         )
-        # 404/422: the grant or token is already gone, which is the goal.
         if resp.status_code not in (204, 404, 422):
             raise error_for(resp, token, self._client_secret, what="revoke grant")

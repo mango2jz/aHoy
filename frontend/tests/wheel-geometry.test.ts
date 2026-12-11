@@ -19,10 +19,8 @@ const corners = (b: Box): [number, number][] => [
 ]
 const overlaps = (a: Box, b: Box) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-// Degrees clockwise from north, as the wheel draws them.
 const angleOf = ([x, y]: [number, number]) => (Math.atan2(x, -y) * 180) / Math.PI
 
-// The longest first-ring labels the wheel shows.
 const FIRST_RING = [
   'Deeper',
   'Explore…',
@@ -46,7 +44,6 @@ describe('wheel geometry', () => {
         const r = Math.hypot(...corner)
         expect(r).toBeGreaterThan(RING_IN)
         expect(r).toBeLessThan(RING_OUT)
-        // Normalise into the sector's own range before comparing.
         let a = angleOf(corner)
         while (a < a0) a += 360
         while (a > a1 + 1e-9 && a - 360 >= a0) a -= 360

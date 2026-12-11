@@ -1,14 +1,3 @@
-"""Store functions for users, GitHub user tokens and login sessions (SPEC -> Authentication).
-
-Same conventions as store/repo.py: every call commits (reads too) and rolls back on error,
-and timestamps come from the database clock (`clock_timestamp()`). Calls that compare
-against "now" take an optional `now`; tests pass one to control time, the app passes None
-unless a clock override is installed.
-
-Tokens are stored only AES-256-GCM encrypted with `<user id>:<field>` as associated data; login
-sessions are stored only as the SHA-256 of the cookie value.
-"""
-
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -27,7 +16,6 @@ from ahoy.store.repo import UNIQUE_VIOLATION, _read, _sqlstate, _write
 
 IDLE_TIMEOUT = timedelta(days=7)
 ABSOLUTE_LIFETIME = timedelta(days=30)
-# last_seen_at is rewritten at most this often, so most requests do not write.
 TOUCH_INTERVAL = timedelta(minutes=1)
 USER_AGENT_MAX = 512
 
@@ -37,7 +25,7 @@ class AuthSession(BaseModel):
     created_at: AwareDatetime
     last_seen_at: AwareDatetime
     user_agent: str
-    checked_at: AwareDatetime  # the "now" of the read that returned this
+    checked_at: AwareDatetime
 
     @property
     def expired(self) -> bool:
@@ -62,16 +50,14 @@ class StoredTokens(BaseModel):
 
 
 class LinkConflict(Exception):
-    """The requested identity slot is already linked on this account."""
+    pass
 
 
 class AccountInUse(Exception):
-    """The requested identity is already linked to another account."""
+    pass
 
 
 class TokenCryptoError(crypto.CryptoError):
-    """A token row failed decryption, retaining its version for safe cleanup."""
-
     def __init__(self, refresh_token_nonce: bytes) -> None:
         super().__init__("token decryption failed")
         self.refresh_token_nonce = refresh_token_nonce
@@ -88,15 +74,7 @@ def _check_hash(id_hash: bytes) -> None:
         raise ValueError(f"id_hash must be {SHA256_BYTES} bytes")
 
 
-# --- users ---------------------------------------------------------------------------
-
-
 async def upsert_user(db: AsyncSession, info: GitHubUserInfo, *, default_model: str) -> User:
-    """Insert or update the user keyed by the numeric GitHub id (logins can be renamed).
-
-    A new user gets default settings with `default_model`; an existing one keeps its
-    settings and only has login and avatar refreshed.
-    """
     avatar = info.avatar_url or ""
     settings = UserSettings(model=default_model).model_dump(mode="json")
     stmt = (
@@ -139,7 +117,6 @@ async def get_user_by_github_id(db: AsyncSession, github_id: int) -> User | None
 
 
 async def user_by_github_id(db: AsyncSession, github_id: int) -> User | None:
-    """The user with this numeric GitHub id. No commit: for use inside a caller's transaction."""
     row = (
         await db.execute(select(*UserRow.__table__.c).where(UserRow.github_id == github_id))
     ).one_or_none()
@@ -147,7 +124,6 @@ async def user_by_github_id(db: AsyncSession, github_id: int) -> User | None:
 
 
 async def upsert_google_user(db: AsyncSession, sub: str, email: str, *, default_model: str) -> User:
-    """Insert a Google-only user or refresh the email on its stable subject key."""
     settings = UserSettings(model=default_model).model_dump(mode="json")
     stmt = (
         pg_insert(UserRow)
@@ -169,7 +145,6 @@ async def upsert_google_user(db: AsyncSession, sub: str, email: str, *, default_
 
 
 async def user_by_google_sub(db: AsyncSession, sub: str) -> User | None:
-    """The user with this Google subject. No commit: for use inside a caller's transaction."""
     row = (
         await db.execute(select(*UserRow.__table__.c).where(UserRow.google_sub == sub))
     ).one_or_none()
@@ -184,7 +159,6 @@ async def link_identity(
     login_or_email: str,
     avatar: str | None,
 ) -> None:
-    """Fill one empty identity slot without committing the caller's transaction."""
     if provider == "github":
         values = {
             "github_id": int(subject),
@@ -216,9 +190,6 @@ async def link_identity(
             raise LinkConflict("identity slot is already linked")
 
 
-# --- GitHub user tokens --------------------------------------------------------------
-
-
 def _encrypted_token_values(key: SecretStr, user_id: UUID, tokens: UserTokens) -> dict[str, Any]:
     if tokens.refresh_token is None or tokens.expires_at is None:
         raise ValueError("GitHub user tokens must expire and come with a refresh token")
@@ -243,7 +214,6 @@ def _encrypted_token_values(key: SecretStr, user_id: UUID, tokens: UserTokens) -
 async def save_tokens_rows(
     db: AsyncSession, key: SecretStr, user_id: UUID, tokens: UserTokens
 ) -> None:
-    """Encrypt and upsert tokens without committing the caller's transaction."""
     values = _encrypted_token_values(key, user_id, tokens)
     stmt = pg_insert(GitHubTokensRow).values(user_id=user_id, **values)
     stmt = stmt.on_conflict_do_update(index_elements=[GitHubTokensRow.user_id], set_=values)
@@ -259,7 +229,6 @@ async def save_tokens(
     *,
     old_nonce: bytes | None = None,
 ) -> bool:
-    """Upsert a new pair, or compare-and-swap a refreshed pair."""
     if old_nonce is not None:
         return await refresh_tokens_if_nonce(db, key, user_id, old_nonce, tokens)
 
@@ -271,7 +240,6 @@ async def save_tokens(
 
 
 async def get_tokens(db: AsyncSession, key: SecretStr, user_id: UUID) -> StoredTokens | None:
-    """The user's decrypted tokens, or None. Raises CryptoError if they do not decrypt."""
 
     async def work() -> Any:
         return (
@@ -302,12 +270,10 @@ async def get_tokens(db: AsyncSession, key: SecretStr, user_id: UUID) -> StoredT
             refresh_token_nonce=row.refresh_token_nonce,
         )
     except crypto.CryptoError as exc:
-        # Preserve the nonce from the exact row read, so cleanup cannot delete a newer save.
         raise TokenCryptoError(row.refresh_token_nonce) from exc
 
 
 async def delete_tokens_if_nonce(db: AsyncSession, user_id: UUID, nonce: bytes) -> None:
-    """Delete only the token version observed by the caller."""
 
     async def work() -> None:
         await db.execute(
@@ -327,7 +293,6 @@ async def refresh_tokens_if_nonce(
     old_nonce: bytes,
     tokens: UserTokens,
 ) -> bool:
-    """Replace a token row only if it still has the nonce read before refresh."""
     values = _encrypted_token_values(key, user_id, tokens)
 
     async def work() -> bool:
@@ -353,7 +318,6 @@ async def end_if_github_only(
     *,
     end_sessions: bool = True,
 ) -> bool:
-    """Delete unusable tokens and optionally end sessions for a fresh GitHub-only identity."""
 
     async def work() -> bool:
         google_sub = (
@@ -367,9 +331,6 @@ async def end_if_github_only(
         return True
 
     return await _write(db, work)
-
-
-# --- login sessions ------------------------------------------------------------------
 
 
 async def create_auth_session(
@@ -403,8 +364,6 @@ async def create_auth_session(
 async def get_auth_session(
     db: AsyncSession, id_hash: bytes, *, now: datetime | None = None
 ) -> AuthSession | None:
-    """The live session for `id_hash`, or None. One SELECT; only a row found expired (idle
-    7 d or older than 30 d) is deleted. `checked_at` is the "now" the check used."""
     _check_hash(id_hash)
     stmt = select(*AuthSessionRow.__table__.c, _now(now).label("checked_at")).where(
         AuthSessionRow.id_hash == id_hash
@@ -430,7 +389,6 @@ async def _one_or_none(db: AsyncSession, stmt: Any) -> Any:
 async def touch_auth_session(
     db: AsyncSession, id_hash: bytes, *, now: datetime | None = None
 ) -> None:
-    """Set last_seen_at to now. Callers touch only when `AuthSession.needs_touch`."""
     _check_hash(id_hash)
     stmt = update(AuthSessionRow).where(AuthSessionRow.id_hash == id_hash)
     stmt = stmt.values(last_seen_at=_now(now))
@@ -451,20 +409,15 @@ async def delete_auth_session(db: AsyncSession, id_hash: bytes) -> None:
 
 
 async def delete_user_auth(db: AsyncSession, user_id: UUID) -> None:
-    """Sign the user out everywhere: delete their tokens and every login session."""
     await _write(db, lambda: delete_user_auth_rows(db, user_id))
 
 
 async def delete_user_auth_rows(db: AsyncSession, user_id: UUID) -> None:
-    """`delete_user_auth` without the commit: for use inside a caller's transaction."""
     await db.execute(delete(AuthSessionRow).where(AuthSessionRow.user_id == user_id))
     await db.execute(delete(GitHubTokensRow).where(GitHubTokensRow.user_id == user_id))
 
 
 async def delete_user(db: AsyncSession, user_id: UUID) -> None:
-    """Delete the user's login sessions, tokens and the users row (with its settings) in one
-    transaction. Their sessions must be purged first (`repo.purge`): no key into sessions
-    or steps cascades, so a user who still owns a session cannot be deleted."""
 
     async def work() -> None:
         await delete_user_auth_rows(db, user_id)
@@ -474,7 +427,6 @@ async def delete_user(db: AsyncSession, user_id: UUID) -> None:
 
 
 async def set_user_settings(db: AsyncSession, user_id: UUID, new: UserSettings) -> None:
-    """Replace the user's settings (column-level UPDATE grant on `users.settings`)."""
     stmt = update(UserRow).where(UserRow.id == user_id).values(settings=new.model_dump(mode="json"))
 
     async def work() -> None:
@@ -484,8 +436,6 @@ async def set_user_settings(db: AsyncSession, user_id: UUID, new: UserSettings) 
 
 
 async def ack_private_repo_notice(db: AsyncSession, user_id: UUID) -> None:
-    """Record that the user acknowledged the private-repo notice (DB clock). Idempotent:
-    the first acknowledgement's time is kept."""
     stmt = (
         update(UserRow)
         .where(UserRow.id == user_id, UserRow.private_repo_notice_ack_at.is_(None))

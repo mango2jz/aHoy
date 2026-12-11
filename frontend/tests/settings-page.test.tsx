@@ -183,7 +183,7 @@ describe('settings page', () => {
     expect((add as HTMLSelectElement).value).toBe('cat')
     fireEvent.click(screen.getByRole('button', { name: 'Add command' }))
     await vi.waitFor(() => expect(puts).toHaveLength(2))
-    expect(puts[1]).toMatchObject({ allowlist: DEFAULTS }) // default order kept
+    expect(puts[1]).toMatchObject({ allowlist: DEFAULTS })
     expect(screen.getByRole('button', { name: 'Reset to default' })).toHaveProperty(
       'disabled',
       true,

@@ -3,10 +3,6 @@ import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 const focusable =
   'input:not([type="hidden"]):enabled, button:enabled, a[href], select:enabled, textarea:enabled'
 
-/**
- * Flat side panel (no scrim). Focus moves in on open, Esc closes, focus returns to the opener on
- * close. Only a `modal` panel traps Tab; the repo picker leaves the page beside it reachable.
- */
 export function Dialog({
   title,
   heading,

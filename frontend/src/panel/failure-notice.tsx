@@ -5,25 +5,16 @@ import { formatTime } from './path'
 
 export type StepOut = ResponseBody<'/api/sessions/{id}', 'get'>['steps'][number]
 
-/** A failed step shown as a notice on its anchor (DESIGN.md "Failure Notice"). */
 export interface Failure {
   step: StepOut
-  /** The stored parent when drawn, else its nearest drawn ancestor (root for Intake). */
   anchor: string
-  /** The error node's time, when the step has one. */
   time: string
-  /** The same time as ISO 8601, for the `datetime` attribute. */
   iso: string
-  /** Why Retry is not offered, or null when it is (spec/steering.md "Failure notice"). */
   noRetry: string | null
 }
 
 const NO_RETRY_WEDGES = new Set(['intake', 'overview', 'quiz_answer'])
 
-/**
- * The notices to show, oldest first: the same failures the canvas counts as "N failed"
- * (`visibleFailures`), with their time and whether Retry is offered.
- */
 export function failureNotices(steps: readonly StepOut[], nodes: GraphNode[]): Failure[] {
   return visibleFailures(steps, nodes).map(({ step, anchorId }) => {
     const parent = nodes.find((n) => n.id === step.parent_node_id)
@@ -82,7 +73,6 @@ function FailureNotice({
     setError(null)
     call()
       .catch((e: unknown) => {
-        // Retried or dismissed elsewhere (another tab): the refetch drops the notice.
         if (e instanceof ApiError && e.status === 409 && e.reason === 'already_handled') {
           onRefetch()
           return
@@ -151,7 +141,6 @@ function FailureNotice({
   )
 }
 
-/** The notices of one anchor, stacked oldest first, at the top of its reading panel. */
 export function FailureNotices({
   sessionId,
   failures,

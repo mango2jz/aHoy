@@ -1,10 +1,3 @@
-"""The backend's client for `ahoy-runner` (mirrors `ahoy.runner.server`).
-
-One request per Unix-socket connection, one JSON line each way. Every failure is a
-`RunnerError` with a stable `code`; an unreachable or broken runner is
-`RunnerUnavailable` (code `runner_unavailable`). There is no local fallback.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -39,12 +32,9 @@ __all__ = [
     "snapshot_id_for",
 ]
 
-# Slack on top of the command's own timeout (docker exec start-up, kill-after, cleanup).
 _RUN_SLACK_S = 30
-# Above the runner's worst case for start_step (docker run + Auto copy + cleanup rm).
 _START_TIMEOUT_S = START_WORST_CASE_S + 30
 _END_TIMEOUT_S = 90
-# Above the runner's worst case for extract: EXTRACT_TIMEOUT_S + the rm.
 _EXTRACT_TIMEOUT_S = MAX_EXTRACT_TIMEOUT_S + REMOVE_DEADLINE_S + 30
 
 
@@ -56,26 +46,16 @@ class RunnerError(Exception):
 
 
 class RunnerUnavailable(RunnerError):
-    """The request definitely failed: no runner to talk to, or a broken answer."""
-
     def __init__(self, message: str, code: str = "runner_unavailable") -> None:
         super().__init__(code, message)
 
 
 class RunnerTimeout(RunnerUnavailable):
-    """The request was sent but no usable answer came (no answer in time, the connection
-    dropped, or a malformed reply): the outcome is UNKNOWN.
-
-    The runner may have started the container (or run the command), so a caller must
-    treat this like a cancelled start and still send `end_step`.
-    """
-
     def __init__(self, message: str) -> None:
         super().__init__(message, code="runner_timeout")
 
 
 def snapshot_id_for(repo_id: int, sha: str) -> str:
-    """The runner's `snapshot_id` for a RepoCache entry (`<repo_id>/<sha>`)."""
     return f"{int(repo_id)}/{sha}"
 
 
@@ -115,8 +95,6 @@ class RunnerClient:
         await self._call(req.model_dump_json(), _END_TIMEOUT_S)
 
     async def extract(self, session_id: UUID, original_path: str) -> ExtractResult:
-        """Run the extract container on `original_path` (a file in the session's store
-        directory). A parser crash or timeout is a result, not an error."""
         try:
             req = Extract(op="extract", session_id=session_id, original_path=original_path)
         except ValidationError as exc:
@@ -137,7 +115,7 @@ class RunnerClient:
                 reader, writer = await asyncio.open_unix_connection(self.socket_path, limit=limit)
                 try:
                     writer.write(line.encode() + b"\n")
-                    sent = True  # from here on the runner may act on it
+                    sent = True
                     await writer.drain()
                     raw = await reader.readuntil(b"\n")
                 finally:
@@ -149,7 +127,7 @@ class RunnerClient:
                 raise RunnerTimeout("runner did not answer in time (outcome unknown)") from None
             raise RunnerUnavailable("runner did not accept the connection in time") from None
         except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
-            if sent:  # the runner may have acted on it: the outcome is unknown
+            if sent:
                 raise RunnerTimeout(f"runner gave no answer ({type(exc).__name__})") from None
             raise RunnerUnavailable(f"runner unreachable ({type(exc).__name__})") from None
         try:

@@ -2,13 +2,11 @@ import type { ReactElement } from 'react'
 import type { GraphNode } from '../graph/to-elements'
 import { callResult, callTarget } from './path'
 
-/** "." (the repo root) reads as "/" so the column never shows a stray dot. */
 function targetLabel(c: GraphNode): string {
   const t = callTarget(c)
   return t === '.' || t === './' ? '/' : t
 }
 
-/** Route of this step: one row per call, with a slate slash for blocked calls. */
 export function RouteList({
   calls,
   onSelect,

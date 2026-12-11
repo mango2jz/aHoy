@@ -1,14 +1,3 @@
-"""Add set-once Google identity keys and allow Google-only users.
-
-Run as ahoy_owner. Downgrade refuses while any user lacks a GitHub identity, since
-the previous schema cannot represent Google-only accounts and linked users lose
-Google sign-in when this migration is reversed.
-
-Revision ID: 0004_google_identity
-Revises: 0003_step_dismissals
-Create Date: 2026-12-10
-"""
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

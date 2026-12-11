@@ -1,5 +1,3 @@
-"""Google OpenID Connect sign-in with PKCE and a signed, provider-bound pre-auth cookie."""
-
 from __future__ import annotations
 
 import hmac
@@ -48,12 +46,10 @@ async def providers(auth: Auth, response: Response) -> AuthProviders:
 
 
 class JWKSUnavailable(Exception):
-    """Google signing keys could not be fetched, so verification must fail closed."""
+    pass
 
 
 class GoogleOIDCClient:
-    """HTTP client and bounded JWKS cache for Google's fixed OIDC endpoints."""
-
     def __init__(self, client_id: str, client_secret: SecretStr) -> None:
         self.client_id = client_id
         self.client_secret = client_secret

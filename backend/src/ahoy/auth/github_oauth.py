@@ -1,15 +1,3 @@
-"""GitHub sign-in (SPEC -> Authentication -> Sign-in flow), the web flow with PKCE.
-
-`GET /auth/github/login` puts a random `state` and a PKCE verifier into a signed, 10-minute,
-HttpOnly pre-auth cookie and redirects to GitHub's authorize page with the S256 challenge.
-`GET /auth/github/callback` checks `state` against that cookie (constant time), exchanges
-the code with the verifier, reads the user and hands off to `sessions.start`.
-
-The cookie value is `base64url(json{state, verifier, exp}) "." base64url(HMAC-SHA256)`,
-keyed with an HKDF subkey of TOKEN_ENCRYPTION_KEY. `exp` is checked here as well as by the
-browser's Max-Age. Every failure answers with the same generic 400 and clears the cookie.
-"""
-
 import base64
 import binascii
 import hashlib
@@ -39,7 +27,7 @@ CALLBACK_PATH = "/auth/github/callback"
 PREAUTH_TTL_S = 600
 PREAUTH_KEY_INFO = b"ahoy-preauth"
 STATE_BYTES = 32
-VERIFIER_BYTES = 48  # token_urlsafe(48) is 64 characters (PKCE allows 43-128)
+VERIFIER_BYTES = 48
 
 router = APIRouter()
 _log = logging.getLogger("ahoy.auth")
@@ -50,8 +38,6 @@ def _b64(data: bytes) -> str:
 
 
 def _unb64(text: str) -> bytes:
-    """Strict, canonical unpadded base64url: junk characters, padding or non-zero trailing
-    bits raise ValueError, so each signature has exactly one accepted encoding."""
     decoded = base64.b64decode(text + "=" * (-len(text) % 4), altchars=b"-_", validate=True)
     if _b64(decoded) != text:
         raise ValueError("non-canonical base64url")
@@ -59,7 +45,6 @@ def _unb64(text: str) -> bytes:
 
 
 def code_challenge(verifier: str) -> str:
-    """The PKCE S256 challenge for `verifier`."""
     return _b64(hashlib.sha256(verifier.encode()).digest())
 
 
@@ -103,7 +88,6 @@ def encode_preauth(
 def decode_preauth(
     auth: AuthState, value: str | None, expected_provider: str
 ) -> dict[str, Any] | None:
-    """Validated, unexpired pre-auth payload; None for invalid or cross-provider cookies."""
     if not value or value.count(".") != 1:
         return None
     payload, sig = value.split(".")
@@ -166,7 +150,6 @@ def _clear_preauth(response: Response, settings: Settings) -> None:
 
 
 def _failed(settings: Settings, status: int = 400) -> Response:
-    """A generic failure (no detail about which check failed) that drops the cookie."""
     detail = "sign-in failed, start again" if status == 400 else "sign-in unavailable, try again"
     response = JSONResponse({"detail": detail}, status_code=status)
     _clear_preauth(response, settings)
@@ -174,19 +157,15 @@ def _failed(settings: Settings, status: int = 400) -> Response:
 
 
 async def complete_sign_in(request: Request, db: AsyncSession, tokens: UserTokens) -> Response:
-    """Read the GitHub user, upsert them by numeric id and start a login session. Shared by
-    the callback and the dev/test mock login. GitHub errors propagate to the caller."""
     auth = sessions.get_auth(request)
     info = await auth.github.get_user(tokens.access_token)
     user = await auth_store.upsert_user(db, info, default_model=auth.default_model)
     response = await sessions.start(request, db, user, tokens)
     if auth.access is not None:
-        # A fresh sign-in (e.g. right after installing the App) must not keep seeing a
-        # cached denial; checks already running for this user are not stored either.
         auth.access.invalidate_user(user.id)
-    listings = getattr(request.app.state, "repo_list", None)  # GET /api/repos cache (60 s)
+    listings = getattr(request.app.state, "repo_list", None)
     if listings is not None:
-        listings.invalidate_user(user.id)  # a just-installed repo shows at once
+        listings.invalidate_user(user.id)
     return response
 
 
@@ -245,8 +224,6 @@ async def callback(
 
     settings = auth.settings
     if setup_action is not None and state is None:
-        # The state-less install return cannot link an identity. Signed-in users continue to
-        # Settings so they can explicitly start the GitHub link flow.
         cookie = request.cookies.get(sessions.session_cookie_name(settings))
         if cookie and auth.sessionmaker is not None:
             async with auth.sessionmaker() as db:
@@ -278,7 +255,6 @@ async def callback(
         if link_user is None or link_user.id != link_user_id:
             _log.info("link_refused reason=session_mismatch")
             return _failed(settings)
-    # Provider exchange happens only after the link cookie is bound to its signed-in user.
     try:
         tokens = await auth.github.exchange_code(code, verifier, redirect_uri(settings))
         async with auth.sessionmaker() as db:

@@ -1,25 +1,3 @@
-"""Store API (SPEC -> Data model). Every function takes an AsyncSession and returns Pydantic
-models from harness/schemas.py, never ORM rows.
-
-Writes commit before they return, so a node is persisted before anyone broadcasts it. On any
-error the session is rolled back and the error re-raised. Reads commit right after the read,
-so a long-lived session never sits idle in a transaction holding a snapshot. Graph nodes are
-only ever inserted (ahoy_app has no UPDATE or DELETE on graph_nodes); whole sessions go
-through purge().
-
-Lock order. Node writers (append_node, close_step, mark_interrupted) lock the session row
-FOR NO KEY UPDATE first, then the step row. purge_sessions() locks the session rows FOR UPDATE
-before deleting, so it simply waits for in-flight writers (and they find the session gone
-afterwards) instead of deadlocking against them. A quota-checked insert (create_step or
-create_session with `quota_check`) takes the user's advisory xact lock after that session
-row lock and before its count and insert; nothing waits on a row lock while holding it,
-except the insert's own FK checks.
-
-Branch integrity. A step's nodes hang off the step's parent node (the session root for the
-Overview step, whose parent_node_id is NULL) or off an earlier node of the same step. Nothing
-can attach to a sibling branch, which keeps each node's root path its only context.
-"""
-
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, NamedTuple
@@ -74,7 +52,6 @@ from ahoy.store.models import (
     UserRow,
 )
 
-# A quota check run inside an insert's transaction (harness/limits.py); raises to refuse.
 QuotaCheck = Callable[[AsyncSession], Awaitable[None]]
 
 OPEN_STEP_STATUSES: tuple[StepStatus, ...] = ("queued", "running")
@@ -90,11 +67,7 @@ _NODE_ORDER = (GraphNodeRow.created_at, GraphNodeRow.id)
 
 
 class StoreError(Exception):
-    """A store call was refused (missing row, closed step, inconsistent arguments)."""
-
-
-# Timestamps use clock_timestamp(), not now(): now() is the transaction start, so rows made in
-# one transaction would tie and order by their random ids.
+    pass
 
 
 class NotFoundError(StoreError):
@@ -102,7 +75,7 @@ class NotFoundError(StoreError):
 
 
 class StepStateError(StoreError):
-    """The step is not in the state the call needs."""
+    pass
 
 
 class StepClosedError(StepStateError):
@@ -110,14 +83,10 @@ class StepClosedError(StepStateError):
 
 
 class StepHandledError(StepStateError):
-    """The failed step is already dismissed (by a Dismiss or an earlier Retry)."""
+    pass
 
 
 async def _read[T](db: AsyncSession, work: Callable[[], Awaitable[T]]) -> T:
-    """Run a read and end its transaction, so the connection is not left idle in one.
-
-    Commit, not rollback: a caller's own pending work in the same session is kept.
-    """
     try:
         result = await work()
         await db.commit()
@@ -128,7 +97,6 @@ async def _read[T](db: AsyncSession, work: Callable[[], Awaitable[T]]) -> T:
 
 
 async def _write[T](db: AsyncSession, work: Callable[[], Awaitable[T]]) -> T:
-    """Run `work` and commit; roll back and re-raise on any error."""
     try:
         result = await work()
         await db.commit()
@@ -163,17 +131,11 @@ def _node_values(node: GraphNode) -> dict[str, Any]:
 
 
 async def _insert_node(db: AsyncSession, node: GraphNode) -> GraphNode:
-    """Insert `node` and return it as stored. created_at always comes from the DB clock."""
-    # The parent FK is satisfied by the row itself, so only this check stops a self-loop
-    # (root_path would recurse forever on one).
     if node.parent_id == node.id:
         raise StoreError("a node cannot be its own parent")
     values = _node_values(node) | {"created_at": func.clock_timestamp()}
     stmt = insert(GraphNodeRow).values(values).returning(*GraphNodeRow.__table__.c)
     return _node((await db.execute(stmt)).one())
-
-
-# --- sessions ------------------------------------------------------------------------
 
 
 async def create_session(
@@ -191,13 +153,6 @@ async def create_session(
     status: SessionStatus = "preparing",
     quota_check: QuotaCheck | None = None,
 ) -> tuple[Session, GraphNode]:
-    """Insert the session and its root node (kind "root", no step) in one transaction.
-
-    `model` is recorded on the root node. The repo fields are set iff `source_kind` is
-    "github_repo" (a database CHECK refuses anything else). With `quota_check`, the owner's
-    advisory lock is taken and the check runs first, in the same transaction (it may raise;
-    nothing is written then).
-    """
     stmt = (
         insert(SessionRow)
         .values(
@@ -227,7 +182,7 @@ async def create_session(
             parent_id=None,
             kind="root",
             model=model,
-            created_at=session.created_at,  # replaced by the DB clock on insert
+            created_at=session.created_at,
         )
         return session, await _insert_node(db, root)
 
@@ -235,7 +190,6 @@ async def create_session(
 
 
 async def get_session(db: AsyncSession, session_id: UUID) -> Session | None:
-    """The session, or None. No access check: callers go through `authz.load_session`."""
     stmt = select(*SessionRow.__table__.c).where(SessionRow.id == session_id)
 
     async def work() -> Session | None:
@@ -265,9 +219,6 @@ async def set_session_status(
 
 
 async def set_session_shared(db: AsyncSession, session_id: UUID, shared: bool) -> Session:
-    """The owner's sharing toggle (column UPDATE grant on `sessions.shared`).
-
-    Raises NotFoundError when the session is gone (purged meanwhile)."""
     stmt = (
         update(SessionRow)
         .where(SessionRow.id == session_id)
@@ -285,7 +236,6 @@ async def set_session_shared(db: AsyncSession, session_id: UUID, shared: bool) -
 
 
 async def list_owned_sessions(db: AsyncSession, owner_id: UUID) -> list[Session]:
-    """The owner's sessions, newest first. No access check: callers filter by repo access."""
     stmt = (
         select(*SessionRow.__table__.c)
         .where(SessionRow.owner_id == owner_id)
@@ -295,8 +245,6 @@ async def list_owned_sessions(db: AsyncSession, owner_id: UUID) -> list[Session]
 
 
 class DocumentLabel(NamedTuple):
-    """The display fields of a document session's `documents` row (never `source_url`)."""
-
     title: str
     final_url: str | None
     file_name: str | None
@@ -305,10 +253,6 @@ class DocumentLabel(NamedTuple):
 async def list_owned_sessions_with_labels(
     db: AsyncSession, owner_id: UUID
 ) -> list[tuple[Session, DocumentLabel | None]]:
-    """`list_owned_sessions` plus each session's document label, in one left join.
-
-    The label is None for repo sessions and for documents not yet extracted.
-    """
     labels = (DocumentRow.title, DocumentRow.final_url, DocumentRow.file_name)
     stmt = (
         select(
@@ -334,8 +278,6 @@ async def list_owned_sessions_with_labels(
 async def finish_preparing(
     db: AsyncSession, session_id: UUID, status: SessionStatus, reason: str | None = None
 ) -> bool:
-    """Set the preparation outcome only if the session is still `preparing` (it may have
-    been marked failed by startup recovery meanwhile). Returns whether it applied."""
     stmt = (
         update(SessionRow)
         .where(SessionRow.id == session_id, SessionRow.status == "preparing")
@@ -350,8 +292,6 @@ async def finish_preparing(
 
 
 async def fail_preparing_sessions(db: AsyncSession, reason: str) -> int:
-    """Mark every session still `preparing` as `failed` with `reason` (startup: the
-    preparation task died with the previous process). Returns how many were marked."""
     stmt = (
         update(SessionRow)
         .where(SessionRow.status == "preparing")
@@ -363,9 +303,6 @@ async def fail_preparing_sessions(db: AsyncSession, reason: str) -> int:
         return len((await db.execute(stmt)).all())
 
     return await _write(db, work)
-
-
-# --- steps ---------------------------------------------------------------------------
 
 
 async def create_step(
@@ -385,15 +322,6 @@ async def create_step(
     dismiss_step_id: UUID | None = None,
     answers: Sequence[QuizAnswer] | None = None,
 ) -> Step:
-    """Insert an open step. With `quota_check`, the session row is locked FOR NO KEY UPDATE
-    (the store's first lock), then `steered_by`'s advisory lock is taken and the check runs,
-    all in the insert's transaction (it may raise; nothing is written then).
-
-    With `dismiss_step_id` (a Retry), the failed step is checked under the session lock and
-    before the quota: it must be a step of this session in `error`/`interrupted`
-    (StepStateError) that is not dismissed yet (StepHandledError). Its dismissal, by
-    `steered_by`, is inserted with the new step in the same transaction, so a refusal or a
-    failure writes neither, and two concurrent retries admit exactly one step."""
     if status not in OPEN_STEP_STATUSES:
         raise StoreError(f"a new step must be open, not {status!r}")
     stmt = (
@@ -419,8 +347,6 @@ async def create_step(
     )
 
     async def work() -> Step:
-        # Same first lock as the node writers, so a purged session is NotFoundError and the
-        # order does not hang on which FK trigger fires first.
         await _lock_session(db, session_id)
         if dismiss_step_id is not None:
             await _check_dismissable(db, session_id, dismiss_step_id)
@@ -445,8 +371,6 @@ async def create_step(
 
 
 async def _check_failed(db: AsyncSession, session_id: UUID, step_id: UUID) -> None:
-    """`step_id` must be a failed step (`error`/`interrupted`) of this session:
-    NotFoundError if it is not a step of this session, StepStateError otherwise."""
     stmt = select(StepRow.status).where(StepRow.id == step_id, StepRow.session_id == session_id)
     status = (await db.execute(stmt)).scalar_one_or_none()
     if status is None:
@@ -456,7 +380,6 @@ async def _check_failed(db: AsyncSession, session_id: UUID, step_id: UUID) -> No
 
 
 async def _check_dismissable(db: AsyncSession, session_id: UUID, step_id: UUID) -> None:
-    """A Retry's failed step: failed (StepStateError) and not dismissed (StepHandledError)."""
     await _check_failed(db, session_id, step_id)
     stmt = select(literal(1)).where(StepDismissalRow.step_id == step_id)
     if (await db.execute(stmt)).scalar_one_or_none() is not None:
@@ -466,8 +389,6 @@ async def _check_dismissable(db: AsyncSession, session_id: UUID, step_id: UUID) 
 async def _insert_dismissal(
     db: AsyncSession, session_id: UUID, step_id: UUID, user_id: UUID
 ) -> None:
-    """Plain INSERT of a Retry's dismissal: a concurrent dismissal of the same step (primary
-    key conflict) is StepHandledError, and the whole transaction rolls back."""
     stmt = insert(StepDismissalRow).values(
         session_id=session_id, step_id=step_id, dismissed_by=user_id
     )
@@ -480,11 +401,6 @@ async def _insert_dismissal(
 
 
 async def dismiss_step(db: AsyncSession, session_id: UUID, step_id: UUID, user_id: UUID) -> None:
-    """Record that `user_id` dismissed the failed step `step_id` of this session.
-
-    Idempotent (INSERT ... ON CONFLICT DO NOTHING): a step already dismissed, by a Dismiss or
-    a Retry, stays as it is. NotFoundError if the session is gone or the step is not one of
-    its steps; StepStateError unless the step is in `error` or `interrupted`."""
     stmt = (
         pg_insert(StepDismissalRow)
         .values(session_id=session_id, step_id=step_id, dismissed_by=user_id)
@@ -500,7 +416,6 @@ async def dismiss_step(db: AsyncSession, session_id: UUID, step_id: UUID, user_i
 
 
 async def dismissed_step_ids(db: AsyncSession, session_id: UUID) -> set[UUID]:
-    """The ids of the session's dismissed steps."""
     stmt = select(StepDismissalRow.step_id).where(StepDismissalRow.session_id == session_id)
 
     async def work() -> set[UUID]:
@@ -512,9 +427,6 @@ async def dismissed_step_ids(db: AsyncSession, session_id: UUID) -> set[UUID]:
 async def start_step(
     db: AsyncSession, step_id: UUID, *, frame_claim_ids: Sequence[UUID] = ()
 ) -> Step:
-    """queued -> running, setting started_at and the step's frame snapshot
-    (`frame_claim_ids`, the claims listed in its captain's frame) in the same update.
-    Refuses a step in any other state, so the snapshot is never changed after the start."""
     stmt = (
         update(StepRow)
         .where(StepRow.id == step_id, StepRow.status == "queued")
@@ -541,14 +453,11 @@ async def start_step(
 
 
 async def _lock_user(db: AsyncSession, user_id: UUID) -> None:
-    """The user's transaction-scoped advisory lock: quota check + insert run one at a time
-    per user. Taken after any row lock (a session row FOR NO KEY UPDATE) and before the insert."""
     key = int.from_bytes(user_id.bytes[:8], "big", signed=True)
     await db.execute(select(func.pg_advisory_xact_lock(key)))
 
 
 async def _lock_session(db: AsyncSession, session_id: UUID) -> None:
-    """FOR NO KEY UPDATE on the session row: always the first lock a node writer takes."""
     stmt = select(literal(1)).where(SessionRow.id == session_id).with_for_update(key_share=True)
     if (await db.execute(stmt)).scalar_one_or_none() is None:
         raise NotFoundError(f"session {session_id} not found")
@@ -564,8 +473,6 @@ async def _step_session_id(db: AsyncSession, step_id: UUID) -> UUID:
 
 
 async def _check_parent(db: AsyncSession, step: Step, node: GraphNode) -> None:
-    """The parent must be the step's parent node (the root for the Overview step) or a node
-    of the same step."""
     parent_id = node.parent_id
     if parent_id == node.id:
         raise StoreError("a node cannot be its own parent")
@@ -629,16 +536,10 @@ async def _close(
 async def close_step(
     db: AsyncSession, step_id: UUID, status: StepStatus, final_node: GraphNode
 ) -> tuple[Step, GraphNode]:
-    """Insert the step's final node and close the step, in one transaction.
-
-    The step may be queued or running. Refuses a step that is already closed
-    (StepClosedError); then nothing is written. Returns the closed step and the node as stored.
-    """
     return await _write(db, lambda: _close(db, step_id, status, final_node))
 
 
 async def get_step(db: AsyncSession, step_id: UUID) -> Step | None:
-    """The step, or None. No access check: callers authorize through its session."""
     stmt = select(*StepRow.__table__.c).where(StepRow.id == step_id)
 
     async def work() -> Step | None:
@@ -649,7 +550,6 @@ async def get_step(db: AsyncSession, step_id: UUID) -> Step | None:
 
 
 async def session_steps(db: AsyncSession, session_id: UUID) -> list[Step]:
-    """The session's steps, oldest first."""
     stmt = (
         select(*StepRow.__table__.c)
         .where(StepRow.session_id == session_id)
@@ -658,16 +558,11 @@ async def session_steps(db: AsyncSession, session_id: UUID) -> list[Step]:
     return await _read(db, lambda: _all(db, stmt, _step))
 
 
-# Startup recovery starts no Intake step for a session that got one this recently (SPEC ->
-# Intake and Overview steps: at most one automatic retry per restart).
 INTAKE_RECOVERY_WINDOW: Final = timedelta(minutes=10)
 LIVE_OR_DONE_STEP_STATUSES: Final = ("queued", "running", "done")
 
 
 async def ready_sessions_needing_intake(db: AsyncSession) -> list[Session]:
-    """Ready sessions with no Overview step (any status: such a session needs no Intake),
-    no Intake step `queued`, `running` or `done` and no Intake step created in the last 10
-    minutes (DB clock), oldest first."""
     intake = StepRow.session_id == SessionRow.id, StepRow.wedge == INTAKE_WEDGE
     live_or_done = select(StepRow.id).where(*intake, StepRow.status.in_(LIVE_OR_DONE_STEP_STATUSES))
     recent = select(StepRow.id).where(
@@ -699,7 +594,6 @@ async def open_steps(db: AsyncSession) -> list[Step]:
 
 
 async def _tip(db: AsyncSession, step: Step) -> UUID | None:
-    """Where a step's next node hangs: its latest node, else its parent node, else the root."""
     last = (
         await db.execute(
             select(GraphNodeRow.id)
@@ -712,7 +606,7 @@ async def _tip(db: AsyncSession, step: Step) -> UUID | None:
         return last
     if step.parent_node_id is not None:
         return step.parent_node_id
-    return (  # the Intake step hangs off the root
+    return (
         await db.execute(
             select(GraphNodeRow.id).where(
                 GraphNodeRow.session_id == step.session_id, GraphNodeRow.kind == "root"
@@ -729,13 +623,6 @@ async def _step_node_count(db: AsyncSession, step_id: UUID) -> int:
 async def close_step_at_tip(
     db: AsyncSession, step_id: UUID, status: StepStatus, final_node: GraphNode
 ) -> tuple[Step, GraphNode, int]:
-    """Like close_step, but the final node hangs off the step's current tip, read inside the
-    transaction (`final_node.parent_id` is ignored): the step's latest node, else its parent
-    node, else the session root.
-
-    Returns the closed step, the node as stored, and the node's 1-based position among the
-    step's nodes (its event seq is twice that; see harness/events.py).
-    """
 
     return await _write(db, lambda: _close_at_tip(db, step_id, status, final_node))
 
@@ -743,9 +630,6 @@ async def close_step_at_tip(
 async def _close_at_tip(
     db: AsyncSession, step_id: UUID, status: StepStatus, final_node: GraphNode
 ) -> tuple[Step, GraphNode, int]:
-    """close_step_at_tip inside the caller's transaction; every tip-closing writer (the
-    claim composites included) goes through here: session row lock, step row lock, the tip,
-    kind and parent checks, the node insert, the step closed, the node's position."""
     await _lock_session(db, await _step_session_id(db, step_id))
     step = await _lock_open_step(db, step_id)
     node = final_node.model_copy(update={"parent_id": await _tip(db, step)})
@@ -754,11 +638,6 @@ async def _close_at_tip(
 
 
 async def mark_interrupted(db: AsyncSession, step_id: UUID) -> tuple[Step, GraphNode]:
-    """Close an open step as interrupted with an error node (startup recovery), atomically.
-
-    Accepts a queued or running step. The error node hangs off the step's latest node, or the
-    step's parent node if it has none.
-    """
 
     async def work() -> tuple[Step, GraphNode]:
         await _lock_session(db, await _step_session_id(db, step_id))
@@ -772,23 +651,14 @@ async def mark_interrupted(db: AsyncSession, step_id: UUID) -> tuple[Step, Graph
             mode=step.mode,
             error=INTERRUPTED_ERROR,
             model=step.model,
-            created_at=datetime.now(UTC),  # replaced by the DB clock on insert
+            created_at=datetime.now(UTC),
         )
         return await _close(db, step_id, "interrupted", node)
 
     return await _write(db, work)
 
 
-# --- nodes ---------------------------------------------------------------------------
-
-
 async def append_node(db: AsyncSession, node: GraphNode) -> GraphNode:
-    """Insert one node of a running step and return it as stored.
-
-    Root nodes are refused (create_session makes the only one). The step row is locked
-    FOR SHARE, so a concurrent close_step (FOR UPDATE) waits and no node lands after it.
-    A caller-supplied created_at is ignored: the DB clock sets it.
-    """
     if node.kind == "root" or node.step_id is None:
         raise StoreError("append_node takes step nodes only; create_session makes the root")
     step_id = node.step_id
@@ -820,7 +690,6 @@ async def load_nodes(db: AsyncSession, session_id: UUID) -> list[GraphNode]:
 
 
 async def get_node(db: AsyncSession, node_id: UUID) -> GraphNode | None:
-    """The node, or None. No access check: callers compare its session_id."""
     stmt = select(*GraphNodeRow.__table__.c).where(GraphNodeRow.id == node_id)
 
     async def work() -> GraphNode | None:
@@ -831,7 +700,6 @@ async def get_node(db: AsyncSession, node_id: UUID) -> GraphNode | None:
 
 
 async def node_belongs_to_session(db: AsyncSession, session_id: UUID, node_id: UUID) -> bool:
-    """Whether `node_id` belongs to `session_id`, without loading its payload."""
     stmt = select(GraphNodeRow.id).where(
         GraphNodeRow.id == node_id, GraphNodeRow.session_id == session_id
     )
@@ -862,9 +730,6 @@ async def children(db: AsyncSession, node_id: UUID) -> list[GraphNode]:
 
 _NODE_COLUMNS = ", ".join(c.name for c in GraphNodeRow.__table__.c)
 
-# CYCLE marks the first repeated node, so a corrupt parent chain ends the walk instead of
-# recursing forever; the parent CHECK and FKs should make that impossible.
-# Column names come from the model metadata, never from input: S608 does not apply.
 _ROOT_PATH_SQL = text(
     f"""
     WITH RECURSIVE path AS (
@@ -881,11 +746,6 @@ _ROOT_PATH_SQL = text(
 
 
 async def root_path(db: AsyncSession, node_id: UUID) -> list[GraphNode]:
-    """The nodes from the root down to `node_id` (inclusive). Empty if the node is unknown.
-
-    Walks parent_id upwards in a recursive CTE, never leaving the node's session, so sibling
-    branches can never appear. Raises StoreError if the parent chain has a cycle.
-    """
 
     async def work() -> list[GraphNode]:
         rows = (await db.execute(_ROOT_PATH_SQL, {"node_id": node_id})).all()
@@ -899,17 +759,12 @@ async def root_path(db: AsyncSession, node_id: UUID) -> list[GraphNode]:
     return await _read(db, work)
 
 
-# --- claims (spec/claims.md) ------------------------------------------------------------
-# Claims and claim events are only ever inserted (ahoy_app has no UPDATE or DELETE on them);
-# a claim's status is derived per path (epistemic/status.py), never stored. Each call below
-# is one transaction and takes the session row lock first, like every node writer.
-
 OVERVIEW_WEDGE = "overview"
 _ALIAS_INDEX = "uq_claims_session_id_alias_no"
 
 
 class IntakeConflictError(StoreError):
-    """Intake submission is not possible in the session's state (the API answers 409)."""
+    pass
 
 
 class IntakeAlreadySubmitted(IntakeConflictError):
@@ -921,8 +776,7 @@ class IntakeNodeMissing(IntakeConflictError):
 
 
 class IntakeValidationError(StoreError):
-    """The intake body names a claim that is not this session's intake candidate, or one
-    claim twice (the API answers 422)."""
+    pass
 
 
 def _claim(row: Row[Any]) -> Claim:
@@ -934,7 +788,6 @@ def _claim_event(row: Row[Any]) -> ClaimEvent:
 
 
 async def _path_ids(db: AsyncSession, node_id: UUID) -> list[UUID]:
-    """The ids on `node_id`'s root path (root first), inside the caller's transaction."""
     rows = (await db.execute(_ROOT_PATH_SQL, {"node_id": node_id})).all()
     if any(row.is_cycle for row in rows):
         raise StoreError(f"the parent chain of node {node_id} has a cycle")
@@ -959,11 +812,6 @@ async def _insert_claim(
     load_bearing: bool,
     key_point_index: int | None = None,
 ) -> Claim | None:
-    """Insert a claim numbered the session's maximum alias_no + 1.
-
-    A lost race on (session_id, alias_no) rolls back to a savepoint and retries with a fresh
-    maximum (bounded). A key-point claim whose key point already has one is skipped: None.
-    """
     for _ in range(ALIAS_ATTEMPTS):
         stmt = pg_insert(ClaimRow).values(
             session_id=session_id,
@@ -991,13 +839,12 @@ async def _insert_claim(
 
 async def _new_claim(db: AsyncSession, **values: Any) -> Claim:
     claim = await _insert_claim(db, **values)
-    if claim is None:  # only key-point inserts can be skipped
+    if claim is None:
         raise StoreError("claim insert was skipped")
     return claim
 
 
 async def _key_point_claim(db: AsyncSession, session_id: UUID, point: KeyPointClaim) -> Claim:
-    """Insert-or-select the one claim of a key point."""
     claim = await _insert_claim(
         db,
         session_id=session_id,
@@ -1057,11 +904,6 @@ async def _step_wedge(db: AsyncSession, step_id: UUID) -> str:
 async def insert_intake_node_with_claims(
     db: AsyncSession, step_id: UUID, final_node: GraphNode
 ) -> tuple[GraphNode, list[Claim], int]:
-    """The Intake step's intake node (at the step's tip, the step closed `done`) and one
-    `intake_candidate` claim per candidate, in candidate order, in one transaction.
-
-    Returns the node as stored, the claims, and the node's 1-based position among the step's
-    nodes (as close_step_at_tip)."""
     intake = final_node.intake
     if final_node.kind != "intake" or intake is None:
         raise StoreError("an Intake step ends in an intake node")
@@ -1098,16 +940,6 @@ async def submit_intake(
     overview: OverviewStepSpec,
     quota_check: QuotaCheck | None = None,
 ) -> Step:
-    """The captain's intake, in one transaction: set-once `goal`/`intake_submitted_at`, one
-    declaration event per mark (at the intake node, no step), the `captain_added` claims with
-    their own declarations, and the queued Overview step hanging off the intake node.
-
-    Raises NotFoundError (no such session of `owner_id`), IntakeNodeMissing,
-    IntakeAlreadySubmitted, or IntakeValidationError (a claim id that is not one of this
-    session's intake candidates, or a repeated one); nothing is written then. Empty `marks`
-    and `added` is Skip: no events. With `quota_check`, the owner's advisory lock is taken
-    and the check runs after the session row lock, before any write.
-    """
 
     async def work() -> Step:
         lock = (
@@ -1220,17 +1052,6 @@ async def insert_grading_node(
     *,
     resolve_node: Callable[[GraphNode, Mapping[KeyPointRef, UUID]], GraphNode] | None = None,
 ) -> tuple[GraphNode, list[Claim], list[ClaimEvent], int]:
-    """A check step's final waypoint, in one transaction: the node at the step's tip (the
-    step closed `done`), the key-point claims by insert-or-select on (origin node, key point
-    index), and one `check_*` event per entry of `events` at the new node (method = the
-    step's wedge, actor `model_grader`).
-
-    Used by Quiz steps too (key-point claims, no events). Every claim must originate on the
-    new node's root path; an event names an existing claim by id or a key point listed in
-    `key_point_claims`, each claim at most once. A key point's origin must be a waypoint
-    node. Returns the node, the key-point claims (deduplicated, in order), the events, and
-    the node's 1-based position among the step's nodes (as close_step_at_tip).
-    """
     if final_node.kind != "waypoint":
         raise StoreError("a check step ends in a waypoint node")
 
@@ -1318,9 +1139,6 @@ async def insert_grading_node(
 
 
 async def claims_on_path(db: AsyncSession, session_id: UUID, node_id: UUID) -> list[ClaimOnPath]:
-    """The claims seen from `node_id`: those whose origin node is on its root path, by
-    alias number, each with only its on-path events (oldest first) and the status derived
-    from them. Raises NotFoundError if the node is not in the session."""
 
     async def work() -> list[ClaimOnPath]:
         node_session = (
@@ -1360,12 +1178,7 @@ async def claims_on_path(db: AsyncSession, session_id: UUID, node_id: UUID) -> l
     return await _read(db, work)
 
 
-# --- documents (T45) -------------------------------------------------------------------
-
-
 async def ack_document_notice(db: AsyncSession, user_id: UUID) -> None:
-    """Record that the user acknowledged the document notice (DB clock, US20). Idempotent:
-    the first acknowledgement's time is kept."""
     stmt = (
         update(UserRow)
         .where(UserRow.id == user_id, UserRow.document_notice_ack_at.is_(None))
@@ -1386,8 +1199,6 @@ async def create_document_session(
     model: str,
     quota_check: QuotaCheck | None = None,
 ) -> tuple[Session, GraphNode]:
-    """A `preparing` Link or Upload session: no repo fields, private, never shared, and no
-    `documents` row yet (its fields are known only after extraction)."""
     return await create_session(
         db,
         owner_id=owner_id,
@@ -1420,13 +1231,6 @@ async def complete_document(
     extractor: str,
     char_count: int,
 ) -> Document | None:
-    """In one transaction: set the session `ready` and insert its complete `documents` row.
-
-    Owner/kind consistency: the session row is updated (and so locked) only if it is still
-    `preparing` and has exactly this owner and source kind; the document row takes both
-    from that same check. Returns None (nothing written) when the session is gone, no
-    longer preparing, or does not match.
-    """
     claim = (
         update(SessionRow)
         .where(
@@ -1466,7 +1270,6 @@ async def complete_document(
 
 
 async def get_document(db: AsyncSession, session_id: UUID) -> Document | None:
-    """The session's document, or None. No access check (callers authorize first)."""
     stmt = select(*DocumentRow.__table__.c).where(DocumentRow.session_id == session_id)
 
     async def work() -> Document | None:
@@ -1477,8 +1280,6 @@ async def get_document(db: AsyncSession, session_id: UUID) -> Document | None:
 
 
 async def document_store_keep_ids(db: AsyncSession) -> set[UUID]:
-    """Session ids whose store directory the sweep keeps: those with a `documents` row and
-    those still `preparing` (their row comes after extraction)."""
     with_document = select(DocumentRow.session_id)
     preparing = select(SessionRow.id).where(
         SessionRow.status == "preparing", SessionRow.source_kind != "github_repo"
@@ -1492,15 +1293,7 @@ async def document_store_keep_ids(db: AsyncSession) -> set[UUID]:
     return await _read(db, work)
 
 
-# --- purge ---------------------------------------------------------------------------
-
-
 async def purge(db: AsyncSession, owner_id: UUID, session_ids: Sequence[UUID]) -> int:
-    """Delete whole sessions (nodes, steps, session rows) owned by `owner_id`.
-
-    Goes through purge_sessions(), the only way to remove graph rows. Sessions of another
-    owner are left alone. Returns the number of sessions removed.
-    """
     stmt = select(
         func.purge_sessions(
             literal(owner_id, PG_UUID()), literal(list(session_ids), ARRAY(PG_UUID()))
@@ -1515,7 +1308,6 @@ async def purge(db: AsyncSession, owner_id: UUID, session_ids: Sequence[UUID]) -
     except DBAPIError as exc:
         if _sqlstate(exc) != DEADLOCK_DETECTED:
             raise
-    # Lock order should prevent this; one retry covers a writer outside the store API.
     return await _write(db, work)
 
 
