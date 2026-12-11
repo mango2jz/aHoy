@@ -12,6 +12,7 @@ deleted, their cached repo access and repo listing dropped, and the cookie clear
 
 import logging
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -20,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahoy.api.repos import repo_list
 from ahoy.api.sessions import preparer, purge_owned
-from ahoy.auth.deps import CurrentUser, user_token
+from ahoy.auth.deps import CurrentUser, get_github_status, github_token
 from ahoy.auth.sessions import DB, Auth, AuthState, clear_session_cookie
 from ahoy.authz import has_repo_access
 from ahoy.harness.limits import Quota, quota
@@ -40,18 +41,24 @@ router = APIRouter(prefix="/api")
 class Me(BaseModel):
     id: UUID
     login: str
-    avatar_url: str
+    avatar_url: str | None
+    google_email: str | None
+    github: Literal["linked", "reconnect", "none"]
+    google: bool
     private_repo_notice_ack: bool
     quota: Quota
 
 
 @router.get("/me")
-async def get_me(request: Request, user: CurrentUser, db: DB) -> Me:
+async def get_me(request: Request, user: CurrentUser, auth: Auth, db: DB) -> Me:
     runner: StepRunner = request.app.state.runner
     return Me(
         id=user.id,
-        login=user.github_login,
+        login=user.handle or "",
         avatar_url=user.avatar_url,
+        google_email=user.google_email,
+        github=await get_github_status(auth, db, user),
+        google=user.google_sub is not None,
         private_repo_notice_ack=user.private_repo_notice_ack_at is not None,
         quota=await quota(db, user.id, runner.limits),
     )
@@ -134,11 +141,18 @@ class InaccessibleSession(BaseModel):
 async def inaccessible_sessions(user: CurrentUser, auth: Auth, db: DB) -> list[InaccessibleSession]:
     """The user's own sessions hidden by lost repo access, newest first (for deletion
     only). GitHub being unavailable is 503, never read as "no access"."""
-    return [
+    if await get_github_status(auth, db, user) != "linked":
+        return []
+    inaccessible = [
         InaccessibleSession(id=s.id, repo_full_name=s.repo_full_name, created_at=s.created_at)
         for s in await repo.list_owned_sessions(db, user.id)
         if not await has_repo_access(auth, db, user, s)
     ]
+    # Access checks can discover expired or revoked tokens. Avoid exposing those repo sessions
+    # as deletion candidates once the account has moved to reconnect.
+    if inaccessible and await get_github_status(auth, db, user) == "reconnect":
+        return []
+    return inaccessible
 
 
 class DeleteAccount(BaseModel):
@@ -150,7 +164,9 @@ class DeleteAccount(BaseModel):
 async def _revoke_grant(auth: AuthState, db: AsyncSession, user: User) -> None:
     """Best effort: revoke the user's authorization of the App. Logs failures by type."""
     try:
-        token = await user_token(auth, db, user)  # refreshed first if it expired
+        token = await github_token(auth, db, user)  # refreshed first if it expired
+        if token is None:
+            return
         await auth.github.revoke_grant(token)
     except Exception as exc:
         log.warning("user %s: revoking the GitHub grant failed (%s)", user.id, type(exc).__name__)
@@ -160,7 +176,8 @@ async def _revoke_grant(auth: AuthState, db: AsyncSession, user: User) -> None:
 async def delete_account(
     body: DeleteAccount, request: Request, user: CurrentUser, auth: Auth, db: DB
 ) -> Response:
-    if body.confirm_login.lower() != user.github_login.lower():
+    handle = user.handle
+    if not handle or body.confirm_login.casefold() != handle.casefold():
         raise HTTPException(400, {"reason": "confirm_login_mismatch"})
     runner: StepRunner = request.app.state.runner
     runner.begin_user_delete(user.id)  # POST /api/sessions answers 409 account_deleting
@@ -170,7 +187,13 @@ async def delete_account(
             if not owned:
                 break
             await purge_owned(runner, db, user.id, owned, preparer(request).doc_store)
-        await _revoke_grant(auth, db, user)
+        try:
+            if await get_github_status(auth, db, user) == "linked":
+                await _revoke_grant(auth, db, user)
+        except Exception as exc:
+            log.warning(
+                "user %s: revoking the GitHub grant failed (%s)", user.id, type(exc).__name__
+            )
         await auth_store.delete_user(db, user.id)
     finally:
         runner.end_user_delete(user.id)

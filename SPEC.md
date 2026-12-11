@@ -1,6 +1,6 @@
 # Spec: aHoy — a steerable agent harness
 
-Status: v6.2, approved 2026-12-08 (v6.1 and v6.0 on 2026-12-02)
+Status: v6.3, approved 2026-12-10 (v6.1 and v6.0 on 2026-12-02)
 Date: 2026-12-02
 Research basis: [`docs/research/epistemic-framework.md`](docs/research/epistemic-framework.md). Where this spec cites "R§n" or "In", it means that note's section n or design inference n.
 
@@ -10,7 +10,7 @@ This file is the **core**: the objective, decisions D1–D24, the architecture i
 
 | Slice | Holds | Plan |
 |---|---|---|
-| [auth.md](spec/auth.md) | Sign-in, login sessions, CSRF and headers, `authorize()`, sharing, account deletion | [tasks/auth.md](tasks/auth.md) |
+| [auth.md](spec/auth.md) | Sign-in, login sessions, CSRF and headers, `authorize()`, sharing, account deletion | [tasks/auth.md](tasks/auth.md), [tasks/identity.md](tasks/identity.md) |
 | [github.md](spec/github.md) | Repo listing, repo session creation, repo cache, webhooks, `/files` | [tasks/github.md](tasks/github.md) |
 | [sources.md](spec/sources.md) | Source kinds, URL fetcher, uploads, extraction, document store, session routes | [tasks/sources.md](tasks/sources.md) |
 | [sandbox.md](spec/sandbox.md) | Command modes, Safe-mode gate, escalation, sandbox runner | [tasks/sandbox.md](tasks/sandbox.md) |
@@ -19,7 +19,7 @@ This file is the **core**: the objective, decisions D1–D24, the architecture i
 | [claims.md](spec/claims.md) | Intake and Overview steps, claims, status derivation, checks, knowledge map | [tasks/claims.md](tasks/claims.md) |
 | [platform.md](spec/platform.md) | Deployment notes, privacy and secrets, tech stack, commands, project structure, code style, E2E, coverage | [tasks/platform.md](tasks/platform.md) |
 
-History and open choices: [changelog.md](spec/changelog.md) (what changed in v5–v6.2) and [open-questions.md](spec/open-questions.md) (Open Questions 1–17).
+History and open choices: [changelog.md](spec/changelog.md) (what changed in v5–v6.3) and [open-questions.md](spec/open-questions.md) (Open Questions 1–17).
 
 **Phase brief = this core + 1–3 slices.** An agent working on a task reads the core, the slice named by its plan file, and the slices that file lists under "Often read with". Nothing else.
 
@@ -50,13 +50,13 @@ History and open choices: [changelog.md](spec/changelog.md) (what changed in v5�
 | D4 | **The frontend is TypeScript + React.** It only draws the UI and holds no agent logic and no authorization logic. TypeScript types are generated from the backend's OpenAPI schema. | Claude |
 | D5 | **Gemini is the only provider in the MVP**, through the `google-genai` Python SDK. The model id is configurable; the default Flash-tier model is pinned at scaffold. | User |
 | D6 | **Local models (Ollama, ≤10B) come later.** The provider interface and the JSON-action protocol are built so Ollama can plug in without changing the harness. | User |
-| D7 | ~~One user, one machine~~ → **Many users, each signed in with GitHub.** Every session has exactly one owner. *(revised v5)* | User |
+| D7 | ~~One user, one machine~~ → **Many users, each signed in with GitHub or Google.** Every session has exactly one owner. GitHub alone grants repo access. *(revised v6.3)* | User |
 | D8 | ~~The first target is small to medium repos~~ → **Bounded sources.** Repos: ≤500 source files, ≤200 MB checkout. Documents: ≤20 MB, ≤300 pages, ≤1.5 M extracted characters, and at least 500 characters of extractable text. Larger sources are refused at session creation with a clear message. *(revised v6)* | User + Claude |
 | D9 | **A step runs to completion without stopping to ask.** It records one terminal node: a valid waypoint that answers the steer, an intake node for a successful Intake, or an error node for a failure. The canvas draws only root, intake and waypoint nodes. Error, tool and blocked nodes are still recorded. A failed step surfaces as a failure notice. *(presentation revised v6.2)* | User |
 | D10 | ~~The wheel shows the fixed verbs plus 0–4 model moves~~ → **The first ring shows only fixed verbs. The model's suggestions (0–5 directions) live in the Explore… ring** (D24). It never forces filler. *(revised v6.1)* | User + Claude |
 | D11 | **The command mode is a per-user setting, separate from the wheel**, like Claude Code's permission modes. The default is **Safe** (block and continue). See "Command modes". *(v5: per-user instead of global)* | User + Claude |
 | D12 | **`GEMINI_API_KEY` is a server secret**, injected from the host's secret store as an environment variable. Only the backend process reads it. It never reaches the browser, the sandbox, the database or logs. Users do not bring their own key in the MVP. *(revised v5)* | User + Claude |
-| D13 | **Authentication is "Sign in with GitHub" through a GitHub App** (not an OAuth App). The same App grants repo access. aHoy has no passwords of its own. | User |
+| D13 | **Authentication uses the GitHub App or Google OIDC.** GitHub alone authorizes repo access. Users can link a second identity after confirming it. aHoy has no passwords of its own. *(revised v6.3)* | User |
 | D14 | **Authorization: owner + read-only sharing.** A session is private to its owner. The owner can mark a **repo session** *shared*; then any signed-in user who **currently** has GitHub read access to the repo can view it. Only the owner can steer. ~~Every session can be shared~~ → **Document sessions are owner-only**: they cannot be shared. *(revised v6)* | User + Claude |
 | D15 | **Code comes from GitHub.** A repo session is created from a repo the App is installed on, at a branch, tag or commit, and is **pinned to the resolved commit SHA** for its whole life. ~~Every session is pinned to a commit~~ → **Document sessions are pinned to the SHA-256 of the fetched or uploaded bytes.** *(revised v6)* | User + Claude |
 | D16 | **Shell commands run in an isolated sandbox container per step**: no network, non-root, read-only repo mount, CPU/memory/time limits, discarded at step end. All three command modes are kept. | User |
@@ -127,7 +127,7 @@ The full stories live in the slices.
 
 | Slice | Stories |
 |---|---|
-| auth.md | US11 Sign in, US13 Sign out and delete, US14 Share view-only, US15 Lose access |
+| auth.md | US11 Sign in with GitHub, US11b Sign in with Google, US13 Sign out and delete, US14 Share view-only, US15 Lose access, US16 Link an account |
 | github.md | US12 Connect repos, US10 Remote badge and private-repo notice |
 | sources.md | US1 Open a source, US20 Document notice |
 | sandbox.md | US7 Command modes, US8 Blocked commands |
@@ -144,7 +144,8 @@ US7, US8, US14 and US15 apply to repo sessions only, and so does US10's private-
 - Autopilot, meaning the model starts a new step without a steer
 - Large repos, embeddings, RAG
 - Workspaces, teams, roles beyond owner/viewer, and co-steering a session
-- Sign-in with anything other than GitHub; GitLab and Bitbucket
+- Sign-in with anything other than GitHub and Google
+- GitLab and Bitbucket
 - Public repos the App is not installed on
 - Billing and paid plans
 - More than one app instance (horizontal scaling)
@@ -174,7 +175,7 @@ US7, US8, US14 and US15 apply to repo sessions only, and so does US10's private-
 └──────────────┬────────────────────────────────────────────────────┘
 ┌──────────────▼────────────────────────────────────────────────────┐
 │ Python backend: FastAPI (one instance)                            │
-│  auth/      GitHub sign-in, server-side sessions, CSRF            │
+│  auth/      GitHub and Google sign-in, sessions, CSRF             │
 │  authz.py   one policy function for every session/repo access     │
 │  github/    App JWT + installation tokens, user client, webhooks, │
 │             repo cache (fetch at pinned SHA)                      │
@@ -206,6 +207,7 @@ Deployment, extraction and runner details: [platform.md](spec/platform.md), [sou
 
 - **All agent logic lives in the Python backend.** The frontend only renders and calls the API; it may hide controls but never decides access.
 - **Pydantic models are the single source of truth.** TypeScript types are generated (`npm run gen:types`), never hand-written; SQLAlchemy models mirror the Pydantic ones.
+- **Auth uses the GitHub App or Google OIDC.** aHoy stores only a hash of the opaque session cookie. Linking requires confirmation. Repo access always requires the acting user’s GitHub token.
 - All `/api/*` routes need a valid session cookie (else 401) and go through `authorize`. State-changing routes need the CSRF checks. Every access to a session, its nodes, files, document, claims or events goes through `authorize()`.
 - **A step never pauses to ask the captain** (D9). It records exactly one terminal node (waypoint, intake or error) and closes its `steps` row in the same transaction. The canvas draws only root, intake and waypoint nodes. Error, tool and blocked nodes remain in the record. A failed step surfaces as a failure notice.
 - **A node's context is built only from its own root path.** Sibling branches never leak into it; claim status is derived from on-path events only (D20, D22).
@@ -213,7 +215,8 @@ Deployment, extraction and runner details: [platform.md](spec/platform.md), [sou
 - **Every steer is a `steps` row**; nodes carry `step_id`. A step runs with the session owner's policy, captured at admission.
 - **Every shell command runs in the per-step sandbox container** (no network, empty env, read-only `/repo`). Document sessions have no shell. Parsers run only in the `ahoy-extract` container.
 - **The model has no network tool.** A source is fetched or uploaded once, at session creation, and pinned (commit SHA or SHA-256).
-- **Secrets stay in the backend environment.** No token, key or cookie value reaches the browser, the sandbox, the model, logs or the DB in plaintext.
+- **Outbound paths are bounded.** GitHub handles repo access and Gemini handles model calls. Google OIDC uses fixed endpoints: `https://accounts.google.com/o/oauth2/v2/auth` for browser redirects, and `https://oauth2.googleapis.com/token` and `https://www.googleapis.com/oauth2/v3/certs` from the backend. User-supplied URLs go through the Link fetcher.
+- **Secrets stay in the backend environment.** Provider tokens and server secrets never reach the browser, the sandbox, the model or logs. The DB stores GitHub tokens encrypted and session cookies as hashes. Google tokens are discarded.
 
 ## Data model
 
@@ -222,9 +225,12 @@ Postgres, managed with Alembic migrations. Pydantic models remain the API source
 ```python
 class User(BaseModel):
     id: UUID
-    github_id: int                        # unique; the identity key
-    github_login: str                     # display only, refreshed at sign-in
-    avatar_url: str
+    github_id: int | None                 # unique GitHub identity key
+    github_login: str | None              # display only, refreshed at GitHub sign-in
+    avatar_url: str | None
+    google_sub: str | None                # unique Google identity key, never in the API
+    google_email: str | None              # visible only to the owner
+    # Computed handle: github_login if present, otherwise google_email.
     settings: UserSettings                # mode, allowlist, model id
     private_repo_notice_ack_at: datetime | None
     document_notice_ack_at: datetime | None
@@ -346,6 +352,7 @@ class ClaimEvent(BaseModel):              # table claim_events; append-only
 
 Other tables: `webhook_deliveries` (delivery id, received_at) for deduplication.
 
+- **Users:** `CHECK (github_id IS NOT NULL OR google_sub IS NOT NULL)` requires at least one identity. The `users_identity_set_once` trigger lets an update fill an empty identity key and rejects any change to an assigned `github_id` or `google_sub`.
 - **Steps:** two partial unique indexes allow at most one Intake and one Overview step per session in `queued`, `running` or `done` (see "Session creation"). `frame_claim_ids` is set once, in the same update that marks the step `running`. `answers` keeps grading inputs through replay and restart.
 - **Step dismissals:** `(session_id, step_id)` references the step in that session, and `dismissed_by` references `users`. A dismissal is immutable. The `steps` lifecycle grants are unchanged.
 - **Alias numbers:** `claims.alias_no` is assigned in the inserting transaction as one more than the session's current maximum, with a unique index on `(session_id, alias_no)`; on a unique violation the insert is retried. A number is stored, so it never shifts when claims commit out of order.
@@ -359,7 +366,7 @@ Other tables: `webhook_deliveries` (delivery id, received_at) for deduplication.
 | Role | Used by | Rights |
 |---|---|---|
 | `ahoy_owner` | Alembic only (`MIGRATION_DATABASE_URL`) | Owns every table; runs migrations |
-| `ahoy_app` | The backend (`DATABASE_URL`) | `SELECT, INSERT` on `graph_nodes`, `steps`, `step_dismissals`, `sessions`, `documents`, `claims`, `claim_events`; `SELECT, INSERT, DELETE` on `users`, `github_tokens`, `auth_sessions`, `webhook_deliveries`; **column-level** `UPDATE` only: `steps(status, started_at, closed_at, frame_claim_ids)`, `sessions(status, status_reason, shared, goal, intake_submitted_at)`, `users(github_login, avatar_url, settings, private_repo_notice_ack_at, document_notice_ack_at)`, `github_tokens(access/refresh _enc, _nonce, _expires_at)`, `auth_sessions(last_seen_at)`; no `UPDATE` on `webhook_deliveries`; `EXECUTE` on `purge_sessions` |
+| `ahoy_app` | The backend (`DATABASE_URL`) | `SELECT, INSERT` on `graph_nodes`, `steps`, `step_dismissals`, `sessions`, `documents`, `claims`, `claim_events`; `SELECT, INSERT, DELETE` on `users`, `github_tokens`, `auth_sessions`, `webhook_deliveries`; **column-level** `UPDATE` only: `steps(status, started_at, closed_at, frame_claim_ids)`, `sessions(status, status_reason, shared, goal, intake_submitted_at)`, `users(github_id, github_login, avatar_url, google_sub, google_email, settings, private_repo_notice_ack_at, document_notice_ack_at)` (identity keys guarded by `users_identity_set_once`), `github_tokens(access/refresh _enc, _nonce, _expires_at)`, `auth_sessions(last_seen_at)`; no `UPDATE` on `webhook_deliveries`; `EXECUTE` on `purge_sessions` |
 | `ahoy_purge` | Nobody logs in as it (`NOLOGIN`) | Owns `purge_sessions()`; `SELECT, DELETE` on `graph_nodes`, `steps`, `step_dismissals`, `sessions`, `documents`, `claims`, `claim_events` (a filtered `DELETE` needs `SELECT` on the columns it reads); `UPDATE (status)` on `sessions`, used only so the function can take `FOR UPDATE` row locks that wait for in-flight node inserts (it never updates) |
 
 **Append-only is enforced by the database**, not only by code:
@@ -376,6 +383,7 @@ A steer starts a new branch from an existing waypoint.
   - Enforce the denylist and the empty sandbox environment in every mode
   - Go through `authorize` for every access to a session, its nodes, its files, its document, its claims or its events
   - Re-check the acting user's GitHub repo access by repo id (≤5 min cache; uncached for live SSE)
+  - Link identities only after explicit confirmation. Use the provider’s subject id as its key
   - Strip denylisted files from every snapshot before use
   - Pin every session to its source: a commit SHA for repos, the SHA-256 of the bytes for documents
   - Validate all model output with Pydantic
@@ -388,7 +396,7 @@ A steer starts a new branch from an existing waypoint.
   - Render document text as plain text
 - **Ask first:**
   - Changing the default allowlist, the default mode or the default limits
-  - Adding tools, modes or providers
+  - Adding tools, modes, model providers or identity providers
   - Adding GitHub App permissions or webhook events
   - Changing the sandbox flags or image
   - Adding dependencies beyond the Tech Stack
@@ -401,7 +409,8 @@ A steer starts a new branch from an existing waypoint.
   - Run a blocked command without an explicit "Allow blocked…" steer from the owner
   - Run a command outside the sandbox, or give the sandbox network access
   - Request any GitHub write permission, or write to GitHub
-  - Send a GitHub token, `GEMINI_API_KEY` or any other secret to the browser, the sandbox, the model, the database in plaintext, or logs
+  - Send a provider token, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY` or any other secret to the browser, the sandbox, the model, the database in plaintext, or logs
+  - Store Google tokens, link by email match, or disclose a Google email to another user
   - Store or log a session cookie value
   - Let a viewer steer, let any user see a session whose repo they cannot read, or let anyone but the owner see a document session
   - Commit `.env` or any secret
@@ -425,7 +434,7 @@ Criteria 1 (real GitHub sign-in), 12 (real Gemini eval) and the real-Gemini half
 5. "Allow blocked…" runs the exact blocked command once, in a new child step, with `approved_by` set to the owner.
 6. The pending mark appears on the parent within 1 s of step admission. The waypoint panel lists the tool and blocked calls when the waypoint lands (asserted in the branching E2E with the mock provider).
 7. Holding a waypoint for ≥300 ms opens the wheel. Releasing on a wedge creates exactly one child. Esc cancels with no side effects.
-8. **Authorization:** the authz sweep passes: no route returns another user's unshared session data or any data of another user's document session; viewers cannot steer, share or delete; every `/api/*` route gets 401 when signed out; every state-changing route gets 403 cross-origin or without the CSRF header.
+8. **Authorization:** the authz sweep passes: no route returns another user's unshared session data or any data of another user's document session; viewers cannot steer, share or delete; a Google-only user gets 404 on every session-scoped route for another user’s repo session, including a shared public repo session, and for another user’s document session; every `/api/*` route gets 401 when signed out; every state-changing route gets 403 cross-origin or without the CSRF header.
 9. **Revocation:** after a user loses GitHub read access to a repo, every session on that repo returns 404 to them within 5 minutes (immediately when the webhook arrives), and open live views close within 60 s. Turning sharing off closes viewers' live views immediately.
 10. **Secrets:** a test scan of DB rows, logs, SSE payloads, API responses and the sandbox environment after a full E2E run finds no GitHub token, cookie value or API key.
 11. **Sandbox:** the sandbox tests pass on `runsc` in CI: no network, no secrets, read-only `/repo`, Auto writes discarded, limits enforced.

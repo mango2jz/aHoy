@@ -322,7 +322,9 @@ def run_args(config: SandboxConfig, step_id: UUID, snapshot: Path, mode: Sandbox
 def extract_args(config: SandboxConfig, name: str, session_id: UUID, original: Path) -> list[str]:
     """`docker run` argv for one extraction (spec/sources.md -> Sources, T44).
 
-    The shell sandbox's hardening; the only mount is the original, read-only, at `/in`.
+    The shell sandbox's hardening; the only mount is the original, read-only, at `/in`, plus an
+    empty read-only `/tmp`. Without it gVisor (runsc) adds a writable tmpfs at `/tmp` that runc
+    does not, so the parser would get scratch space in CI and prod but not in dev.
     Runs in the foreground (`docker run` returns with the parser's exit code); stderr is
     never read.
     """
@@ -364,6 +366,8 @@ def extract_args(config: SandboxConfig, name: str, session_id: UUID, original: P
         "1",
         "--log-driver",
         "none",
+        "--tmpfs",
+        "/tmp:ro,nosuid,nodev,noexec,size=1m",  # noqa: S108 - the container's empty /tmp
         "--mount",
         f"type=bind,source={original},target=/in,readonly",
     ]

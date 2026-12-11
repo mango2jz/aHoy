@@ -436,6 +436,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/github/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Github Link */
+        post: operations["start_github_link_auth_github_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/github/login": {
         parameters: {
             query?: never;
@@ -445,6 +462,108 @@ export interface paths {
         };
         /** Login */
         get: operations["login_auth_github_login_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Callback */
+        get: operations["callback_auth_google_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/google/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Google Link */
+        post: operations["start_google_link_auth_google_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/google/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Login */
+        get: operations["login_auth_google_login_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/link/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel */
+        post: operations["cancel_auth_link_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/link/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm */
+        post: operations["confirm_auth_link_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/link/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pending */
+        get: operations["pending_auth_link_pending_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -470,6 +589,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/mock/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mock Authorize
+         * @description Play the provider authorize page while exercising the real callback.
+         */
+        get: operations["mock_authorize_auth_mock_authorize_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/mock/login": {
         parameters: {
             query?: never;
@@ -479,6 +618,23 @@ export interface paths {
         };
         /** Mock Login */
         get: operations["mock_login_auth_mock_login_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Providers */
+        get: operations["providers_auth_providers_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -500,6 +656,21 @@ export interface components {
             mark: "known" | "unsure" | "unknown";
             /** Text */
             text: string;
+        };
+        /** AuthProviders */
+        AuthProviders: {
+            /**
+             * Github
+             * @default true
+             */
+            github: boolean;
+            /** Google */
+            google: boolean;
+        };
+        /** AuthorizeURL */
+        AuthorizeURL: {
+            /** Authorize Url */
+            authorize_url: string;
         };
         /** Blocked */
         Blocked: {
@@ -915,7 +1086,16 @@ export interface components {
         /** Me */
         Me: {
             /** Avatar Url */
-            avatar_url: string;
+            avatar_url: string | null;
+            /**
+             * Github
+             * @enum {string}
+             */
+            github: "linked" | "reconnect" | "none";
+            /** Google */
+            google: boolean;
+            /** Google Email */
+            google_email: string | null;
             /**
              * Id
              * Format: uuid
@@ -948,6 +1128,13 @@ export interface components {
             n: number;
             /** Text */
             text: string;
+        };
+        /** PendingLink */
+        PendingLink: {
+            /** Display */
+            display: string;
+            /** Provider */
+            provider: string;
         };
         /** QueuedEvent */
         QueuedEvent: {
@@ -1055,6 +1242,11 @@ export interface components {
         };
         /** ReposOut */
         ReposOut: {
+            /**
+             * Github
+             * @enum {string}
+             */
+            github: "linked" | "reconnect" | "none";
             /** Install Url */
             install_url: string;
             /** Repos */
@@ -1083,6 +1275,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Is Owner */
+            is_owner: boolean;
             /** Nodes */
             nodes: components["schemas"]["GraphNode"][];
             /** Owner */
@@ -1132,6 +1326,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Is Owner */
+            is_owner: boolean;
             /** Owner */
             owner: string;
             /** Private */
@@ -2166,6 +2362,26 @@ export interface operations {
             };
         };
     };
+    start_github_link_auth_github_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizeURL"];
+                };
+            };
+        };
+    };
     login_auth_github_login_get: {
         parameters: {
             query?: never;
@@ -2186,28 +2402,11 @@ export interface operations {
             };
         };
     };
-    logout_auth_logout_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    mock_login_auth_mock_login_get: {
+    callback_auth_google_callback_get: {
         parameters: {
             query?: {
-                user?: string;
+                code?: string | null;
+                state?: string | null;
             };
             header?: never;
             path?: never;
@@ -2231,6 +2430,207 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_google_link_auth_google_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizeURL"];
+                };
+            };
+        };
+    };
+    login_auth_google_login_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    cancel_auth_link_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirm_auth_link_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    pending_auth_link_pending_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingLink"];
+                };
+            };
+        };
+    };
+    logout_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    mock_authorize_auth_mock_authorize_get: {
+        parameters: {
+            query?: {
+                provider?: string;
+                user?: string;
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mock_login_auth_mock_login_get: {
+        parameters: {
+            query?: {
+                user?: string;
+                provider?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    providers_auth_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthProviders"];
                 };
             };
         };

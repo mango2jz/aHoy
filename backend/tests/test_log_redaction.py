@@ -21,7 +21,24 @@ GHS = "ghs_" + "Zz9" * 12
 PAT = "github_pat_11ABCDEFG0_" + "x" * 40
 SID = "s3cr3t-c00kie-VALUE-abcdefghijklmnop"
 BASIC = "dXNlcjpwYXNzd29yZC1sb25n"
-SECRETS = (GHU, GHS, PAT, SID, BASIC, "x" * 40)
+GOOGLE_OAUTH_SECRET = "GOCSPX-abc_123-XYZ"
+GOOGLE_ACCESS_TOKEN = "ya29.a1.b-c_9"
+GOOGLE_REFRESH_TOKEN = "1//abc-XYZ_123"
+JWT = "eyJhbGci.eyJzdWI.signature"
+UNSIGNED_JWT = "eyJhbGci.eyJzdWI."
+SECRETS = (
+    GHU,
+    GHS,
+    PAT,
+    SID,
+    BASIC,
+    GOOGLE_OAUTH_SECRET,
+    GOOGLE_ACCESS_TOKEN,
+    GOOGLE_REFRESH_TOKEN,
+    JWT,
+    UNSIGNED_JWT,
+    "x" * 40,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -87,6 +104,12 @@ def _assert_clean(text: str) -> None:
         f"{{'__Host-ahoy_preauth': '{SID}'}}",
         f'{{"ahoy_preauth": "{SID}"}}',
         f'ahoy_preauth="{SID}"',
+        f"Set-Cookie: __Secure-ahoy_link={SID}; Path=/auth/link",
+        f"secret {GOOGLE_OAUTH_SECRET}",
+        f"access {GOOGLE_ACCESS_TOKEN}",
+        f"refresh {GOOGLE_REFRESH_TOKEN}",
+        f"id token {JWT}",
+        f"unsigned JWT {UNSIGNED_JWT}",
         f"{{'authorization': '{SID}'}}",
         f'{{"Authorization": "{SID}"}}',
         f"{{'Authorization': 'token {SID}'}}",

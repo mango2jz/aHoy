@@ -192,6 +192,8 @@ jobs:
       # The E2E runner uses Docker's default runtime (runc); runsc is the sandbox job's.
       - name: Build the sandbox image
         run: docker build -t ahoy-sandbox:local runner/
+      - name: Build the extract image
+        run: docker build -f runner/extract.Dockerfile -t ahoy-extract:local .
       - name: E2E
         working-directory: frontend
         env:

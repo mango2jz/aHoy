@@ -1,5 +1,8 @@
 import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 
+const focusable =
+  'input:not([type="hidden"]):enabled, button:enabled, a[href], select:enabled, textarea:enabled'
+
 /**
  * Flat side panel (no scrim). Focus moves in on open, Esc closes, focus returns to the opener on
  * close. Only a `modal` panel traps Tab; the repo picker leaves the page beside it reachable.
@@ -26,7 +29,7 @@ export function Dialog({
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null
     const node = ref.current
-    const first = node?.querySelector<HTMLElement>('input, button, [href], select, textarea')
+    const first = node?.querySelector<HTMLElement>(focusable)
     ;(first ?? node)?.focus()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
@@ -34,11 +37,7 @@ export function Dialog({
         return
       }
       if (e.key !== 'Tab' || !node || !modal) return
-      const items = [
-        ...node.querySelectorAll<HTMLElement>(
-          'input:not([disabled]), button:not([disabled]), a[href], select, textarea',
-        ),
-      ]
+      const items = [...node.querySelectorAll<HTMLElement>(focusable)]
       if (items.length === 0) {
         e.preventDefault()
         return

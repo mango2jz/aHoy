@@ -59,6 +59,7 @@ describe('mode switch on the session page', () => {
     commit_sha: 'abcdef1234567890',
     created_at: '2026-01-01T00:00:00Z',
     owner: 'alice',
+    is_owner: true,
     private: true,
     shared: false,
     status: 'ready',

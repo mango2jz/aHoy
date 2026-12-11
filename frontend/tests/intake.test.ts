@@ -53,7 +53,7 @@ it('retries each failed startup step through its own route', async () => {
 
 it('acknowledges the document notice and retries the selected Link', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (path) => {
-    if (path === '/api/repos') return json({ repos: [], install_url: '' })
+    if (path === '/api/repos') return json({ github: 'linked', repos: [], install_url: '' })
     if (path === '/api/me/document-notice') return new Response(null, { status: 204 })
     if (fetch.mock.calls.filter(([url]) => url === '/api/sessions').length === 1)
       return json({ detail: { reason: 'document_notice_required' } }, 409)
@@ -61,7 +61,7 @@ it('acknowledges the document notice and retries the selected Link', async () =>
   })
   vi.stubGlobal('fetch', fetch)
   const created = vi.fn()
-  render(createElement(SourceTabs, { onClose: vi.fn(), onCreated: created }))
+  render(createElement(SourceTabs, { repoEnabled: true, onClose: vi.fn(), onCreated: created }))
   fireEvent.click(screen.getByRole('tab', { name: 'Link' }))
   fireEvent.change(screen.getByLabelText('Page or PDF URL'), {
     target: { value: 'https://example.test/paper' },

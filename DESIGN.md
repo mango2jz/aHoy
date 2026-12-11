@@ -215,6 +215,8 @@ Spacing is a loose 4px-based rhythm of 4, 6, 8, 12, 16, 20 and 28px; 28px is the
 
 **Narrow window** (below 1100px wide, for example with browser DevTools docked): the chart fills the width and the reading panel becomes a side sheet over the chart's right edge, `min(480px, 100vw - 48px)` wide, with a 1px rule on its left and no shadow (the One Ply Rule still holds). A Panel icon button in the top bar shows and hides it (`aria-expanded`); selecting a node opens it, and Esc inside it closes it and returns focus to the button. At 1100px and wider nothing changes. The page never scrolls sideways down to 360px. The sketches stay fixed at 1440.
 
+**Narrow Settings** (no sketch; same rules): below 1100px the margin note moves under the sheet; at 768px and below there is one column, with the section nav as a wrapping row above the sheet. At 1100px and wider Settings matches `settings.html`.
+
 ## Elevation & Depth
 
 The system is flat. Depth is conveyed by the two papers (chart and sheet), hairline rules, and knock-out strokes in the chart color around marks and labels. The steering wheel is the single lifted object, carried by a two-layer drop shadow so it reads as a dial laid over the figure.
@@ -299,6 +301,9 @@ Calm segmented control, red only when it means it.
 ### Figure Key and Insets
 - **Key:** a translucent chart-colored overlay (88% chart over the canvas, 7px corners) with the figure letter in mono and glyphs for the active route, root, intake and waypoints.
 - **Insets:** a lettered heading (mono letter, 12px semibold title), hairline column separators, and a caption stating the insets are alternate states.
+
+### Third-party sign-in mark
+- Google’s official sign-in button may use its own mark and colours on the sign-in page and in the Connected accounts row only. The standard focus ring applies. [Google branding guidelines](https://developers.google.com/identity/branding-guidelines)
 
 ### Focus
 - Every focusable element shows a 2px ink outline at 2px offset with 4px corners.

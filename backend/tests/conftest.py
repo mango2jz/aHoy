@@ -21,6 +21,7 @@
 """
 
 import asyncio
+import inspect
 import itertools
 import os
 import re
@@ -291,6 +292,27 @@ class SameSession:
 
 SignUp = Callable[[AuthState, str], Awaitable[User]]
 MakeSession = Callable[..., Awaitable[Session]]
+
+
+class GitHubCalls:
+    """Counts every call to the app's mock GitHub (one object is user and app client)."""
+
+    def __init__(self, app: Any) -> None:
+        self.names: list[str] = []
+        gh = app.state.github_user
+        assert gh is app.state.github_app
+        for name in dir(gh):
+            method = getattr(gh, name)
+            if name.startswith("_") or not inspect.iscoroutinefunction(method):
+                continue
+            setattr(gh, name, self._counted(name, method))
+
+    def _counted(self, name: str, method: Any) -> Any:
+        async def call(*args: Any, **kw: Any) -> Any:
+            self.names.append(name)
+            return await method(*args, **kw)
+
+        return call
 
 
 @pytest.fixture

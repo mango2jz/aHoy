@@ -11,9 +11,17 @@ export function HomePage(): ReactElement {
   const [sessions, setSessions] = useState<SessionOut[] | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
+  const [meFailed, setMeFailed] = useState(false)
   const [picking, setPicking] = useState(false)
 
   const load = useCallback(() => {
+    api
+      .get('/api/me')
+      .then(setMe)
+      .catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) return
+        setMeFailed(true)
+      })
     api
       .get('/api/sessions')
       .then(setSessions)
@@ -27,14 +35,11 @@ export function HomePage(): ReactElement {
   const retry = (): void => {
     setUnavailable(false)
     setLoadFailed(false)
+    setMeFailed(false)
     load()
   }
 
   useEffect(() => {
-    api
-      .get('/api/me')
-      .then(setMe)
-      .catch(() => undefined) // 401 redirects inside the client
     load()
   }, [load])
 
@@ -47,7 +52,7 @@ export function HomePage(): ReactElement {
         <main className="home">
           <div className="toolbar">
             <h1>Sessions</h1>
-            <button type="button" className="btn" onClick={() => setPicking(true)}>
+            <button type="button" className="btn" disabled={!me} onClick={() => setPicking(true)}>
               New session
             </button>
           </div>
@@ -59,18 +64,23 @@ export function HomePage(): ReactElement {
               </button>
             </div>
           )}
-          {loadFailed && (
+          {(loadFailed || meFailed) && (
             <div role="alert" className="banner">
-              Could not load your sessions.{' '}
+              {meFailed ? 'Could not load your account.' : 'Could not load your sessions.'}{' '}
               <button type="button" className="btn quiet small" onClick={retry}>
                 Retry
               </button>
             </div>
           )}
-          {sessions && <SessionList sessions={sessions} onOpen={(id) => navigate(`/s/${id}`)} />}
+          <SessionList
+            sessions={sessions}
+            reconnectGithub={me?.github === 'reconnect'}
+            onOpen={(id) => navigate(`/s/${id}`)}
+          />
         </main>
-        {picking && (
+        {picking && me && (
           <SourceTabs
+            repoEnabled={me.github === 'linked'}
             onClose={() => setPicking(false)}
             onCreated={(id) => {
               setPicking(false)

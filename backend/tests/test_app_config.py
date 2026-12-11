@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from ahoy import cli
 from ahoy.app import create_app
+from ahoy.auth.google_mock import MockGoogle
 from ahoy.config import ConfigError, Settings
 
 CANARY = "canary-secret-value-9f3a"
@@ -18,12 +19,13 @@ SECRET_VARS = [
     "GITHUB_CLIENT_SECRET",
     "GITHUB_WEBHOOK_SECRET",
     "TOKEN_ENCRYPTION_KEY",
+    "GOOGLE_CLIENT_SECRET",
 ]
 
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in [*SECRET_VARS, "AHOY_ENV", "APP_ORIGIN"]:
+    for name in [*SECRET_VARS, "GOOGLE_CLIENT_ID", "AHOY_ENV", "APP_ORIGIN"]:
         monkeypatch.delenv(name, raising=False)
 
 
@@ -62,6 +64,55 @@ def test_github_mock_refused_in_prod() -> None:
     s = make(ahoy_env="prod", app_origin="https://x.example")
     with pytest.raises(ConfigError, match="dev or test"):
         s.validate_for("mock", "mock")
+
+
+@pytest.mark.parametrize(
+    "google_values",
+    [
+        {"google_client_id": "client-id"},
+        {"google_client_secret": "client-secret"},
+        {"google_client_id": "", "google_client_secret": "client-secret"},
+        {"google_client_id": "client-id", "google_client_secret": ""},
+    ],
+)
+def test_partial_google_config_refused_in_prod(google_values: dict[str, str]) -> None:
+    settings = make(ahoy_env="prod", app_origin="https://x.example", **google_values)
+    with pytest.raises(ConfigError, match="GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET"):
+        settings.validate_for("mock", "mock")
+
+
+def test_google_mock_refused_in_prod_before_other_config_checks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("AHOY_ENV", "prod")
+    monkeypatch.setenv("APP_ORIGIN", "https://x.example")
+    assert cli.main(["serve", "--provider", "mock", "--github", "mock", "--google", "mock"]) != 0
+    assert "--google mock" in capsys.readouterr().err
+
+
+def test_mock_google_refuses_unsafe_environment_even_with_dev_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AHOY_ENV", "prod")
+    with pytest.raises(RuntimeError, match="dev or test"):
+        MockGoogle(ahoy_env="test", client_id="mock-client")
+
+
+def test_google_disabled_routes_and_provider_probe(
+    tmp_path: Path,
+) -> None:
+    settings = make(doc_store_dir=str(tmp_path / "doc-store"))
+    client = TestClient(create_app(settings, "mock", "mock"))
+
+    for path in ("/auth/google/login", "/auth/google/callback?code=unused&state=unused"):
+        response = client.get(path)
+        assert response.status_code == 404
+        assert "set-cookie" not in response.headers
+
+    providers = client.get("/auth/providers")
+    assert providers.status_code == 200
+    assert providers.json() == {"github": True, "google": False}
+    assert providers.headers["cache-control"] == "max-age=300"
 
 
 def test_cli_refuses_github_mock_in_prod(

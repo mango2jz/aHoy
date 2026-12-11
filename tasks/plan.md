@@ -1,7 +1,7 @@
 # Implementation Plan: aHoy MVP
 
-Spec: [../SPEC.md](../SPEC.md) (v6.1, approved 2026-12-02: hosted, GitHub sign-in, authorization, GitHub repos and documents, sandbox, Postgres, known-knowns intake)
-Task details and checkboxes: one plan file per capability, matching the spec slices: [platform.md](platform.md) · [auth.md](auth.md) · [github.md](github.md) · [sandbox.md](sandbox.md) · [harness.md](harness.md) · [steering.md](steering.md) · [sources.md](sources.md) · [claims.md](claims.md). The former `todo.md` was split into them on 2026-12-02; task IDs did not change.
+Spec: [../SPEC.md](../SPEC.md) (v6.3, approved 2026-12-10: Google sign-in and confirmed account linking)
+Task details and checkboxes: one plan file per capability, matching the spec slices: [platform.md](platform.md) · [auth.md](auth.md) · [github.md](github.md) · [sandbox.md](sandbox.md) · [harness.md](harness.md) · [steering.md](steering.md) · [sources.md](sources.md) · [claims.md](claims.md) · [identity.md](identity.md). The former `todo.md` was split into them on 2026-12-02; task IDs did not change.
 
 > **History.** Rewritten 2026-11-24 for SPEC v5 (no task had started). Revised the same day after an architect review ("sound with fixes") and a critic review ("reject", fixable): steps table, DB roles, fixture and CI moved to Phase 1, oversized tasks split, private-repo notice moved before the first real run, dev-origin and mock sign-in rules, E2E infrastructure. A second critic pass ("approve with changes") then fixed task ordering (T35 before T20, E2E setup in its own task T38), added T37 for the domain models, and fixed DB grants, CI bootstrap and Auto-mode writes. Task IDs T1–T18 keep their v4 meaning where the work still exists; T19–T38 are new.
 >
@@ -11,7 +11,7 @@ Task details and checkboxes: one plan file per capability, matching the spec sli
 
 ## Overview
 
-aHoy is a hosted web app. A Python (FastAPI) backend holds the whole agent harness plus authentication, authorization and the GitHub integration. A React + TypeScript frontend draws a branching graph of knowledge nodes and a hold-to-steer wheel. Users sign in with GitHub through a GitHub App, open a repo the App is installed on, pinned to a commit, and Gemini explores and explains it. Shell commands run in a per-step sandbox container. Sessions are private to their owner and can be shared view-only.
+aHoy is a hosted web app. A Python (FastAPI) backend holds the whole agent harness plus authentication, authorization and the GitHub integration. A React + TypeScript frontend draws a branching graph of knowledge nodes and a hold-to-steer wheel. Users sign in with GitHub or Google. They can open a document or use GitHub to open a repo the App is installed on. Gemini explores and explains the pinned source. Shell commands run in a per-step sandbox container. Sessions are private to their owner and can be shared view-only.
 
 We build it as **vertical slices**:
 
@@ -307,6 +307,25 @@ Phase 8 (T39–T58) built and reviewed 2026-12-08, uncommitted. Remaining human 
 - [ ] **Gemini doc refs:** ≥90% of real Gemini doc refs are valid and ≥8 of 10 document facts are recalled (success criterion 19, by hand)
 - [ ] **Explore… directions:** on the repo eval fixture with real Gemini, ≥90% of waypoints carry 2–5 directions with labels ≤5 words and none duplicating a fixed verb (success criterion 21); by hand, they read as useful next questions, not filler
 - [ ] Human review before any further scope
+
+### Phase 9: v6.3: Sign in with Google
+
+- T59 Spec and docs → [identity.md](identity.md)
+- T60 Identity schema and its consumers → [identity.md](identity.md)
+- T61 GitHub token gating and status → [identity.md](identity.md)
+- T62 Google OIDC → [identity.md](identity.md)
+- T63 Account linking and reconnect → [identity.md](identity.md)
+- T64 Frontend and E2E → [identity.md](identity.md)
+
+Phase 9 built and reviewed 2026-12-10, Checkpoint I pending. The user waived the Checkpoint H prerequisite for T60 on 2026-12-10. Checkpoint H stays open.
+
+#### Checkpoint I
+
+- [ ] CI green, including backend and frontend suites, generated types, E2E and the secret scan on fresh artifacts. — local: pass (2026-12-10)
+- [ ] Sign in with a real Google OAuth client from a dev project.
+- [ ] Link both ways with the real GitHub App. Revoke the grant and reconnect. When a first-time connect also installs the App, verify the return to Settings and the second Connect click.
+- [ ] Compare at 1440 × 900 with `start.html` and `settings.html`. Check every new focus ring with the keyboard and verify the Google button exception in DESIGN.md. — local: pass (2026-12-10)
+- [ ] Readability review.
 
 ## Parallelization
 

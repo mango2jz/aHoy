@@ -8,7 +8,7 @@ test.describe.serial('Phase 6: account deletion', () => {
     const login = ((await (await page.request.get('/api/me')).json()) as { login: string }).login
     await page.goto('/settings')
     await page.getByRole('heading', { name: 'Delete my account' }).scrollIntoViewIfNeeded()
-    const input = page.getByLabel(new RegExp(`Type ${login} to confirm`))
+    const input = page.getByLabel(`Type ${login} to confirm`, { exact: true })
     const btn = page.getByRole('button', { name: 'Delete account' })
     await expect(btn).toBeDisabled()
     await input.fill('not-' + login)

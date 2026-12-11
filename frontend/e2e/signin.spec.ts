@@ -5,7 +5,7 @@ test('sign in, create a private-repo session, see Overview, sign out', async ({ 
   await page.goto('/')
   await expect(page).toHaveURL(/\/signin$/)
   await expect(page.getByRole('button', { name: 'Sign in with GitHub' })).toBeVisible()
-  await expect(page.getByText('sends it to Google Gemini', { exact: false })).toBeVisible()
+  await expect(page.getByText('sends context to Google Gemini', { exact: false })).toBeVisible()
 
   // 2. Mock sign-in, then home.
   await signIn(page, 'alice')

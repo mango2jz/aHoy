@@ -91,44 +91,58 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
 
 export function SessionList({
   sessions,
+  reconnectGithub = false,
   onOpen,
 }: {
-  sessions: SessionOut[]
+  sessions: SessionOut[] | null
+  reconnectGithub?: boolean
   onOpen: (id: string) => void
 }): ReactElement {
-  if (sessions.length === 0)
-    return <p className="quiet">No sessions yet. Start one with New session.</p>
   return (
-    <ul className="sessions">
-      {sessions.map((s) => (
-        <li key={s.id}>
-          <button type="button" className="session-row" onClick={() => onOpen(s.id)}>
-            <span className="repo">
-              <svg
-                className="ic"
-                viewBox="0 0 16 16"
-                role="img"
-                aria-label={SOURCE_LABEL[s.source_kind]}
-              >
-                <path d={SOURCE_ICON[s.source_kind]} />
-              </svg>{' '}
-              <SessionName s={s} />
-            </span>
-            <span className="ref num">{s.ref}</span>
-            {s.commit_sha ? <code>{s.commit_sha.slice(0, 7)}</code> : null}
-            <span className={`status status-${s.status}`}>
-              {s.status}
-              {s.status === 'failed' && s.status_reason
-                ? `: ${preparationReason(s.status_reason)}`
-                : ''}
-            </span>
-            <time className="num" dateTime={s.created_at}>
-              {relativeTime(s.created_at)}
-            </time>
-            {s.shared && <span className="tag">Shared</span>}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      {reconnectGithub && (
+        <p className="help">
+          <a className="link" href="/settings?connect=github">
+            Reconnect GitHub to see your repo sessions.
+          </a>
+        </p>
+      )}
+      {sessions?.length === 0 && (
+        <p className="quiet">No sessions yet. Start one with New session.</p>
+      )}
+      {sessions && sessions.length > 0 && (
+        <ul className="sessions">
+          {sessions.map((s) => (
+            <li key={s.id}>
+              <button type="button" className="session-row" onClick={() => onOpen(s.id)}>
+                <span className="repo">
+                  <svg
+                    className="ic"
+                    viewBox="0 0 16 16"
+                    role="img"
+                    aria-label={SOURCE_LABEL[s.source_kind]}
+                  >
+                    <path d={SOURCE_ICON[s.source_kind]} />
+                  </svg>{' '}
+                  <SessionName s={s} />
+                </span>
+                <span className="ref num">{s.ref}</span>
+                {s.commit_sha ? <code>{s.commit_sha.slice(0, 7)}</code> : null}
+                <span className={`status status-${s.status}`}>
+                  {s.status}
+                  {s.status === 'failed' && s.status_reason
+                    ? `: ${preparationReason(s.status_reason)}`
+                    : ''}
+                </span>
+                <time className="num" dateTime={s.created_at}>
+                  {relativeTime(s.created_at)}
+                </time>
+                {s.shared && <span className="tag">Shared</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   )
 }

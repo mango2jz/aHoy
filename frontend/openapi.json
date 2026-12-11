@@ -26,6 +26,37 @@
         "title": "AddedClaimIn",
         "type": "object"
       },
+      "AuthProviders": {
+        "properties": {
+          "github": {
+            "default": true,
+            "title": "Github",
+            "type": "boolean"
+          },
+          "google": {
+            "title": "Google",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "google"
+        ],
+        "title": "AuthProviders",
+        "type": "object"
+      },
+      "AuthorizeURL": {
+        "properties": {
+          "authorize_url": {
+            "title": "Authorize Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorize_url"
+        ],
+        "title": "AuthorizeURL",
+        "type": "object"
+      },
       "Blocked": {
         "properties": {
           "command": {
@@ -1135,8 +1166,39 @@
       "Me": {
         "properties": {
           "avatar_url": {
-            "title": "Avatar Url",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "github": {
+            "enum": [
+              "linked",
+              "reconnect",
+              "none"
+            ],
+            "title": "Github",
             "type": "string"
+          },
+          "google": {
+            "title": "Google",
+            "type": "boolean"
+          },
+          "google_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Email"
           },
           "id": {
             "format": "uuid",
@@ -1159,6 +1221,9 @@
           "id",
           "login",
           "avatar_url",
+          "google_email",
+          "github",
+          "google",
           "private_repo_notice_ack",
           "quota"
         ],
@@ -1215,6 +1280,24 @@
           "text"
         ],
         "title": "Paragraph",
+        "type": "object"
+      },
+      "PendingLink": {
+        "properties": {
+          "display": {
+            "title": "Display",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "display"
+        ],
+        "title": "PendingLink",
         "type": "object"
       },
       "QueuedEvent": {
@@ -1486,6 +1569,15 @@
       },
       "ReposOut": {
         "properties": {
+          "github": {
+            "enum": [
+              "linked",
+              "reconnect",
+              "none"
+            ],
+            "title": "Github",
+            "type": "string"
+          },
           "install_url": {
             "title": "Install Url",
             "type": "string"
@@ -1499,6 +1591,7 @@
           }
         },
         "required": [
+          "github",
           "repos",
           "install_url"
         ],
@@ -1561,6 +1654,10 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "is_owner": {
+            "title": "Is Owner",
+            "type": "boolean"
           },
           "nodes": {
             "items": {
@@ -1664,6 +1761,7 @@
           "shared",
           "created_at",
           "owner",
+          "is_owner",
           "doc_title",
           "doc_host",
           "doc_file_name",
@@ -1728,6 +1826,10 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "is_owner": {
+            "title": "Is Owner",
+            "type": "boolean"
           },
           "owner": {
             "title": "Owner",
@@ -1817,6 +1919,7 @@
           "shared",
           "created_at",
           "owner",
+          "is_owner",
           "doc_title",
           "doc_host",
           "doc_file_name"
@@ -3492,6 +3595,24 @@
         "summary": "Callback"
       }
     },
+    "/auth/github/link": {
+      "post": {
+        "operationId": "start_github_link_auth_github_link_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizeURL"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start Github Link"
+      }
+    },
     "/auth/github/login": {
       "get": {
         "operationId": "login_auth_github_login_get",
@@ -3508,6 +3629,145 @@
         "summary": "Login"
       }
     },
+    "/auth/google/callback": {
+      "get": {
+        "operationId": "callback_auth_google_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Callback"
+      }
+    },
+    "/auth/google/link": {
+      "post": {
+        "operationId": "start_google_link_auth_google_link_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizeURL"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start Google Link"
+      }
+    },
+    "/auth/google/login": {
+      "get": {
+        "operationId": "login_auth_google_login_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Login"
+      }
+    },
+    "/auth/link/cancel": {
+      "post": {
+        "operationId": "cancel_auth_link_cancel_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Cancel"
+      }
+    },
+    "/auth/link/confirm": {
+      "post": {
+        "operationId": "confirm_auth_link_confirm_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Confirm"
+      }
+    },
+    "/auth/link/pending": {
+      "get": {
+        "operationId": "pending_auth_link_pending_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingLink"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pending"
+      }
+    },
     "/auth/logout": {
       "post": {
         "operationId": "logout_auth_logout_post",
@@ -3517,6 +3777,65 @@
           }
         },
         "summary": "Logout"
+      }
+    },
+    "/auth/mock/authorize": {
+      "get": {
+        "description": "Play the provider authorize page while exercising the real callback.",
+        "operationId": "mock_authorize_auth_mock_authorize_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "User",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "State",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mock Authorize"
       }
     },
     "/auth/mock/login": {
@@ -3530,6 +3849,16 @@
             "schema": {
               "default": "",
               "title": "User",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "default": "github",
+              "title": "Provider",
               "type": "string"
             }
           }
@@ -3555,6 +3884,24 @@
           }
         },
         "summary": "Mock Login"
+      }
+    },
+    "/auth/providers": {
+      "get": {
+        "operationId": "providers_auth_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthProviders"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Providers"
       }
     }
   }

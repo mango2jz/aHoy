@@ -25,6 +25,7 @@ from ahoy.harness.schemas import (
     User,
     Waypoint,
 )
+from ahoy.store import auth as auth_store
 from ahoy.store import repo
 from ahoy.store.db import make_engine, make_sessionmaker
 from ahoy.store.models import (
@@ -128,6 +129,70 @@ async def with_root(db: AsyncSession, make_user: MakeUser) -> tuple[Session, Gra
 async def db_now(db: AsyncSession) -> datetime:
     value: datetime = (await db.execute(text("SELECT clock_timestamp()"))).scalar_one()
     return value
+
+
+async def test_google_user_upsert_and_lookup(db: AsyncSession) -> None:
+    first = await auth_store.upsert_google_user(
+        db, "google-subject", "first@example.test", default_model="m1"
+    )
+    assert (first.github_id, first.github_login, first.avatar_url) == (None, None, None)
+    assert first.handle == "first@example.test"
+    assert await auth_store.user_by_google_sub(db, "google-subject") == first
+
+    refreshed = await auth_store.upsert_google_user(
+        db, "google-subject", "second@example.test", default_model="m2"
+    )
+    assert refreshed.id == first.id
+    assert refreshed.google_email == "second@example.test"
+    assert refreshed.settings == first.settings
+
+
+async def test_link_identity_is_set_once_and_leaves_transaction_open(db: AsyncSession) -> None:
+    user_id = uuid4()
+    await db.execute(
+        text(
+            "INSERT INTO users (id, google_sub, google_email, settings)"
+            " VALUES (:id, :sub, :email, '{}'::jsonb)"
+        ),
+        {"id": user_id, "sub": "google-before", "email": "before@example.test"},
+    )
+    transaction = db.get_transaction()
+    await auth_store.link_identity(
+        db, user_id, "github", "567890", "linked-github", "https://avatar.test/u"
+    )
+
+    assert db.get_transaction() is transaction
+    row = (
+        await db.execute(
+            text("SELECT github_id, github_login FROM users WHERE id=:id"), {"id": user_id}
+        )
+    ).one()
+    assert (row.github_id, row.github_login) == (567890, "linked-github")
+    with pytest.raises(auth_store.LinkConflict):
+        await auth_store.link_identity(db, user_id, "github", "2", "other", None)
+
+
+async def test_link_identity_maps_unique_conflict_and_keeps_session_usable(
+    db: AsyncSession,
+) -> None:
+    first = await auth_store.upsert_google_user(
+        db, "first-subject", "first@example.test", default_model="m"
+    )
+    second = await auth_store.upsert_google_user(
+        db, "second-subject", "second@example.test", default_model="m"
+    )
+    await db.execute(
+        text(
+            "INSERT INTO users (github_id, github_login, avatar_url, settings)"
+            " VALUES (567890, 'already-linked', '', '{}'::jsonb)"
+        )
+    )
+
+    with pytest.raises(auth_store.AccountInUse):
+        await auth_store.link_identity(db, second.id, "github", "567890", "another-login", None)
+
+    assert await auth_store.user_by_google_sub(db, "first-subject") == first
+    assert await auth_store.user_by_google_sub(db, "second-subject") == second
 
 
 # --- field-set parity ----------------------------------------------------------------

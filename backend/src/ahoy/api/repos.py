@@ -9,13 +9,14 @@ Suspended installations are skipped (they cannot mint tokens). GitHub errors (ra
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ahoy.auth.deps import CurrentUser, user_token
-from ahoy.auth.sessions import DB, Auth, AuthState, clear_session_cookie_header
+from ahoy.auth.deps import CurrentUser, github_token
+from ahoy.auth.sessions import DB, Auth, AuthState
 from ahoy.github.http import GitHubError
 from ahoy.github.user_client import GitHubUser
 from ahoy.harness.schemas import User
@@ -35,6 +36,7 @@ class RepoOut(BaseModel):
 
 
 class ReposOut(BaseModel):
+    github: Literal["linked", "reconnect", "none"]
     repos: list[RepoOut]
     install_url: str
 
@@ -74,21 +76,16 @@ class RepoListCache:
         """Forget every listing (installation webhooks: who sees what may have changed)."""
         self._entries.clear()
 
-    async def repos(self, auth: AuthState, db: AsyncSession, user: User) -> list[RepoOut]:
-        """The user's repos. Raises 503 when GitHub cannot answer, 401 like `user_token`."""
+    async def repos(self, auth: AuthState, db: AsyncSession, user: User) -> list[RepoOut] | None:
+        """The user's repos. Raises 503 when GitHub cannot answer, 401 for GitHub-only users."""
+        if auth.access is not None:
+            auth.access.register_user_invalidation(self.invalidate_user)
+        token = await github_token(auth, db, user)
+        if token is None:
+            return None
         hit = self._entries.get(user.id)
         if hit is not None and hit.expires_at > self.clock():
             return list(hit.repos)
-        try:
-            token = await user_token(auth, db, user)
-        except HTTPException as exc:
-            if exc.status_code == 401:
-                # The user's sessions just ended (refresh refused): clear the cookie too.
-                exc.headers = {
-                    **(exc.headers or {}),
-                    "set-cookie": clear_session_cookie_header(auth.settings),
-                }
-            raise
         try:
             found: list[RepoOut] = []
             for inst in await self.github.list_installations(token):
@@ -125,4 +122,10 @@ def install_url(auth: AuthState) -> str:
 @router.get("/repos")
 async def list_repos(request: Request, user: CurrentUser, auth: Auth, db: DB) -> ReposOut:
     repos = await repo_list(request).repos(auth, db, user)
-    return ReposOut(repos=repos, install_url=install_url(auth))
+    if repos is None:
+        return ReposOut(
+            github="reconnect" if user.github_id is not None else "none",
+            repos=[],
+            install_url=install_url(auth),
+        )
+    return ReposOut(github="linked", repos=repos, install_url=install_url(auth))

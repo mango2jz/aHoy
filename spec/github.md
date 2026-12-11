@@ -38,7 +38,7 @@ Decisions: D15 · Plan: [tasks/github.md](../tasks/github.md) · Often read with
 **Webhooks** (`POST /webhooks/github`):
 - Verify `X-Hub-Signature-256` (HMAC-SHA256 over the raw body with `GITHUB_WEBHOOK_SECRET`, constant-time compare) before parsing. Reject with 401 otherwise. Deduplicate by `X-GitHub-Delivery`.
 - `installation.deleted` / `installation.suspend`: drop all cached access results for that installation and for the listed repos. `installation_repositories.removed`: drop them for the removed repos. Any `installation` or `installation_repositories` event also clears the 60 s repo listings. A delivery is recorded in the same transaction as its database effects, so a failed delivery is processed again on redelivery.
-- `github_app_authorization.revoked`: delete that user's stored tokens and all their `auth_sessions`, and drop their cached access results.
+- `github_app_authorization.revoked`: delete that user’s stored GitHub tokens and invalidate both the repo access and repo list caches. End all login sessions for GitHub-only users. Linked users keep their aHoy sessions through Google.
 - Webhooks only make revocation faster. Correctness never depends on them, because `authorize` re-checks with GitHub at least every 5 minutes.
 
 **Rate limits:** all GitHub calls go through one client that honours `X-RateLimit-Remaining` / `Retry-After` and backs off. Repo listing and access checks are cached as above.

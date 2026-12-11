@@ -341,3 +341,71 @@ Shipped (`.omc/plans/canvas-knowledge-only.md`): the canvas draws only the root,
 - Re-check T13/T24 for references to steering from error nodes.
 - Pre-existing: `--provider mock` is available outside dev/test. Separate reads can briefly leave `StepOut.error` as `None`.
 - Canvas captions can overlap a vertical parent edge.
+
+## Phase 9 (v6.3: Google sign-in and account linking). Built and reviewed 2026-12-10 (Checkpoint I pending)
+
+Done and reviewed: T59–T64 (plan `.omc/plans/phase9.md`, rows 9.1–9.7).
+
+Built:
+- **9.1 / T59 spec and docs.** v6.3 auth, revocation and platform contracts, Google config, and sign-in and Settings sketches with the official Google mark exception.
+- **9.2 / T60 schema.** Migration 0004, set-once provider identities, nullable GitHub identity, handles and owner-safe API labels.
+- **9.3 / T61 token gating.** GitHub status `none` / `linked` / `reconnect`, repo access gating and account deletion coverage.
+- **9.4 / T62 Google OIDC.** Sign-in, verified claims, PKCE and nonce checks, mock Google and Google-only authorization coverage.
+- **9.5 / T63 linking.** Confirmed linking both ways, conflict handling, session rotation and GitHub reconnect.
+- **9.6 / T64 frontend and E2E.** Google button, linked account controls and reconnect notices, source availability, generated API types and identity E2E.
+- **9.7 integrated gate.** Backend and frontend checks, E2E, fresh-artifact secret scan and browser review with responsive fixes.
+
+Test counts (local, 2026-12-10): backend pytest 2160 passed. One secret-scan test depends on E2E artifacts. After E2E, `AHOY_REQUIRE_SCAN=1 AHOY_REQUIRE_DB=1 uv run pytest -q tests/test_secret_scan.py` passed all 19. Ruff, format, mypy and Alembic check clean. Frontend 289 unit tests, typecheck, lint and `gen:types:check` passed. E2E 47/47 including `e2e/identity.spec.ts`. Browser review passed 61 screen × viewport checks at widths 1440/1024/768/390 against `design/sketch/start.html` and `design/sketch/settings.html`.
+
+### Decisions and deviations
+
+- **Gate 0.** Checkpoint H was unsigned. The user waived Gate 0 on 2026-12-10. Checkpoint H stays open.
+- **C1.** Concurrent requests without usable GitHub tokens both get 401 for a GitHub-only user regardless of the session DELETE count. A user who just linked Google stays signed in. C10 supplies the locking mechanism.
+- **C2.** Link confirmation commits the set-once identity update and GitHub token save together, rolls back on token-save failure and rotates the session cookie after commit.
+- **C3.** Missing or empty Google `sub` or `email` returns 400 without a user row or cookie.
+- **C4.** Link tests cover both directions, including `account_in_use` for an occupied Google identity.
+- **C5.** Dev/test mock authorize redirects through the real callback, pending-link and confirm flow. Mock GitHub user `dave` gets one installation with one fixture repo.
+- **C6.** E2E `makeSecrets()` supplies a Google client secret canary and a test client ID, enabling Google and exercising the fresh-artifact scan.
+- **C7.** Updated the SPEC sign-in boundary and story index, the GitHub revocation split and both Google variables in `.env.example`.
+- **C8.** Without GitHub, new sessions start on Link. The disabled Repo tab is unfocusable and arrow navigation skips it.
+- **C9.** The seeded migration test preserves data and revision when downgrade is refused with a Google-only user present. After deletion it verifies restored grants and NOT NULL, then upgrades again.
+- **C10.** Token gating and link confirmation lock the same user row. Gating decides and deletes sessions for GitHub-only users in one transaction before returning 401. Tests cover both commit orders.
+- **C11.** Account deletion skips grant revocation when no tokens exist and tests full purge for Google-only and linked users.
+- **C12.** `get_me` uses `user.handle` for `login` and permits a null avatar URL. GitHub status fields landed in 9.3.
+- **C13.** 9.3 verifies an empty repo list with `github:"none"` and 409 on repo creation. 9.4 sweeps Google-only `carol` against shared public repo 7002 and the existing private fixture.
+- **C14.** 9.4–9.5 report stale-artifact canary failures. 9.6 generates fresh E2E artifacts and 9.7 requires the scan against them.
+- **C15.** Mock authorize codes bind GitHub and Google to S256 PKCE and Google to its nonce. Callback tests reject a wrong verifier or nonce.
+- **C16.** The reconnect notice appears in Settings and on the Home session list.
+- **C17.** 9.6 owns `frontend/openapi.json` and `frontend/src/api/schema.d.ts`. `gen:types:check` is required from 9.6 onward.
+- **Token CAS.** Refresh saves and token deletes are guarded by `refresh_token_nonce`. A CAS miss re-reads the current row.
+- **Pending link.** Missing, unknown or expired entries return 400. A foreign read returns 404, and a foreign confirm returns 400 and preserves the entry.
+- **`/api/me`.** `google_email` is self-only. The danger-zone label names the exact handle.
+- **9.7 UI fixes.** Initials-only avatars match CSP `img-src 'self' data:`. New session stays disabled until `/api/me` resolves. Settings reflows below 1100 px and again at ≤768 px (DESIGN.md "Narrow Settings"). The new-session dialog fits at 390 px, long repo names wrap and initial dialog focus skips disabled controls.
+
+### Codex threads
+
+| Row | Codex thread |
+|---|---|
+| 9.1 spec/docs | `01a25ecc-113a-78e0-9fbb-dd15606354d2` |
+| 9.2 schema | `01a25ed5-2bd2-72b0-bdee-2dcf47c877fd` |
+| 9.3 token gating | `01a25ee3-5baf-72e1-9d72-aee2691b3e86` |
+| 9.4 Google OIDC | `01a25f01-2590-7c40-8037-8233ccab3ce2` |
+| 9.5 linking | `01a25f17-fcef-76d3-8b3b-4dc2564d794c` |
+| 9.6 frontend/E2E | `01a25f2d-b4ca-74f0-85d8-07cb9c41f7a5` |
+| 9.7 integrated gate | Codex sol run complete (thread ID unrecorded) |
+| 9.7 UI fix | `01a25f52-2b7d-7da1-9920-3b34d386ea3b` |
+| 9.8 close | `01a25f5e-a1bf-78d0-86e0-50c537c510e4` |
+
+### Follow-ups (Checkpoint I, in `tasks/plan.md`)
+
+- The `deps.py` CAS-miss re-read can accept a token inside `REFRESH_MARGIN` (low).
+- A CAS miss with no usable row skips `_discard_tokens` and cache invalidation (low, pre-existing).
+- `test_sse_guard_closes_when_access_fails_at_next_recheck` appeared flaky once.
+- CSP blocks remote avatars, including GitHub's (pre-existing). Initials work.
+- Switching between Link and Upload triggers a React controlled-input warning (pre-existing).
+- `github_oauth` imports the private `_sqlstate` helper (cosmetic).
+- Commit `72d8e5f` tracked six dev files in `backend/.doc-store/`. Lifespan tests use the default store, where the sweeper deletes or creates files. Untracking and ignoring the store and switching tests to a temporary store need a user decision. Moving three files was proposed and remains unauthorized.
+- An unidentified frontend unit test failed once in four runs.
+- The existing non-identity Settings layouts and new-session dialog had no narrow sketch. Their responsive rules were derived from DESIGN.md.
+- Dialog focus has no test for skipping a disabled first control.
+- Old dev processes on port 4338 were observed and predate this phase.

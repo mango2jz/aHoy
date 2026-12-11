@@ -499,15 +499,6 @@ kbd {
   display: grid;
   grid-template-rows: var(--h-top-bar) 1fr;
 }
-.signin {
-  display: grid;
-  gap: var(--sp-lg);
-  align-content: start;
-  width: min(30rem, 100%);
-  margin: 0 auto;
-  padding: 72px var(--sp-xl) var(--sp-xxl);
-}
-.signin h1,
 .toolbar h1,
 .newpanel h2,
 .panel h1 {
@@ -518,7 +509,6 @@ kbd {
   letter-spacing: var(--ls-headline);
   text-wrap: balance;
 }
-.signin p,
 .intro {
   margin: 0;
   font-size: var(--fs-body-list);
@@ -656,7 +646,7 @@ kbd {
 }
 .repo-row {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: var(--sp-md);
   align-items: baseline;
   width: 100%;
@@ -665,6 +655,9 @@ kbd {
   background: none;
   text-align: left;
   color: var(--ink);
+}
+.repo-row code {
+  overflow-wrap: anywhere;
 }
 .repo-row:hover code {
   text-decoration: underline;
@@ -703,6 +696,27 @@ kbd {
 .notice p {
   margin: 0;
   flex: 1 0 100%;
+}
+
+@media (max-width: 768px) {
+  .home-split.open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home-split.open .home {
+    margin-inline: auto;
+  }
+  .home-split > .newpanel {
+    width: min(var(--w-newpanel), 100% - 2 * var(--sp-sm));
+    margin-inline: auto;
+    overflow-wrap: anywhere;
+  }
+  .home-split .newpanel :is(.source-tabs, .actions) {
+    flex-wrap: wrap;
+  }
+  .home-split .newpanel input {
+    min-width: 0;
+    max-width: 100%;
+  }
 }
 
 /* markdown: inline code, links */
@@ -1464,6 +1478,12 @@ pre.tool-output {
   display: grid;
   grid-template-columns: var(--w-settings-nav) var(--w-settings-sheet) minmax(0, 1fr);
 }
+.identity-layout {
+  grid-template-columns:
+    clamp(0px, 100% - var(--w-settings-sheet), var(--w-settings-nav))
+    minmax(0, var(--w-settings-sheet))
+    minmax(0, 1fr);
+}
 .snav,
 .margin {
   align-self: start;
@@ -1592,6 +1612,32 @@ pre.tool-output {
 .addrow .select {
   max-width: 200px;
 }
+.identity-sheet .addrow {
+  flex-wrap: wrap;
+}
+.identity-sheet h1,
+.identity-sheet .addrow > span {
+  overflow-wrap: anywhere;
+}
+.identity-sheet .addrow + .addrow {
+  margin-top: var(--sp-sm);
+}
+.sign-in-actions {
+  align-items: stretch;
+}
+.sign-in-actions .btn {
+  height: auto;
+}
+.google-sign-in {
+  display: inline-flex;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--r-xs);
+}
+.google-sign-in img {
+  display: block;
+}
 details.flags {
   font-size: 13px;
   color: var(--ink-2);
@@ -1669,6 +1715,65 @@ details.flags code {
 }
 .settings-screen {
   background: var(--chart);
+}
+
+@media (max-width: 1099px) {
+  .settings {
+    grid-template-columns: var(--w-settings-nav) minmax(0, 1fr);
+  }
+  .settings > .margin {
+    grid-column: 2;
+    position: static;
+    padding: var(--sp-xl) var(--sp-xxl);
+  }
+  .settings > .sheet {
+    overflow-wrap: anywhere;
+  }
+  .settings .addrow,
+  .settings .lost li {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 768px) {
+  .settings-screen > .top {
+    gap: var(--sp-sm);
+    padding-inline: var(--sp-lg);
+  }
+  .settings-screen .top .crumb {
+    padding-left: var(--sp-sm);
+  }
+  .settings-screen .top .model {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .identity-layout > div:empty {
+    display: none;
+  }
+  .settings > .snav {
+    position: static;
+    padding: var(--sp-md) var(--sp-lg);
+  }
+  .snav ul {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--sp-lg);
+  }
+  .settings > .sheet {
+    padding: var(--sp-xl) var(--sp-lg);
+  }
+  .settings > .margin {
+    grid-column: 1;
+    padding-inline: var(--sp-lg);
+  }
+  .settings .allow {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-flow: row;
+  }
 }
 
 /* blocked badge (DESIGN.md: slate outline, slash glyph, "N blocked") */

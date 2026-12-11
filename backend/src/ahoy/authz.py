@@ -49,8 +49,8 @@ from fastapi import HTTPException, Request
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ahoy.auth.deps import user_token
-from ahoy.auth.sessions import AuthState, clear_session_cookie_header, get_auth
+from ahoy.auth.deps import github_token
+from ahoy.auth.sessions import AuthState, get_auth
 from ahoy.github.app_client import GitHubApp
 from ahoy.github.http import GitHubError
 from ahoy.github.user_client import GitHubUser
@@ -105,6 +105,11 @@ class AccessCache:
         self._seq = itertools.count()
         self._pending: dict[AccessKey, int] = {}  # running checks (normal and fresh) per key
         self._stamp: dict[AccessKey, int] = {}  # newest store/invalidation, keys in _pending
+        self._user_invalidation_callbacks: list[Callable[[UUID], None]] = []
+
+    def register_user_invalidation(self, callback: Callable[[UUID], None]) -> None:
+        if callback not in self._user_invalidation_callbacks:
+            self._user_invalidation_callbacks.append(callback)
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -193,6 +198,8 @@ class AccessCache:
     def invalidate_user(self, user_id: UUID) -> None:
         """Forget every answer for this user."""
         self._drop(lambda key: key[0] == user_id)
+        for callback in self._user_invalidation_callbacks:
+            callback(user_id)
 
     def invalidate_installation(self, installation_id: int) -> None:
         """Forget every answer through this installation (any user, any repo)."""
@@ -239,17 +246,9 @@ async def check_repo_access(
         hit = cache.cached(key)
         if hit is not None:
             return hit
-    try:
-        token = await user_token(auth, db, user)
-    except HTTPException as exc:
-        if exc.status_code == 401:
-            # The user's sessions just ended (refresh refused): clear the cookie too, as
-            # current_user does.
-            exc.headers = {
-                **(exc.headers or {}),
-                "set-cookie": clear_session_cookie_header(auth.settings),
-            }
-        raise
+    token = await github_token(auth, db, user)
+    if token is None:
+        return False
     try:
         return await cache.check(key, token, fresh=fresh)
     except GitHubError:

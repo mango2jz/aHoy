@@ -1,6 +1,6 @@
 # Spec slice: Platform — deployment, privacy, stack, commands, layout, style, cross-cutting tests
 
-Part of [SPEC.md](../SPEC.md) (v6.1). Read the core first; this slice holds what every phase shares: deployment notes, privacy and secrets, the tech stack, commands, project structure, code style, E2E and coverage.
+Part of [SPEC.md](../SPEC.md) (v6.3). Read the core first; this slice holds what every phase shares: deployment notes, privacy and secrets, the tech stack, commands, project structure, code style, E2E and coverage.
 Decisions: D2, D3, D4, D12, D17 · Plan: [tasks/platform.md](../tasks/platform.md) · Often read with: the slice of the feature you are building
 
 ## Deployment notes (from Architecture)
@@ -17,10 +17,11 @@ Decisions: D2, D3, D4, D12, D17 · Plan: [tasks/platform.md](../tasks/platform.m
 - **A Link URL is treated as a secret-bearing value:** never logged, never sent anywhere but the fetch itself and the owner's own API responses, never in model context.
 - **The fetcher is an SSRF surface.** Its rules ("Fetching a URL") are a Boundary, and changing them is Ask first.
 - **Parsers handle hostile files.** They run only in the `ahoy-extract` container (no network, nothing mounted but the one input file, no secrets, a wall-clock kill). Original files are never served to the browser.
-- Secrets live only in the host's secret store and the backend's environment: `GEMINI_API_KEY`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `AHOY_OWNER_PASSWORD`, `AHOY_APP_PASSWORD`. None are in the repo; `.env` is for local dev only and is gitignored.
-- Non-secret settings: `APP_ORIGIN`, `AHOY_ENV` (`dev` | `test` | `prod`), `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GEMINI_MODEL`, `ALLOWED_MODELS`, `TRUSTED_PROXY_IPS`, `REPO_CACHE_DIR`, `REPO_CACHE_MAX_GB`, `GIT_HISTORY_DEPTH`, `MAX_CONCURRENT_STEPS`, `USER_MAX_RUNNING_STEPS`, `USER_MAX_DAILY_STEPS`, `USER_MAX_SESSIONS`, `AHOY_SANDBOX_RUNTIME`, `RUNNER_SOCKET`, `DOC_STORE_DIR`, `DOC_MAX_BYTES`, `DOC_MAX_PAGES`, `DOC_MAX_CHARS`, `FETCH_TIMEOUT_S`, `EXTRACT_TIMEOUT_S`. `.env.example` lists every name, secret or not, with no values.
+- Secrets live only in the host's secret store and the backend's environment: `GEMINI_API_KEY`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `AHOY_OWNER_PASSWORD`, `AHOY_APP_PASSWORD`. None are in the repo; `.env` is for local dev only and is gitignored.
+- Non-secret settings: `APP_ORIGIN`, `AHOY_ENV` (`dev` | `test` | `prod`), `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GOOGLE_CLIENT_ID`, `GEMINI_MODEL`, `ALLOWED_MODELS`, `TRUSTED_PROXY_IPS`, `REPO_CACHE_DIR`, `REPO_CACHE_MAX_GB`, `GIT_HISTORY_DEPTH`, `MAX_CONCURRENT_STEPS`, `USER_MAX_RUNNING_STEPS`, `USER_MAX_DAILY_STEPS`, `USER_MAX_SESSIONS`, `AHOY_SANDBOX_RUNTIME`, `RUNNER_SOCKET`, `DOC_STORE_DIR`, `DOC_MAX_BYTES`, `DOC_MAX_PAGES`, `DOC_MAX_CHARS`, `FETCH_TIMEOUT_S`, `EXTRACT_TIMEOUT_S`. `.env.example` lists every name, secret or not, with no values.
+- **Google identity:** `google_email` is personal data. Only the owner sees it, for account display and account-delete confirmation. Account deletion removes it. Google tokens are discarded after verification and never stored.
 - Logs never contain cookies, tokens, keys, file contents or model prompts. Request logs record user id, route, status and latency.
-- **Data retention:** sessions, nodes, documents, claims and claim events are kept until the owner deletes them or the account. Repo snapshots are a cache and can be evicted at any time; documents are not (D23). Deleting an account removes every row tied to the user and revokes the GitHub grant with `DELETE /applications/{client_id}/grant`, refreshing the user token first if needed. Revocation is best-effort: if it fails, the local data is still deleted and the failure is logged (without the token).
+- **Data retention:** sessions, nodes, documents, claims and claim events are kept until the owner deletes them or the account. Repo snapshots are a cache and can be evicted at any time; documents are not (D23). Deleting an account removes every row tied to the user and revokes the GitHub grant with `DELETE /applications/{client_id}/grant`, refreshing the user token first if needed. Skip the grant revoke when the user has no GitHub tokens, including Google-only users. Revocation is best-effort: if it fails, the local data is still deleted and the failure is logged (without the token).
 
 ## Tech Stack
 
@@ -196,7 +197,7 @@ All `/api/*` rules from the core apply (cookie, `authorize`, CSRF).
 
 - **Backend integration tests (pytest, mock provider, `--github mock` / `respx`, real Postgres, `httpx.AsyncClient`):**
   - `ahoy_app` cannot `UPDATE` or `DELETE` a `graph_nodes` row; `purge_sessions` refuses another owner's session
-- **E2E (Playwright, backend with `--provider mock --github mock`):**
+- **E2E (Playwright, backend with `--provider mock --github mock --google mock`):**
   1. Sign in (mock), see an empty session list, pick the fixture repo, see the intake node, submit it, and see the Overview.
   2. Hold a node, pick a wedge, and see a child appear.
   3. Go back to the parent, steer again, and see a sibling (the first / second-a / second-b case).

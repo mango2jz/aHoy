@@ -18,6 +18,9 @@
   color: var(--ink);
   font-weight: 650;
 }
+.source-tabs button:disabled {
+  color: var(--ink-3);
+}
 .pdf-drop {
   border: 1px solid var(--rule);
   padding: var(--sp-lg);

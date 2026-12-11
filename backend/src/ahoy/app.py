@@ -14,10 +14,11 @@ from fastapi.responses import JSONResponse
 
 from ahoy.api import claims, coverage, document, events, files, intake, me, repos, sharing, steer
 from ahoy.api import sessions as api_sessions
-from ahoy.auth import crypto, github_oauth, mock_login, sessions
+from ahoy.auth import crypto, github_oauth, google_oidc, linking, mock_login, sessions
+from ahoy.auth.google_mock import MockGoogle
 from ahoy.auth.sessions import AuthState
 from ahoy.authz import AccessCache
-from ahoy.config import ConfigError, GithubName, ProviderName, Settings
+from ahoy.config import ConfigError, GithubName, GoogleName, ProviderName, Settings
 from ahoy.github.app_client import GitHubApp, HttpGitHubApp
 from ahoy.github.http import GitHubHTTP
 from ahoy.github.mock import MockGitHub
@@ -55,8 +56,13 @@ async def validation_error(_request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(detail)})
 
 
-def create_app(settings: Settings, provider_name: ProviderName, github_name: GithubName) -> FastAPI:
-    settings.validate_for(provider_name, github_name)
+def create_app(
+    settings: Settings,
+    provider_name: ProviderName,
+    github_name: GithubName,
+    google_name: GoogleName = "real",
+) -> FastAPI:
+    settings.validate_for(provider_name, github_name, google_name)
     model = "mock" if provider_name == "mock" else settings.gemini_model
 
     if settings.token_encryption_key is not None:
@@ -120,6 +126,20 @@ def create_app(settings: Settings, provider_name: ProviderName, github_name: Git
     app.ahoy_settings = settings  # CSRF, security headers, trusted proxies (security.py)
     app.state.github_user = github_user
     app.state.github_app = github_app
+    google_enabled = bool(
+        (settings.google_client_id or "").strip()
+        and settings.google_client_secret
+        and settings.google_client_secret.get_secret_value().strip()
+    )
+    if google_name == "mock":
+        app.state.google_oidc = MockGoogle(
+            ahoy_env=settings.ahoy_env,
+            client_id=settings.google_client_id or "mock-google-client",
+        )
+    elif google_enabled and settings.google_client_secret is not None:
+        app.state.google_oidc = google_oidc.GoogleOIDCClient(
+            settings.google_client_id or "", settings.google_client_secret
+        )
     auth = AuthState(
         settings=settings,
         key=token_key,
@@ -174,8 +194,13 @@ def create_app(settings: Settings, provider_name: ProviderName, github_name: Git
     app.include_router(sharing.router)
     app.include_router(events.router)
     app.include_router(github_oauth.router)
+    app.include_router(google_oidc.router)
+    app.include_router(linking.router)
     app.include_router(webhooks_router)
-    if github_name == "mock" and settings.ahoy_env in ("dev", "test"):
+    if (github_name == "mock" or google_name == "mock") and settings.ahoy_env in (
+        "dev",
+        "test",
+    ):
         app.include_router(mock_login.router)
     # The built UI, from the same origin; a missing directory means API only.
     if settings.frontend_dist_dir:
@@ -222,4 +247,5 @@ def create_app_from_env() -> FastAPI:
     """Factory for `uvicorn --reload`; the CLI passes choices via env."""
     provider: ProviderName = "mock" if os.environ.get("AHOY_PROVIDER") == "mock" else "gemini"
     github: GithubName = "mock" if os.environ.get("AHOY_GITHUB") == "mock" else "real"
-    return create_app(with_default_dist(Settings()), provider, github)
+    google: GoogleName = "mock" if os.environ.get("AHOY_GOOGLE") == "mock" else "real"
+    return create_app(with_default_dist(Settings()), provider, github, google)

@@ -262,7 +262,9 @@ describe('session page wiring', () => {
         )
       }
       if (u === '/api/sessions/s1')
-        return Promise.resolve(res(200, { ...base, ...(session(gets++) as object) }))
+        return Promise.resolve(
+          res(200, { ...base, is_owner: login === 'alice', ...(session(gets++) as object) }),
+        )
       return fetchMock(url, init)
     })
   })

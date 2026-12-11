@@ -60,7 +60,12 @@ async def test_owner_toggles_sharing_on_and_off(env: Env) -> None:
     resp = await put(alice, session.id, True)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert (body["id"], body["shared"], body["owner"]) == (str(session.id), True, "alice")
+    assert (body["id"], body["shared"], body["owner"], body["is_owner"]) == (
+        str(session.id),
+        True,
+        "alice",
+        True,
+    )
     assert (await alice.get(f"/api/sessions/{session.id}")).json()["shared"] is True
 
     resp = await put(alice, session.id, False)
